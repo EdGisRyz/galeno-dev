@@ -21,6 +21,7 @@ import {
   Pencil,
   Trash2,
   UserCheck,
+  UserX,
   Loader2,
   RefreshCw,
   CalendarClock,
@@ -78,19 +79,18 @@ export function MedicoTable({
     );
   }, [medicos, search]);
 
-  // El servicio solo devuelve médicos activos, así que un conteo de inactivos siempre daría 0:
-  // la segunda métrica se deriva de lo que sí llegó.
   const stats = useMemo(() => {
     const total = medicos.length;
-    const conCedula = medicos.filter((m) => (m.cedula || '').trim() !== '').length;
-    return { total, conCedula };
+    const activos = medicos.filter((m) => m.activo).length;
+    const inactivos = total - activos;
+    return { total, activos, inactivos };
   }, [medicos]);
 
   const metrica = (valor: number): string | number => (isLoading || loadError ? '—' : valor);
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
         <Card>
           <CardContent className="p-4 flex items-center justify-between">
             <div>
@@ -111,14 +111,30 @@ export function MedicoTable({
           <CardContent className="p-4 flex items-center justify-between">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-[#047857]">
-                Con cédula
+                Activos
               </p>
               <h3 className="text-2xl font-bold font-heading text-[#047857] mt-1 tnum">
-                {metrica(stats.conCedula)}
+                {metrica(stats.activos)}
               </h3>
             </div>
             <div className="w-10 h-10 rounded-xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center">
-              <IdCard className="w-5 h-5" />
+              <UserCheck className="w-5 h-5" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                Inactivos
+              </p>
+              <h3 className="text-2xl font-bold font-heading text-[#41484D] mt-1 tnum">
+                {metrica(stats.inactivos)}
+              </h3>
+            </div>
+            <div className="w-10 h-10 rounded-xl bg-[#F1F5F9] text-[#64748B] flex items-center justify-center">
+              <UserX className="w-5 h-5" />
             </div>
           </CardContent>
         </Card>

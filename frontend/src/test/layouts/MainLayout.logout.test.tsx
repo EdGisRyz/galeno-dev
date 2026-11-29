@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MainLayout } from '@/layouts/MainLayout';
 import { useAuthStore } from '@/store/auth.store';
 import { authService } from '@/features/auth/auth.service';
 import { CLAIMS, USUARIO, makeToken } from '../helpers/jwt';
+import { renderConQueryClient } from '../testUtils';
 
 /**
  * T7 · consistencia del cierre de sesión.
@@ -35,7 +36,7 @@ function diferir() {
 }
 
 function renderizarLayout() {
-  return render(
+  return renderConQueryClient(
     <MemoryRouter initialEntries={['/agenda']}>
       <Routes>
         <Route path="/login" element={<div>pantalla-de-login</div>} />

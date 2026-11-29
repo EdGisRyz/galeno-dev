@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MainLayout } from '@/layouts/MainLayout';
 import { useAuthStore } from '@/store/auth.store';
@@ -35,18 +36,26 @@ const servicioOrganizacion = vi.mocked(organizacionService);
 const TENANT_DEL_CLAIM = 'org-7f3c9a21';
 const NOMBRE_DE_LA_CLINICA = 'Clínica del Valle';
 
+/** `MainLayout` pide los horarios del médico (encabezado): el `QueryClient` se expone para que
+ *  el `rerender` de la prueba de navegación pueda reutilizarlo, en vez de perder el provider. */
 function renderizarLayout() {
-  return render(
-    <MemoryRouter initialEntries={['/agenda']}>
-      <Routes>
-        <Route path="/login" element={<div>pantalla-de-login</div>} />
-        <Route element={<MainLayout />}>
-          <Route path="/agenda" element={<div>agenda-clinica</div>} />
-          <Route path="/pacientes" element={<div>pacientes-clinica</div>} />
-        </Route>
-      </Routes>
-    </MemoryRouter>,
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const resultado = render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={['/agenda']}>
+        <Routes>
+          <Route path="/login" element={<div>pantalla-de-login</div>} />
+          <Route element={<MainLayout />}>
+            <Route path="/agenda" element={<div>agenda-clinica</div>} />
+            <Route path="/pacientes" element={<div>pacientes-clinica</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
+  return { ...resultado, queryClient };
 }
 
 beforeEach(() => {
@@ -140,19 +149,21 @@ describe('MainLayout · nombre de la organización en la cabecera', () => {
     await vi.waitFor(() =>
       expect(useAuthStore.getState().organizacionNombre).toBe(NOMBRE_DE_LA_CLINICA),
     );
-    const { rerender } = renderizarLayout();
+    const { rerender, queryClient } = renderizarLayout();
     expect(screen.getByText(NOMBRE_DE_LA_CLINICA)).toBeInTheDocument();
 
     rerender(
-      <MemoryRouter initialEntries={['/agenda']}>
-        <Routes>
-          <Route path="/login" element={<div>pantalla-de-login</div>} />
-          <Route element={<MainLayout />}>
-            <Route path="/agenda" element={<div>agenda-clinica</div>} />
-            <Route path="/pacientes" element={<div>pacientes-clinica</div>} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/agenda']}>
+          <Routes>
+            <Route path="/login" element={<div>pantalla-de-login</div>} />
+            <Route element={<MainLayout />}>
+              <Route path="/agenda" element={<div>agenda-clinica</div>} />
+              <Route path="/pacientes" element={<div>pacientes-clinica</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
     fireEvent.click(screen.getByRole('link', { name: /pacientes/i }));
 
