@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/axios';
 import { resumenDeErrorHttp } from '@/lib/apiError';
-import { Alert, Button, Card, CardContent, Select } from '@/components/ui';
+import { Alert, Button, Card, CardContent } from '@/components/ui';
 import type { Cita, EstadoCita } from '@/features/citas/citas.types';
 import type { Consultorio } from '@/features/consultorios/consultorios.types';
 import type { Medico } from '@/features/medicos/medicos.types';
 import type { Paciente } from '@/features/pacientes/pacientes.types';
 import { useAuthStore } from '@/store/auth.store';
-import { Building2, CalendarCheck2, Filter, RefreshCw, Stethoscope, Users } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { AgendaSidebar } from './AgendaSidebar';
 import { AgendaCalendario } from './AgendaCalendario';
+import { AgendaMetricas } from './AgendaMetricas';
+import { AgendaFiltros } from './AgendaFiltros';
 import { NuevaCitaModal, type NuevaCitaPayload } from './NuevaCitaModal';
 import { DetalleCitaModal } from './DetalleCitaModal';
 import { colorDeMotivo, MOTIVOS_INICIALES, type MotivoCita } from './motivosCita';
@@ -18,16 +20,6 @@ import type { EventInput } from '@fullcalendar/core';
 // `duracionConsultaMin` no existe en `MedicoResponse`: es un atajo mock-only (ver mockData.ts)
 // para sugerir la duración de la cita al elegir médico, mientras Citas no tenga contrato real.
 type MedicoConDuracionSugerida = Medico & { duracionConsultaMin?: number };
-
-function esHoy(iso: string): boolean {
-  const fecha = new Date(iso);
-  const hoy = new Date();
-  return (
-    fecha.getFullYear() === hoy.getFullYear() &&
-    fecha.getMonth() === hoy.getMonth() &&
-    fecha.getDate() === hoy.getDate()
-  );
-}
 
 export function AgendaPage() {
   /**
@@ -156,18 +148,6 @@ export function AgendaPage() {
     });
   }, [citasVisibles, selectedDoctorId, selectedStatus, searchPatient]);
 
-  // Métricas: "hoy" es siempre la fecha real, sin importar qué periodo esté viendo el calendario.
-  const citasDeHoy = useMemo(
-    () => citasVisibles.filter((apt) => esHoy(apt.fecha_hora)),
-    [citasVisibles],
-  );
-  const stats = useMemo(() => {
-    const confirmadas = citasVisibles.filter((a) => a.estado === 'CONFIRMADA').length;
-    const sinConfirmar = citasVisibles.filter((a) => a.estado === 'SIN_CONFIRMAR').length;
-    const canceladas = citasVisibles.filter((a) => a.estado === 'CANCELADA').length;
-    return { confirmadas, sinConfirmar, canceladas };
-  }, [citasVisibles]);
-
   const eventos = useMemo<EventInput[]>(
     () =>
       filteredAppointments.map((apt) => {
@@ -229,165 +209,33 @@ export function AgendaPage() {
       {/* ─────────────────────────────────────────
           MÉTRICAS
           ───────────────────────────────────────── */}
-      {esAdmin ? (
-        // ADMIN ve un panel de la clínica completa en vez del resumen "de hoy" de quien agenda.
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <Card>
-            <CardContent className="p-4 flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-                  Total Consultas
-                </p>
-                <h3 className="text-2xl font-bold font-heading text-[#0B1C30] mt-1 tnum">
-                  {citasVisibles.length}
-                </h3>
-              </div>
-              <div className="w-10 h-10 rounded-xl bg-[#EFF4FF] text-[#0A4D68] flex items-center justify-center">
-                <CalendarCheck2 className="w-5 h-5" />
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardContent className="p-4 flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#047857]">
-                  Doctores
-                </p>
-                <h3 className="text-2xl font-bold font-heading text-[#047857] mt-1 tnum">
-                  {doctors.length}
-                </h3>
-              </div>
-              <div className="w-10 h-10 rounded-xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center">
-                <Stethoscope className="w-5 h-5" />
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardContent className="p-4 flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#4338CA]">
-                  Pacientes
-                </p>
-                <h3 className="text-2xl font-bold font-heading text-[#4338CA] mt-1 tnum">
-                  {patients.length}
-                </h3>
-              </div>
-              <div className="w-10 h-10 rounded-xl bg-[#EEF2FF] text-[#4F46E5] flex items-center justify-center">
-                <Users className="w-5 h-5" />
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardContent className="p-4 flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#B45309]">
-                  Consultorios
-                </p>
-                <h3 className="text-2xl font-bold font-heading text-[#B45309] mt-1 tnum">
-                  {clinicRooms.length}
-                </h3>
-              </div>
-              <div className="w-10 h-10 rounded-xl bg-[#FFFBEB] text-[#D97706] flex items-center justify-center">
-                <Building2 className="w-5 h-5" />
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      ) : (
-        <Card>
-          <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center gap-4">
-            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-[#EFF4FF] text-[#0A4D68] flex items-center justify-center shrink-0">
-                <CalendarCheck2 className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="text-3xl font-bold font-heading text-[#0B1C30] tnum leading-none">
-                  {citasDeHoy.length}
-                </h3>
-                <p className="text-xs text-[#64748B] mt-1">Consultas programadas para hoy</p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-4 sm:ml-auto sm:pl-4 sm:border-l border-[#F1F5F9] text-xs">
-              <span className="text-[#047857]">
-                <strong className="tnum">{stats.confirmadas}</strong> confirmadas
-              </span>
-              <span className="text-[#B45309]">
-                <strong className="tnum">{stats.sinConfirmar}</strong> sin confirmar
-              </span>
-              <span className="text-[#BE123C]">
-                <strong className="tnum">{stats.canceladas}</strong> canceladas
-              </span>
-            </div>
-          </CardContent>
-        </Card>
-      )}
+      <AgendaMetricas
+        citas={citasVisibles}
+        doctors={doctors}
+        patients={patients}
+        clinicRooms={clinicRooms}
+        esAdmin={esAdmin}
+      />
 
       {/* ─────────────────────────────────────────
           FILTROS
           ───────────────────────────────────────── */}
-      <Card>
-        <CardContent className="p-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-3 items-end">
-            <Select
-              label="Buscar Paciente"
-              value={searchPatient}
-              onChange={(e) => setSearchPatient(e.target.value)}
-              options={[
-                { value: 'all', label: 'Todos los Pacientes' },
-                ...patients.map((p) => ({ value: p.id, label: p.nombre })),
-              ]}
-            />
-
-            {/* Un médico ya solo ve su propia agenda: elegir "médico responsable" no tendría nada
-                entre qué filtrar. */}
-            {sesionRole !== 'MEDICO' && (
-              <Select
-                label="Médico Responsable"
-                value={selectedDoctorId}
-                onChange={(e) => setSelectedDoctorId(e.target.value)}
-                options={[
-                  { value: 'all', label: 'Todos los Médicos' },
-                  ...doctors.map((d) => ({
-                    value: d.id,
-                    label: `${d.nombre} (${d.especialidad || 'Gral.'})`,
-                  })),
-                ]}
-              />
-            )}
-
-            <Select
-              label="Estado de Cita"
-              value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
-              options={[
-                { value: 'all', label: 'Todos los Estados' },
-                { value: 'CONFIRMADA', label: 'Confirmadas' },
-                { value: 'SIN_CONFIRMAR', label: 'Sin Confirmar' },
-                { value: 'CANCELADA', label: 'Canceladas' },
-                { value: 'REAGENDADA', label: 'Reagendadas' },
-                { value: 'NO_ASISTIO', label: 'No Asistió' },
-              ]}
-            />
-
-            <Button
-              variant="outline"
-              className="w-full"
-              onClick={() => {
-                setSelectedDoctorId('all');
-                setSelectedStatus('all');
-                setSearchPatient('all');
-              }}
-              leftIcon={<Filter className="w-3.5 h-3.5" />}
-            >
-              Limpiar Filtros
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+      <AgendaFiltros
+        patients={patients}
+        doctors={doctors}
+        mostrarFiltroDeMedico={!esMedico}
+        searchPatient={searchPatient}
+        onSearchPatientChange={setSearchPatient}
+        selectedDoctorId={selectedDoctorId}
+        onSelectedDoctorIdChange={setSelectedDoctorId}
+        selectedStatus={selectedStatus}
+        onSelectedStatusChange={setSelectedStatus}
+        onLimpiar={() => {
+          setSelectedDoctorId('all');
+          setSelectedStatus('all');
+          setSearchPatient('all');
+        }}
+      />
 
       {/* ─────────────────────────────────────────
           BARRA LATERAL + CALENDARIO
