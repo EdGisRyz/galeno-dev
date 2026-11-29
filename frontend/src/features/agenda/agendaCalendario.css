@@ -1,0 +1,47 @@
+/* Retema FullCalendar con la paleta "Clinical Precision & Care" del proyecto, en vez de su azul
+   por defecto. Son solo las variables que la librería expone para esto: no se tocan sus clases
+   internas. */
+.agenda-calendario .fc {
+  --fc-border-color: #e2e8f0;
+  --fc-page-bg-color: #ffffff;
+  --fc-neutral-bg-color: #f8fafc;
+  --fc-today-bg-color: #eff4ff;
+  --fc-now-indicator-color: #06b6d4;
+  --fc-event-border-color: transparent;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-size: 0.8125rem;
+}
+
+.agenda-calendario .fc .fc-col-header-cell-cushion,
+.agenda-calendario .fc .fc-daygrid-day-number {
+  color: #41484d;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.agenda-calendario .fc .fc-timegrid-slot-label-cushion {
+  color: #94a3b8;
+  font-size: 0.6875rem;
+}
+
+.agenda-calendario .fc .fc-event {
+  border-radius: 0.5rem;
+  border: none;
+  padding: 1px 4px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.agenda-calendario .fc .fc-daygrid-event-dot {
+  border-color: currentColor;
+}
+
+.agenda-calendario .fc-event.cita-cancelada {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+
+.agenda-calendario .fc-theme-standard td,
+.agenda-calendario .fc-theme-standard th {
+  border-color: var(--fc-border-color);
+}

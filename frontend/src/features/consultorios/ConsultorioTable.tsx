@@ -21,6 +21,7 @@ import {
   Pencil,
   Trash2,
   UserCheck,
+  UserX,
   Loader2,
   RefreshCw,
 } from 'lucide-react';
@@ -60,13 +61,11 @@ export function ConsultorioTable({
     );
   }, [consultorios, search]);
 
-  // El servicio solo devuelve consultorios activos, así que no existe un conteo de inactivos que
-  // mostrar: las métricas se derivan de lo que sí llegó.
   const stats = useMemo(() => {
     const total = consultorios.length;
-    const conDireccion = consultorios.filter((c) => (c.direccion || '').trim() !== '').length;
-    const conTelefono = consultorios.filter((c) => (c.telefono || '').trim() !== '').length;
-    return { total, conDireccion, conTelefono };
+    const activos = consultorios.filter((c) => c.activo).length;
+    const inactivos = total - activos;
+    return { total, activos, inactivos };
   }, [consultorios]);
 
   /**
@@ -98,14 +97,14 @@ export function ConsultorioTable({
           <CardContent className="p-4 flex items-center justify-between">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-[#047857]">
-                Con dirección
+                Activos
               </p>
               <h3 className="text-2xl font-bold font-heading text-[#047857] mt-1 tnum">
-                {metrica(stats.conDireccion)}
+                {metrica(stats.activos)}
               </h3>
             </div>
             <div className="w-10 h-10 rounded-xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center">
-              <MapPin className="w-5 h-5" />
+              <UserCheck className="w-5 h-5" />
             </div>
           </CardContent>
         </Card>
@@ -114,14 +113,14 @@ export function ConsultorioTable({
           <CardContent className="p-4 flex items-center justify-between">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-                Con teléfono
+                Inactivos
               </p>
               <h3 className="text-2xl font-bold font-heading text-[#41484D] mt-1 tnum">
-                {metrica(stats.conTelefono)}
+                {metrica(stats.inactivos)}
               </h3>
             </div>
             <div className="w-10 h-10 rounded-xl bg-[#F1F5F9] text-[#64748B] flex items-center justify-center">
-              <Phone className="w-5 h-5" />
+              <UserX className="w-5 h-5" />
             </div>
           </CardContent>
         </Card>

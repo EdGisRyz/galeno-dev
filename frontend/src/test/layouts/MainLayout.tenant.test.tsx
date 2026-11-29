@@ -1,10 +1,11 @@
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MainLayout } from '@/layouts/MainLayout';
 import { useAuthStore } from '@/store/auth.store';
 import { authService } from '@/features/auth/auth.service';
 import { CLAIMS, USUARIO, makeToken } from '../helpers/jwt';
+import { renderConQueryClient } from '../testUtils';
 
 /**
  * T7 · el nombre de la clínica sale del claim `tenantId` de la sesión (guardarraíl 4).
@@ -27,7 +28,7 @@ const servicio = vi.mocked(authService);
 const TENANT_DEL_CLAIM = 'org-7f3c9a21';
 
 function renderizarLayout() {
-  return render(
+  return renderConQueryClient(
     <MemoryRouter initialEntries={['/agenda']}>
       <Routes>
         <Route path="/login" element={<div>pantalla-de-login</div>} />
