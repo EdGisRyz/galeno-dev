@@ -14,8 +14,14 @@ import { AgendaMetricas } from './AgendaMetricas';
 import { AgendaFiltros } from './AgendaFiltros';
 import { NuevaCitaModal, type NuevaCitaPayload } from './NuevaCitaModal';
 import { DetalleCitaModal } from './DetalleCitaModal';
+import { AusenciaModal } from './AusenciaModal';
 import { colorDeMotivo, MOTIVOS_INICIALES, type MotivoCita } from './motivosCita';
+import { eventosDeAusencias } from './disponibilidadMedico';
+import { buscarAusenciaPorId, type AusenciaMedico } from '@/features/medicos/ausenciasMedico';
+import { fechaLocal } from '@/lib/fechaLocal';
 import type { EventInput } from '@fullcalendar/core';
+
+const PREFIJO_EVENTO_AUSENCIA = 'ausencia-';
 
 // `duracionConsultaMin` no existe en `MedicoResponse`: es un atajo mock-only (ver mockData.ts)
 // para sugerir la duración de la cita al elegir médico, mientras Citas no tenga contrato real.
@@ -62,6 +68,15 @@ export function AgendaPage() {
 
   // Modal de detalle: la cita sobre la que se dio clic en el calendario.
   const [citaSeleccionada, setCitaSeleccionada] = useState<Cita | null>(null);
+
+  // Modal de ausencia (H18, solo ADMIN): `null` cerrado, `existente: null` es alta, con valor es
+  // edición. Las ausencias viven en un registro en memoria fuera de React (`ausenciasMedico.ts`),
+  // así que este contador fuerza a recalcular los banners del calendario después de guardarlas.
+  const [ausenciaModal, setAusenciaModal] = useState<{
+    existente: AusenciaMedico | null;
+    fechaSugerida?: string;
+  } | null>(null);
+  const [ausenciasVersion, setAusenciasVersion] = useState(0);
 
   // Cargar datos
   const loadData = (rutaPacientes: string | null) => {
@@ -167,13 +182,51 @@ export function AgendaPage() {
     [filteredAppointments],
   );
 
+  // Ausencias de todos los médicos, como banner en la fila "Todo el día": sin esto, nadie se
+  // entera de que un médico está ausente salvo yendo a buscarlo al panel de Horarios. Dependen de
+  // `ausenciasVersion` porque viven fuera de React (un registro en memoria): sin ese contador, el
+  // calendario no se enteraría de que se guardó, editó o borró una.
+  // `ausenciasVersion` no se lee dentro del callback: solo fuerza a recalcular cuando cambia el
+  // registro en memoria de ausencias, que vive fuera de React y por eso no dispara esto por sí
+  // mismo.
+  const eventosAusencias = useMemo(
+    () => eventosDeAusencias(doctors),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [doctors, ausenciasVersion],
+  );
+
   const handleAgregarMotivo = (nombre: string) => {
     setMotivos((prev) => [...prev, { id: `mot-${Date.now()}`, nombre }]);
   };
 
-  const handleClicEvento = (citaId: string) => {
-    const cita = citasVisibles.find((apt) => apt.id === citaId);
+  // Un clic en una cita abre su detalle; un clic en el banner de una ausencia abre su edición,
+  // pero solo para ADMIN —el único rol que las gestiona (H18)—, para que recepción/médico lo vean
+  // como la señal informativa que es, no como un botón.
+  const handleClicEvento = (eventId: string) => {
+    if (eventId.startsWith(PREFIJO_EVENTO_AUSENCIA)) {
+      if (!esAdmin) return;
+      const ausencia = buscarAusenciaPorId(eventId.slice(PREFIJO_EVENTO_AUSENCIA.length));
+      if (ausencia) setAusenciaModal({ existente: ausencia });
+      return;
+    }
+    const cita = citasVisibles.find((apt) => apt.id === eventId);
     if (cita) setCitaSeleccionada(cita);
+  };
+
+  // ADMIN no agenda citas: su clic en una celda vacía del calendario registra una ausencia en vez
+  // de abrir "Nueva Cita".
+  const manejarSeleccionDeRango = (inicioIso: string, finIso: string) => {
+    if (esAdmin) {
+      setAusenciaModal({ existente: null, fechaSugerida: fechaLocal(new Date(inicioIso)) });
+      return;
+    }
+    abrirNuevaCita(inicioIso, finIso);
+  };
+
+  const cerrarAusenciaModal = () => setAusenciaModal(null);
+  const guardarAusencia = () => {
+    setAusenciasVersion((v) => v + 1);
+    setAusenciaModal(null);
   };
 
   return (
@@ -246,15 +299,15 @@ export function AgendaPage() {
           onAgregarMotivo={handleAgregarMotivo}
           onNuevaCita={() => abrirNuevaCita(new Date().toISOString(), new Date(Date.now() + 30 * 60000).toISOString())}
           puedeAgendar={!esAdmin}
+          onRegistrarAusencia={esAdmin ? () => setAusenciaModal({ existente: null }) : undefined}
         />
 
         <Card>
           <CardContent className="p-4">
             <AgendaCalendario
-              eventos={eventos}
-              onSeleccionarRango={abrirNuevaCita}
+              eventos={[...eventos, ...eventosAusencias]}
+              onSeleccionarRango={manejarSeleccionDeRango}
               onClicEvento={handleClicEvento}
-              soloLectura={esAdmin}
             />
           </CardContent>
         </Card>
@@ -265,10 +318,10 @@ export function AgendaPage() {
           key={formKey}
           onClose={() => setRangoSugerido(null)}
           inicioSugerido={rangoSugerido.inicio}
-          finSugerido={rangoSugerido.fin}
           pacientes={patients}
           medicos={esMedico ? doctors.filter((d) => d.id === sesionMedicoId) : doctors}
           consultorios={clinicRooms}
+          citas={citasVisibles}
           motivos={motivos}
           onSubmit={handleCreateAppointment}
           medicoBloqueado={esMedico}
@@ -282,6 +335,16 @@ export function AgendaPage() {
           onConfirmar={(cita) => handleUpdateStatus(cita.id, 'CONFIRMADA')}
           onCancelar={(cita) => handleUpdateStatus(cita.id, 'CANCELADA')}
           soloLectura={esAdmin}
+        />
+      )}
+
+      {ausenciaModal && (
+        <AusenciaModal
+          onClose={cerrarAusenciaModal}
+          medicos={doctors}
+          ausenciaExistente={ausenciaModal.existente}
+          fechaSugerida={ausenciaModal.fechaSugerida}
+          onGuardado={guardarAusencia}
         />
       )}
     </div>

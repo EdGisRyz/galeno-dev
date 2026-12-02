@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, Card, CardContent, Input } from '@/components/ui';
-import { Plus } from 'lucide-react';
+import { CalendarOff, Plus } from 'lucide-react';
 import { colorDeMotivo, type MotivoCita } from './motivosCita';
 
 export interface AgendaSidebarProps {
@@ -9,6 +9,8 @@ export interface AgendaSidebarProps {
   onNuevaCita: () => void;
   /** ADMIN solo consulta la agenda: no agenda citas (ver `AgendaPage`). */
   puedeAgendar?: boolean;
+  /** Solo ADMIN (H18): registra una ausencia sin salir de Agenda. */
+  onRegistrarAusencia?: () => void;
 }
 
 /**
@@ -20,6 +22,7 @@ export function AgendaSidebar({
   onAgregarMotivo,
   onNuevaCita,
   puedeAgendar = true,
+  onRegistrarAusencia,
 }: AgendaSidebarProps) {
   const [agregandoMotivo, setAgregandoMotivo] = useState(false);
   const [nombreMotivo, setNombreMotivo] = useState('');
@@ -38,6 +41,20 @@ export function AgendaSidebar({
         <Button variant="primary" className="w-full" onClick={onNuevaCita} leftIcon={<Plus className="w-4 h-4 text-[#88BDDC]" />}>
           Nueva Cita
         </Button>
+      ) : onRegistrarAusencia ? (
+        <div className="space-y-1.5">
+          <Button
+            variant="primary"
+            className="w-full"
+            onClick={onRegistrarAusencia}
+            leftIcon={<CalendarOff className="w-4 h-4 text-[#88BDDC]" />}
+          >
+            Registrar Ausencia
+          </Button>
+          <p className="text-[11px] text-[#94A3B8] px-1 text-center">
+            Modo de solo lectura: solo recepción y los médicos agendan citas.
+          </p>
+        </div>
       ) : (
         <div className="px-3 py-2.5 rounded-xl bg-[#F1F5F9] text-[#64748B] text-xs text-center">
           Modo de solo lectura: solo recepción y los médicos agendan citas.
