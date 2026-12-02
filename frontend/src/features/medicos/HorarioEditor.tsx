@@ -4,6 +4,7 @@ import type { Consultorio } from '@/features/consultorios/consultorios.types';
 import { useConsultoriosAsignados } from './medicos.queries';
 import { ConsultoriosAsignadosPanel } from './ConsultoriosAsignadosPanel';
 import { BloquesDeHorario } from './BloquesDeHorario';
+import { AusenciasPanel } from './AusenciasPanel';
 
 export interface HorarioEditorProps {
   medico: Medico;
@@ -33,6 +34,9 @@ export function HorarioEditor({ medico, consultoriosOrganizacion }: HorarioEdito
   const puedeConsultarAsignados =
     rolDeSesion === 'ADMIN' || (rolDeSesion === 'MEDICO' && medicoIdDeSesion === medico.id);
   const puedeAsignarConsultorios = rolDeSesion === 'ADMIN';
+  // Las ausencias (S18) son de administración, a diferencia de los horarios: un médico no se
+  // marca a sí mismo como ausente.
+  const esAdmin = rolDeSesion === 'ADMIN';
 
   const asignadosQuery = useConsultoriosAsignados(medico.id, puedeConsultarAsignados);
   const consultoriosAsignados = asignadosQuery.data ?? [];
@@ -55,6 +59,8 @@ export function HorarioEditor({ medico, consultoriosOrganizacion }: HorarioEdito
         consultoriosAsignados={consultoriosAsignados}
         puedeGestionarHorarios={puedeGestionarHorarios}
       />
+
+      {esAdmin && <AusenciasPanel medico={medico} />}
     </div>
   );
 }
