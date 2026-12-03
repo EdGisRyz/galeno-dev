@@ -68,6 +68,7 @@ export function AgendaFiltros({
               { value: 'all', label: 'Todos los Estados' },
               { value: 'CONFIRMADA', label: 'Confirmadas' },
               { value: 'SIN_CONFIRMAR', label: 'Sin Confirmar' },
+              { value: 'ATENDIDA', label: 'Atendidas' },
               { value: 'CANCELADA', label: 'Canceladas' },
               { value: 'REAGENDADA', label: 'Reagendadas' },
               { value: 'NO_ASISTIO', label: 'No Asistió' },
