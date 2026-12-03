@@ -1,20 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
-import { api } from '@/lib/axios';
-import { resumenDeErrorHttp } from '@/lib/apiError';
+import { useMemo, useState } from 'react';
 import { Alert, Button, Card, CardContent } from '@/components/ui';
-import type { Cita, EstadoCita } from '@/features/citas/citas.types';
-import type { Consultorio } from '@/features/consultorios/consultorios.types';
-import type { Medico } from '@/features/medicos/medicos.types';
-import type { Paciente } from '@/features/pacientes/pacientes.types';
+import type { Cita } from '@/features/citas/citas.types';
 import { useAuthStore } from '@/store/auth.store';
 import { RefreshCw } from 'lucide-react';
 import { AgendaSidebar } from './AgendaSidebar';
 import { AgendaCalendario } from './AgendaCalendario';
 import { AgendaMetricas } from './AgendaMetricas';
 import { AgendaFiltros } from './AgendaFiltros';
-import { NuevaCitaModal, type NuevaCitaPayload } from './NuevaCitaModal';
+import { NuevaCitaModal } from './NuevaCitaModal';
 import { DetalleCitaModal } from './DetalleCitaModal';
+import { ReprogramarCitaModal } from './ReprogramarCitaModal';
 import { AusenciaModal } from './AusenciaModal';
+import { useCitasAgenda } from './useCitasAgenda';
 import { colorDeMotivo, MOTIVOS_INICIALES, type MotivoCita } from './motivosCita';
 import { eventosDeAusencias } from './disponibilidadMedico';
 import { buscarAusenciaPorId, type AusenciaMedico } from '@/features/medicos/ausenciasMedico';
@@ -22,10 +19,6 @@ import { fechaLocal } from '@/lib/fechaLocal';
 import type { EventInput } from '@fullcalendar/core';
 
 const PREFIJO_EVENTO_AUSENCIA = 'ausencia-';
-
-// `duracionConsultaMin` no existe en `MedicoResponse`: es un atajo mock-only (ver mockData.ts)
-// para sugerir la duración de la cita al elegir médico, mientras Citas no tenga contrato real.
-type MedicoConDuracionSugerida = Medico & { duracionConsultaMin?: number };
 
 export function AgendaPage() {
   /**
@@ -49,11 +42,19 @@ export function AgendaPage() {
    */
   const rutaPacientes = organizacionId ? `/organizaciones/${organizacionId}/pacientes` : null;
 
-  const [appointments, setAppointments] = useState<Cita[]>([]);
-  const [doctors, setDoctors] = useState<MedicoConDuracionSugerida[]>([]);
-  const [patients, setPatients] = useState<Paciente[]>([]);
-  const [clinicRooms, setClinicRooms] = useState<Consultorio[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const {
+    appointments,
+    doctors,
+    patients,
+    clinicRooms,
+    isLoading,
+    alertNotice,
+    handleRefresh,
+    handleUpdateStatus,
+    handleCreateAppointment,
+    handleReprogramar,
+  } = useCitasAgenda(rutaPacientes, esMedico);
+
   const [motivos, setMotivos] = useState<MotivoCita[]>(MOTIVOS_INICIALES);
 
   // Filtros
@@ -64,10 +65,12 @@ export function AgendaPage() {
   // Modal Nueva Cita: el rango sugerido viene de la celda del calendario que se clicó.
   const [rangoSugerido, setRangoSugerido] = useState<{ inicio: string; fin: string } | null>(null);
   const [formKey, setFormKey] = useState(0);
-  const [alertNotice, setAlertNotice] = useState<string | null>(null);
 
   // Modal de detalle: la cita sobre la que se dio clic en el calendario.
   const [citaSeleccionada, setCitaSeleccionada] = useState<Cita | null>(null);
+
+  // Modal de reprogramación (H22): la cita cuyo horario se está moviendo.
+  const [citaAReprogramar, setCitaAReprogramar] = useState<Cita | null>(null);
 
   // Modal de ausencia (H18, solo ADMIN): `null` cerrado, `existente: null` es alta, con valor es
   // edición. Las ausencias viven en un registro en memoria fuera de React (`ausenciasMedico.ts`),
@@ -77,73 +80,6 @@ export function AgendaPage() {
     fechaSugerida?: string;
   } | null>(null);
   const [ausenciasVersion, setAusenciasVersion] = useState(0);
-
-  // Cargar datos
-  const loadData = (rutaPacientes: string | null) => {
-    return Promise.all([
-      api.get<Cita[]>('/citas'),
-      api.get<MedicoConDuracionSugerida[]>('/medicos'),
-      // Sin organización de la sesión no se pide el directorio: no se inventa un tenant ni se
-      // llama a la colección plana, que el backend ya no expone.
-      rutaPacientes ? api.get<Paciente[]>(rutaPacientes) : null,
-      api.get<Consultorio[]>('/consultorios'),
-    ])
-      .then(([aptRes, docRes, patRes, roomRes]) => {
-        setAppointments(aptRes.data);
-        setDoctors(docRes.data);
-        setPatients(patRes ? patRes.data : []);
-        setClinicRooms(roomRes.data);
-      })
-      .catch((err) => {
-        console.error('Error al cargar agenda médica:', resumenDeErrorHttp(err));
-      })
-      .finally(() => {
-        setIsLoading(false);
-      });
-  };
-
-  // Refresco manual (botón "Actualizar"): aquí sí mostramos el loader de inmediato
-  const handleRefresh = () => {
-    setIsLoading(true);
-    loadData(rutaPacientes);
-  };
-
-  useEffect(() => {
-    loadData(rutaPacientes);
-  }, [rutaPacientes]);
-
-  // Actualizar estado de cita (ej. Confirmar o Cancelar)
-  const handleUpdateStatus = async (aptId: string, newStatus: EstadoCita) => {
-    try {
-      await api.patch(`/citas/${aptId}/estado`, { estado: newStatus, cancelada_por: 'ADMIN' });
-      setAppointments((prev) =>
-        prev.map((a) => (a.id === aptId ? { ...a, estado: newStatus } : a)),
-      );
-      setCitaSeleccionada(null);
-      setAlertNotice(`Cita actualizada exitosamente a estado: ${newStatus}`);
-      setTimeout(() => setAlertNotice(null), 3500);
-    } catch (err) {
-      console.error('Error al actualizar cita:', resumenDeErrorHttp(err));
-    }
-  };
-
-  // Crear nueva cita desde el modal (alta por clic en el calendario)
-  const handleCreateAppointment = async (payload: NuevaCitaPayload) => {
-    try {
-      const res = await api.post<Cita>('/citas', payload);
-      setAppointments((prev) => [res.data, ...prev]);
-      setRangoSugerido(null);
-      setAlertNotice('¡Nueva cita médica agendada correctamente!');
-      setTimeout(() => setAlertNotice(null), 3500);
-    } catch (err) {
-      console.error('Error al crear cita:', resumenDeErrorHttp(err));
-    }
-  };
-
-  const abrirNuevaCita = (inicio: string, fin: string) => {
-    setRangoSugerido({ inicio, fin });
-    setFormKey((k) => k + 1);
-  };
 
   // Un médico solo ve su propia agenda; un administrador ve la de toda la clínica. El recorte se
   // hace aquí, antes de los filtros de la barra de búsqueda, para que ni las métricas ni el
@@ -183,9 +119,7 @@ export function AgendaPage() {
   );
 
   // Ausencias de todos los médicos, como banner en la fila "Todo el día": sin esto, nadie se
-  // entera de que un médico está ausente salvo yendo a buscarlo al panel de Horarios. Dependen de
-  // `ausenciasVersion` porque viven fuera de React (un registro en memoria): sin ese contador, el
-  // calendario no se enteraría de que se guardó, editó o borró una.
+  // entera de que un médico está ausente salvo yendo a buscarlo al panel de Horarios.
   // `ausenciasVersion` no se lee dentro del callback: solo fuerza a recalcular cuando cambia el
   // registro en memoria de ausencias, que vive fuera de React y por eso no dispara esto por sí
   // mismo.
@@ -194,6 +128,11 @@ export function AgendaPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [doctors, ausenciasVersion],
   );
+
+  const abrirNuevaCita = (inicio: string, fin: string) => {
+    setRangoSugerido({ inicio, fin });
+    setFormKey((k) => k + 1);
+  };
 
   const handleAgregarMotivo = (nombre: string) => {
     setMotivos((prev) => [...prev, { id: `mot-${Date.now()}`, nombre }]);
@@ -323,7 +262,9 @@ export function AgendaPage() {
           consultorios={clinicRooms}
           citas={citasVisibles}
           motivos={motivos}
-          onSubmit={handleCreateAppointment}
+          onSubmit={async (payload) => {
+            if (await handleCreateAppointment(payload)) setRangoSugerido(null);
+          }}
           medicoBloqueado={esMedico}
         />
       )}
@@ -332,9 +273,36 @@ export function AgendaPage() {
         <DetalleCitaModal
           cita={citaSeleccionada}
           onClose={() => setCitaSeleccionada(null)}
-          onConfirmar={(cita) => handleUpdateStatus(cita.id, 'CONFIRMADA')}
-          onCancelar={(cita) => handleUpdateStatus(cita.id, 'CANCELADA')}
+          onConfirmar={(cita) => {
+            void handleUpdateStatus(cita.id, 'CONFIRMADA').then((ok) => ok && setCitaSeleccionada(null));
+          }}
+          onCancelar={(cita, motivo, canceladaPor) => {
+            void handleUpdateStatus(cita.id, 'CANCELADA', motivo, canceladaPor).then(
+              (ok) => ok && setCitaSeleccionada(null),
+            );
+          }}
+          onMarcarAtendida={(cita) => {
+            void handleUpdateStatus(cita.id, 'ATENDIDA').then((ok) => ok && setCitaSeleccionada(null));
+          }}
+          onMarcarNoAsistio={(cita) => {
+            void handleUpdateStatus(cita.id, 'NO_ASISTIO').then((ok) => ok && setCitaSeleccionada(null));
+          }}
+          onReprogramar={(cita) => {
+            setCitaSeleccionada(null);
+            setCitaAReprogramar(cita);
+          }}
           soloLectura={esAdmin}
+        />
+      )}
+
+      {citaAReprogramar && (
+        <ReprogramarCitaModal
+          cita={citaAReprogramar}
+          citas={citasVisibles}
+          onClose={() => setCitaAReprogramar(null)}
+          onSubmit={async (nuevoHorario) => {
+            if (await handleReprogramar(citaAReprogramar, nuevoHorario)) setCitaAReprogramar(null);
+          }}
         />
       )}
 
