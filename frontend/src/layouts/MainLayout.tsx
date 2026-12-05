@@ -4,6 +4,8 @@ import { useAuthStore } from '@/store/auth.store';
 import { useInactivityTimeout } from '@/hooks/useInactivityTimeout';
 import { InactivityWarningModal } from '@/components/feedback/InactivityWarningModal';
 import { Badge } from '@/components/ui';
+import { useHorarios } from '@/features/medicos/medicos.queries';
+import type { HorarioMedico } from '@/features/medicos/medicos.types';
 import {
   Calendar,
   Users,
@@ -23,6 +25,20 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
+/** Bloque vigente ahora mismo (día de la semana + hora), o `null` si el médico no tiene consulta
+ *  programada en este momento. */
+function consultorioActual(horarios: HorarioMedico[] | undefined): string | null {
+  if (!horarios) return null;
+  const ahora = new Date();
+  const dia = ahora.getDay();
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  const hora = `${pad(ahora.getHours())}:${pad(ahora.getMinutes())}:00`;
+  const bloque = horarios.find(
+    (h) => h.diaSemana === dia && h.horaInicio <= hora && hora < h.horaFin,
+  );
+  return bloque?.consultorioNombre ?? null;
+}
+
 export function MainLayout() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -31,6 +47,27 @@ export function MainLayout() {
 
   // Activación del temporizador de inactividad de 30 minutos
   useInactivityTimeout();
+
+  // Solo se piden los horarios cuando la sesión es de un médico: es el único rol para el que el
+  // encabezado necesita saber en qué consultorio está en este momento.
+  const horariosQuery = useHorarios(user?.role === 'MEDICO' ? (user?.medicoId ?? null) : null);
+
+  const saludo = `Bienvenido, ${user?.nombre || user?.email?.split('@')[0] || 'Usuario'}`;
+
+  // La segunda mitad del encabezado dice dónde está la sesión ahora mismo: el consultorio en
+  // turno para un médico, o la sección fija para quien no atiende consultorios.
+  const ubicacion = (() => {
+    switch (user?.role) {
+      case 'ADMIN':
+        return 'Administración';
+      case 'RECEPCIONISTA':
+        return 'Recepción';
+      case 'MEDICO':
+        return consultorioActual(horariosQuery.data) ?? 'Sin consulta en este horario';
+      default:
+        return '';
+    }
+  })();
 
   const handleLogout = async () => {
     // Igual que el cierre por inactividad (R-SEG-08): primero el emisor —que borra la cookie
@@ -56,7 +93,6 @@ export function MainLayout() {
       label: 'Agenda y Citas',
       icon: Calendar,
       description: 'Citas del día y calendario',
-      proximamente: true,
     },
     {
       to: '/pacientes',
@@ -272,12 +308,16 @@ export function MainLayout() {
             </button>
             <div className="flex items-center gap-2">
               <span className="font-heading font-semibold text-sm sm:text-base text-[#0B1C30]">
-                Clínica 
+                {saludo}
               </span>
-              <span className="text-[#94A3B8] hidden sm:inline">/</span>
-              <span className="text-xs text-[#64748B] hidden sm:inline font-medium">
-                Piso 1 · Consultorios 101-102
-              </span>
+              {ubicacion && (
+                <>
+                  <span className="text-[#94A3B8] hidden sm:inline">/</span>
+                  <span className="text-xs text-[#64748B] hidden sm:inline font-medium">
+                    {ubicacion}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 

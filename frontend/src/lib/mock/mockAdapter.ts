@@ -1393,6 +1393,9 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
           ? {
               ...apt,
               estado: newStatus,
+              // H23: la cancelación trae el motivo ya anexado al `motivo` de la cita — el esquema
+              // real no tiene una columna propia para el motivo de cancelación todavía.
+              motivo: typeof body.motivo === 'string' ? body.motivo : apt.motivo,
               cancelada_por: newStatus === 'CANCELADA' ? body.cancelada_por || 'ADMIN' : undefined,
               cancelada_en: newStatus === 'CANCELADA' ? new Date().toISOString() : undefined,
             }

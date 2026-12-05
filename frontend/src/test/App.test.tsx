@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '@/App';
@@ -6,6 +6,7 @@ import { authService } from '@/features/auth/auth.service';
 import { useAuthStore } from '@/store/auth.store';
 import type { UserRole } from '@/features/auth/auth.types';
 import { CLAIMS, makeToken } from './helpers/jwt';
+import { renderConQueryClient } from './testUtils';
 
 /**
  * T7 · cableado de roles en `App` (ADR-013).
@@ -91,7 +92,7 @@ function reiniciarSesion() {
 function montarAppConSesion(role: UserRole, ruta = '/agenda') {
   servicio.refresh.mockResolvedValue({ accessToken: makeToken({ ...CLAIMS, role }) });
 
-  return render(
+  return renderConQueryClient(
     <MemoryRouter initialEntries={[ruta]}>
       <App />
     </MemoryRouter>,
@@ -118,7 +119,7 @@ describe('App · sesión anterior no recuperada (S2)', () => {
     // siguiente carga no puede refrescar y antes la pantalla volvía al login sin un solo mensaje.
     servicio.refresh.mockRejectedValue(new Error('401'));
 
-    render(
+    renderConQueryClient(
       <MemoryRouter initialEntries={['/agenda']}>
         <App />
       </MemoryRouter>,
@@ -180,10 +181,12 @@ describe('App · recepción entra a las secciones clínicas (S5)', () => {
 
     // Recepción ve exactamente el mismo menú que un médico: ni más ni menos módulos.
     expect(barraDeRecepcion).toEqual(barraDelMedico);
-    // Agenda, expediente y cobros se anuncian pero no navegan (no tienen backend todavía), así
-    // que el nombre está en la barra sin ser un enlace: se comprueba la mitad que importa acá.
-    expect(screen.getByText('Agenda y Citas')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Agenda y Citas' })).toBeNull();
+    // Expediente y cobros se anuncian pero no navegan (no tienen backend todavía), así que el
+    // nombre está en la barra sin ser un enlace: se comprueba la mitad que importa acá. Agenda sí
+    // navega: tiene una vista de demostración real, con su propio aviso dentro de la pantalla.
+    expect(screen.getByRole('link', { name: /Agenda y Citas/ })).toBeInTheDocument();
+    expect(screen.getByText('Expediente Clínico')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Expediente Clínico' })).toBeNull();
     expect(barraDeRecepcion).not.toContain('Administración');
     expect(barraDeRecepcion).not.toContain('Usuarios');
     // El badge del perfil identifica el rol de la sesión, no un valor por defecto.

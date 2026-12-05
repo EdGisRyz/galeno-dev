@@ -63,6 +63,13 @@ export function Badge({
       dot: 'bg-[#7C3AED]',
       label: 'No Asistió',
     },
+    ATENDIDA: {
+      bg: 'bg-[#EFF4FF]',
+      text: 'text-[#0A4D68]',
+      border: 'border-[#BBD8F5]',
+      dot: 'bg-[#0A4D68]',
+      label: 'Atendida',
+    },
 
     // Pagos
     PAGADO: {
