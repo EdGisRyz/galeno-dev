@@ -27,6 +27,12 @@ import com.intoglobe.clinicas.model.PlanTipo;
  * mismo camino que el alta de cuentas. Este servicio solo ordena las dos escrituras y traduce al
  * contrato de salida.</p>
  *
+ * <p><strong>La identidad del administrador no se decide aquí (H1).</strong> Sale del puerto de alta
+ * de identidad que usa {@link UsuarioService#crearAdministrador}, igual que en el alta administrativa
+ * de cuentas. En desarrollo ese puerto genera un sustituto local; contra la plataforma devolverá el
+ * {@code sub} de Auth, y este caso de uso no cambia. El estado de esa integración está en
+ * {@code docs/limitacion-alta-de-cuentas-auth.md}.</p>
+ *
  * <p>El catálogo de planes se publica desde {@link PlanTipo}, que es el único lugar donde viven las
  * etiquetas y los límites: el formulario los pinta en solo lectura y el registro no los recibe.</p>
  */

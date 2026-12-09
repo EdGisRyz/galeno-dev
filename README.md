@@ -87,20 +87,43 @@ perfiles, incluido `test`, y falla si la clave falta, está vacía, no es Base64
 no es una clave RSA. El mensaje de error nombra `auth.public.key` y
 `AUTH_PUBLIC_KEY` (ADR-009).
 
-- **Formato:** Base64 del DER `SubjectPublicKeyInfo` (SPKI) en **una sola línea**
-  (392 caracteres para RSA 2048). No es PEM, no es PKCS#1, no es OpenSSH, no es
-  un certificado.
+- **Formato:** se aceptan las dos formas que circulan en el proyecto.
+  - **PEM**, que es lo que entrega la plataforma: `-----BEGIN PUBLIC KEY-----`. Vale con saltos
+    de línea reales o con `\n` literales (como llega por chat o por variable de entorno).
+  - **Base64 del DER `SubjectPublicKeyInfo` (SPKI)** en una sola línea (392 caracteres para RSA
+    2048), que es la forma que usaban las guías anteriores y la que trae el perfil `test`.
+  - No se acepta PKCS#1 (`BEGIN RSA PUBLIC KEY`), ni OpenSSH, ni un certificado, ni una clave
+    privada: cada caso falla con su propio mensaje.
+- **De PEM a Base64 DER**, si hace falta convertir la clave que entrega la plataforma:
+  `openssl rsa -pubin -in publica.pem -outform DER | base64 -w0`
+- **De la clave privada a la pública**, para el emisor de desarrollo:
+  `openssl rsa -in privada.pem -pubout -out publica.pem`
 - **Dónde se configura:** como variable de entorno en la run config del IDE o en
   la shell, nunca en un archivo versionado (ADR-006). Los defaults seguros viven
   en `backend/src/main/resources/application.yml`.
-- **Cómo se genera el par y quién custodia la privada:** guía externa
-  `guia-claves-rs256.md`.
+- **Cómo se genera el par:** los dos comandos de arriba; la clave privada no sale del equipo.
+  El procedimiento completo, con la comprobación de huella y los errores típicos, está en
+  `tools/dev-auth/README.md`.
 - No se duplica aquí para que no existan dos versiones.
 - `.gitignore` cubre `*.pem`, `*.key`, `*.p12`, `*.jks` y `.env*`. La clave privada
   no entra al repositorio, ni al historial, ni a un log.
 - El perfil `test` trae su propia clave pública en
   `backend/src/test/resources/application-test.properties`: es pública, no es un
   secreto, y existe para que la suite arranque sin configurar nada.
+
+### Alta de cuentas: `AUTH_INTEGRACION_MODO`
+
+El alta de usuarios y del administrador del onboarding pasa por el puerto
+`com.intoglobe.clinicas.integracion.auth.RegistroDeCuentasDeIdentidad`, que decide de dónde sale el
+`auth_user_id` que se persiste.
+
+| Valor | Qué hace |
+|---|---|
+| `local` (por omisión) | Genera un UUID local. **No es el `sub` de Auth**: sirve para desarrollo con `tools/dev-auth`, que firma tokens para cualquier fila de la tabla `usuario`. |
+| `plataforma` | Reservado para cuando exista el contrato de alta de Auth. Hoy **aborta el arranque** con un mensaje que nombra la limitación: nadie debe creer que contra staging las cuentas reales ya se crean. |
+
+El detalle, incluida la verificación manual contra staging, está en
+`docs/limitacion-alta-de-cuentas-auth.md`.
 
 ### El frontend habla con dos orígenes
 

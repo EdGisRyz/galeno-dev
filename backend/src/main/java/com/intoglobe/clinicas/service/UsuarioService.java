@@ -15,6 +15,8 @@ import com.intoglobe.clinicas.exception.MedicoRequeridoException;
 import com.intoglobe.clinicas.exception.OperacionSobreLaPropiaCuentaException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
 import com.intoglobe.clinicas.exception.UltimaAdministradoraException;
+import com.intoglobe.clinicas.integracion.auth.AltaDeCuenta;
+import com.intoglobe.clinicas.integracion.auth.RegistroDeCuentasDeIdentidad;
 import com.intoglobe.clinicas.mapper.UsuarioMapper;
 import com.intoglobe.clinicas.model.Medico;
 import com.intoglobe.clinicas.model.Organizacion;
@@ -55,10 +57,12 @@ import com.intoglobe.clinicas.security.AuthenticatedUser;
  * mismo correo puede tener cuentas independientes en dos clínicas— y la restricción de la base sigue
  * siendo la última palabra frente a dos peticiones simultáneas.</p>
  *
- * <p><strong>La identidad de autenticación la aporta este servicio</strong> (R6): en local se
- * genera un UUID v4 al crear la cuenta, porque el emisor de desarrollo consulta esta misma tabla
- * para emitir el token. Contra la plataforma real el valor será el {@code sub} del token, que
- * entrará por el mismo parámetro. La cuenta nunca cambia de identidad después.</p>
+ * <p><strong>La identidad de autenticación la aporta el puerto de alta de identidad</strong> (R6,
+ * H1). Este servicio ya no genera el {@code auth_user_id}: se lo pide a
+ * {@link RegistroDeCuentasDeIdentidad}, que es quien sabe si la identidad se inventa en local o la
+ * emite el AuthService de la plataforma. En local ese puerto devuelve un UUID v4, porque el emisor de
+ * desarrollo consulta esta misma tabla para emitir el token; contra la plataforma el valor será el
+ * {@code sub} de Auth, y esta clase no cambia. La cuenta nunca cambia de identidad después.</p>
  *
  * <p><strong>Nadie opera sobre su propia cuenta (R11).</strong> Las dos operaciones destructivas
  * —la baja y el cambio de rol— reciben el {@link AuthenticatedUser} de la sesión, no solo el
@@ -75,22 +79,26 @@ public class UsuarioService {
     private final UsuarioRepository usuarioRepository;
     private final OrganizacionRepository organizacionRepository;
     private final MedicoRepository medicoRepository;
+    private final RegistroDeCuentasDeIdentidad registroDeCuentas;
 
     public UsuarioService(UsuarioRepository usuarioRepository, OrganizacionRepository organizacionRepository,
-            MedicoRepository medicoRepository) {
+            MedicoRepository medicoRepository, RegistroDeCuentasDeIdentidad registroDeCuentas) {
         this.usuarioRepository = usuarioRepository;
         this.organizacionRepository = organizacionRepository;
         this.medicoRepository = medicoRepository;
+        this.registroDeCuentas = registroDeCuentas;
     }
 
     /**
      * Crea una cuenta dentro de la organización indicada.
      *
-     * <p>La identidad de autenticación se genera aquí (R6) y no se recibe del cliente. El médico
-     * se resuelve y se valida contra la organización antes de mapear (R4), y el correo se busca ya
-     * normalizado antes de guardar (R2). El nombre y el teléfono vienen en el request: el nombre es
-     * obligatorio —lo impone el DTO— y el teléfono opcional, y los dos se persisten en las columnas
-     * que la V10 ya creó. No hay una variante de este método que cree la cuenta sin nombre.</p>
+     * <p>La identidad de autenticación la entrega el puerto de alta de identidad (H1) y no se recibe
+     * del cliente: se pide dentro de esta transacción, de modo que un alta de identidad fallida deja la
+     * fila sin escribir. El médico se resuelve y se valida contra la organización antes de mapear (R4),
+     * y el correo se busca ya normalizado antes de guardar (R2). El nombre y el teléfono vienen en el
+     * request: el nombre es obligatorio —lo impone el DTO— y el teléfono opcional, y los dos se
+     * persisten en las columnas que la V10 ya creó. No hay una variante de este método que cree la
+     * cuenta sin nombre.</p>
      *
      * @param organizacionId organización dueña: debe ser el tenant del token
      * @param tenantId       organización del token de la petición
@@ -111,7 +119,8 @@ public class UsuarioService {
                 .orElseThrow(() -> new ResourceNotFoundException("Organizacion", organizacionId));
         var medico = resolverMedico(organizacionId, request);
         exigirCorreoDisponible(organizacionId, request.email(), null);
-        var authUserId = UUID.randomUUID();
+        var authUserId = registroDeCuentas.registrar(new AltaDeCuenta(request.email(), request.nombre(),
+                request.rol(), organizacionId, organizacion.getSlug()));
         var guardado = usuarioRepository.save(
                 UsuarioMapper.aEntidad(organizacion, medico, request, authUserId));
         return UsuarioMapper.aResponse(guardado);
@@ -121,9 +130,10 @@ public class UsuarioService {
      * Crea la cuenta administradora de una organización recién creada (S5).
      *
      * <p>Es la <strong>misma</strong> creación de cuentas que {@link #crear(UUID, UUID, UsuarioRequest)}:
-     * el rol {@code ADMIN}, la identidad de autenticación nueva, el médico nulo y el correo
-     * comprobado dentro de la organización salen de este mismo camino. No existe una segunda forma de
-     * crear un administrador, y por eso el registro público no arma una entidad por su cuenta.</p>
+     * el rol {@code ADMIN}, la identidad de autenticación nueva —pedida al mismo
+     * {@link RegistroDeCuentasDeIdentidad}—, el médico nulo y el correo comprobado dentro de la
+     * organización salen de este mismo camino. No existe una segunda forma de crear un administrador, y
+     * por eso el registro público no arma una entidad por su cuenta.</p>
      *
      * <p>Se diferencia de {@link #crear(UUID, UUID, UsuarioRequest)} en dos cosas, y solo en dos: no
      * recibe el {@code tenantId} del token —la organización acaba de nacer y todavía no hay sesión que
@@ -146,9 +156,10 @@ public class UsuarioService {
     @Transactional
     public UsuarioResponse crearAdministrador(Organizacion organizacion, String nombre, String email) {
         exigirCorreoDisponible(organizacion.getId(), email, null);
-        var authUserId = UUID.randomUUID();
-        var guardado = usuarioRepository.save(UsuarioMapper.aEntidad(organizacion, null,
-                new UsuarioRequest(email, RolUsuario.ADMIN, null, nombre, null), authUserId));
+        var request = new UsuarioRequest(email, RolUsuario.ADMIN, null, nombre, null);
+        var authUserId = registroDeCuentas.registrar(new AltaDeCuenta(request.email(), request.nombre(),
+                request.rol(), organizacion.getId(), organizacion.getSlug()));
+        var guardado = usuarioRepository.save(UsuarioMapper.aEntidad(organizacion, null, request, authUserId));
         return UsuarioMapper.aResponse(guardado);
     }
 
