@@ -286,23 +286,36 @@ el objeto de usuario. En una aplicación clínica eso equivale a una sesión exf
 
 ## ADR-012 · Vigencia del token y ausencia de revocación
 
-**Estado:** Aceptado como supuesto (29-oct-2026), pendiente de validación externa.
+**Estado:** Aceptado y **validado por la plataforma** (respuesta del 3-nov-2026, pregunta 1.8).
+Sustituye al supuesto del 29-oct-2026 que fijaba 30 minutos.
 
 **Contexto:** El frontend ya cierra la sesión por inactividad a los 30 minutos, pero el emisor de
 pruebas firmaba tokens de 8 horas: el cierre era cosmético. Además, revocar tokens exige estado
 en el servidor, lo que rompe el diseño sin sesión.
 
 **Decisión:**
-- Token de acceso de **30 minutos**, alineado con la ventana de inactividad.
-- Refresco de vida **máxima 30 minutos**, deslizante mientras hay actividad.
+- Token de acceso de **60 minutos**, emitido por el AuthService de InToGlobe. La vigencia la fija el
+  emisor: este backend no la elige, la valida (`exp`, ADR-010).
+- Refresco de vida **máxima 30 días** (ventana de renovación de la plataforma).
+- **Sin bloqueo por intentos fallidos de contraseña** en la plataforma: el fallo se registra como
+  evento de negocio (`auth.login_failed`, respuesta 1.6). El bloqueo existe solo para el segundo
+  factor (5 códigos erróneos, 15 minutos). No se implementa bloqueo propio.
+- **Sin cierre por inactividad del lado del servidor.** Lo aplica el frontend a los 30 minutos,
+  como política de cliente **más estricta** que la vigencia del token; un token ya emitido sigue
+  siendo válido hasta su `exp` aunque el cliente haya cerrado la sesión.
 - **Sin revocación en el servidor.** Cerrar sesión borra la cookie de refresco y limpia la memoria
   del cliente, pero no invalida un token de acceso ya emitido.
 
 **Consecuencias:**
-- (+) El cierre por inactividad deja de ser decorativo.
+- (+) El cierre por inactividad deja de ser decorativo, y la vigencia real deja de ser un supuesto.
 - (+) El backend sigue sin estado, que es lo que permite escalarlo sin replicar sesiones.
-- (-) **Un token robado sigue siendo válido hasta 30 minutos** y no hay forma de matarlo antes.
+- (+) No hace falta tabla de bloqueo ni contador de intentos: la deuda de intentos fallidos es de
+  la plataforma y ya viaja como evento de auditoría.
+- (-) **Un token robado sigue siendo válido hasta 60 minutos** y no hay forma de matarlo antes.
   Es la deuda que se acepta a cambio de no mantener una tabla de revocación.
+- (-) **Desvío deliberado, no supuesto vencido:** el frontend cierra a los 30 minutos y el token vive
+  60. Se mantiene así porque el requisito de producto es la ventana de inactividad, no la del
+  token; la diferencia no se "arregla" alargando el cierre del cliente.
 - (-) Si se exigiera revocación inmediata, haría falta una tabla de sesiones y una migración de
   esquema.
 
@@ -402,7 +415,9 @@ sesión y decisión de rutas por rol.
 
 ## ADR-016 · Supuestos pendientes de validación externa
 
-**Estado:** Abierto (29-oct-2026)
+**Estado:** Parcialmente resuelto. Las respuestas de la plataforma llegaron el 3-nov-2026 y
+sustituyen los supuestos de la tabla; queda abierto un solo punto (alcance de la auditoría de
+datos clínicos, que resuelve ADR-014).
 
 **Contexto:** Hay decisiones de producto que corresponden al Product Owner y que fueron
 consultadas por escrito. Al no haber respuesta y con el cronograma atrasado, se adoptó un criterio
@@ -417,20 +432,28 @@ lugar donde se declaran, y respetar dos reglas:
   emisor real publica un endpoint de claves (JWKS), se cambia ese componente y no la validación ni
   el mapeo de claims.
 
-**Pendiente de respuesta:**
+**Resuelto el 3-nov-2026 (deja de ser supuesto):**
 
-| Pregunta | Qué define | Supuesto adoptado |
+| Pregunta | Qué define | Respuesta de la plataforma |
 |---|---|---|
-| Dónde viven las credenciales | Si el backend hashea o no | Viven en el emisor |
-| Qué se hace con `password_hash` | Esquema y alta de usuarios | Queda sin escritor |
-| Qué claims emite el servicio real | Contrato del token | Los de ADR-010 |
-| Cómo se entrega la clave pública | Clave fija o JWKS | Clave fija configurada |
-| Duración y refresco del token | Vigencia de sesión | 30 minutos |
-| Cierre por inactividad | Requisito normativo | 30 minutos |
-| Alcance de la auditoría | Trazabilidad clínica | Diferida |
+| Dónde viven las credenciales | Si el backend hashea o no | Viven en el emisor. Este backend nunca ve ni guarda contraseñas. |
+| Qué se hace con `password_hash` | Esquema y alta de usuarios | Se **retira** en una migración nueva; en su lugar se guarda el identificador del usuario en Auth. |
+| Qué claims emite el servicio real | Contrato del token | Los de ADR-010 (validados localmente, sin llamada por request). |
+| Cómo se entrega la clave pública | Clave fija o JWKS | **Clave fija en PEM**, entregada por canal privado. No hay endpoint JWKS. |
+| Duración y refresco del token | Vigencia de sesión | `accessToken` **60 minutos**; `refreshToken` **30 días** (ADR-012). |
+| Cierre por inactividad | Requisito normativo | La plataforma no lo implementa: lo aplica el frontend (ADR-012). |
+| Bloqueo por intentos fallidos | Política de la cuenta | No existe para contraseña; el fallo se audita. El segundo factor sí bloquea (ADR-012). |
+
+**Abierto todavía:**
+
+| Pregunta | Qué define | Estado |
+|---|---|---|
+| Alcance de la auditoría de datos clínicos | Trazabilidad clínica | Ya hay endpoints con datos de paciente: el disparador de ADR-014 se cumplió y se resuelve allí. |
 
 **Consecuencias:**
 - (+) El trabajo avanza sin bloquearse y sin esconder la deuda.
-- (-) Si la respuesta contradice un supuesto, hay retrabajo acotado y conocido de antemano.
+- (+) Las seis respuestas recibidas se aplicaron a ADR-012, al esquema (retiro de `password_hash`) y
+  a la validación de la clave pública, en lugar de quedar como supuesto perpetuo.
 - (-) La documentación debe revisarse cuando lleguen las respuestas: un supuesto vencido es peor
-  que un supuesto declarado.
+  que un supuesto declarado. Este ADR se actualizó el 11-dic-2026 para no ser el ejemplo de su
+  propia advertencia.

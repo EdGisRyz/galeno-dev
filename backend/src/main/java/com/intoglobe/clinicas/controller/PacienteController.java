@@ -83,9 +83,10 @@ public class PacienteController {
      *
      * <p>La organización no se recibe en el cuerpo: llega por la ruta porque un paciente no
      * puede cambiar de dueño. El service resuelve la organización contra la base y la
-     * compara con el tenant del claim antes de nada, así que una organización ajena responde
-     * {@code 404} sin consultar el repositorio; una inexistente responde el mismo {@code 404}
-     * en vez de dejar que la clave foránea produzca un {@code 500}.</p>
+     * compara con el tenant del claim antes de nada, así que una organización distinta de la
+     * del token responde {@code 403} (el path es una afirmación del cliente y desmentirla no
+     * cuesta ninguna lectura); una inexistente responde {@code 404} en vez de dejar que la
+     * clave foránea produzca un {@code 500}.</p>
      *
      * @param organizacionId organización dueña tomada del path
      * @param request        datos de entrada validados
@@ -99,7 +100,9 @@ public class PacienteController {
                     content = @Content(schema = @Schema(implementation = PacienteResponse.class))),
             @ApiResponse(responseCode = "400", description = "Datos inválidos, JSON mal formado o identificador de la organización con formato inválido",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "404", description = "Organización inexistente o distinta de la organización del token",
+            @ApiResponse(responseCode = "403", description = "Organización del path distinta de la organización del token",
+                    content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
+            @ApiResponse(responseCode = "404", description = "Organización inexistente",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     })
     public ResponseEntity<PacienteResponse> crear(
@@ -115,7 +118,7 @@ public class PacienteController {
      *
      * <p>La existencia del padre es parte del contrato de la ruta anidada: un id inexistente
      * responde 404 en vez de un {@code 200 []} que ocultaría el error del cliente, y un id de
-     * otra organización responde el mismo 404 sin llegar a consultar el listado. Las dos
+     * otra organización responde {@code 403} sin llegar a consultar el listado. Las dos
      * comprobaciones viven en el service. Los pacientes dados de baja lógica quedan fuera del
      * listado, y el orden lo fija la consulta del repositorio: es parte del contrato y evita
      * que cada cliente reordene por su cuenta.</p>
@@ -131,7 +134,9 @@ public class PacienteController {
                     content = @Content(array = @ArraySchema(schema = @Schema(implementation = PacienteResponse.class)))),
             @ApiResponse(responseCode = "400", description = "Identificador de la organización con formato inválido",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "404", description = "Organización inexistente o distinta de la organización del token",
+            @ApiResponse(responseCode = "403", description = "Organización del path distinta de la organización del token",
+                    content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
+            @ApiResponse(responseCode = "404", description = "Organización inexistente",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     })
     public ResponseEntity<List<PacienteResponse>> listarPorOrganizacion(
