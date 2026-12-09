@@ -38,3 +38,14 @@ spring:
   h2:
     console:
       enabled: false
+
+  # =====================================================
+  # Sesión de JPA acotada a la transacción (H13)
+  # =====================================================
+  # Sin este valor, Hibernate deja la sesión abierta mientras se renderiza la respuesta
+  # (`open-in-view` viene en `true` por omisión). Eso permite que la capa web dispare cargas
+  # perezosas que la capa de servicio nunca pidió, así que una consulta que funciona en
+  # ejecución puede no existir en las pruebas —y al revés—. Aquí se fija igual que en
+  # `application-test.properties`: lo que se prueba es lo que se ejecuta.
+  jpa:
+    open-in-view: false
