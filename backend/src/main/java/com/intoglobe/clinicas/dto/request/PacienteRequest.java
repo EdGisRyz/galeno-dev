@@ -14,87 +14,55 @@ import jakarta.validation.constraints.Size;
 /**
  * Cuerpo de entrada para crear y actualizar un paciente.
  *
- * <p>Deliberadamente no incluye la organización. La pertenencia de un paciente es
- * inmutable y estructural —es el límite de tenant—: llega por el path del
- * {@code POST} ({@code /api/v1/organizaciones/{organizacionId}/pacientes}) y el
- * {@code PUT} no la recibe en absoluto. Como el cuerpo no puede expresar un cambio
- * de organización, no existe caso de discrepancia que rechazar y un único DTO sirve
- * para ambas operaciones, de modo que la validación no diverge entre crear y
- * actualizar.</p>
+ * <p>No incluye la organización porque la pertenencia es el límite de tenant y es inmutable: llega por el
+ * path del {@code POST} y el {@code PUT} no la recibe, así que el cuerpo no puede expresar un cambio de
+ * dueño y un solo DTO sirve para las dos operaciones. Tampoco incluye {@code activo} ni
+ * {@code createdAt}: la baja y la reactivación son operaciones propias y la fecha de alta la asigna el
+ * sistema.</p>
  *
- * <p>Tampoco incluye {@code activo} ni {@code createdAt}: la baja y la reactivación
- * son operaciones propias —{@code DELETE /pacientes/{id}} para la baja lógica y
- * {@code POST /pacientes/{id}/activar} para la reactivación, ambas idempotentes y sin
- * cuerpo— y la fecha de alta es un dato que asigna el sistema. La columna {@code created_at}
- * es {@code updatable = false} en la entidad, así que un cliente no puede
- * sobrescribirla ni enviándola en el cuerpo de la actualización.</p>
+ * <p><strong>Dos ausencias a propósito.</strong> {@code email} no lleva {@code @Email} porque la columna
+ * de V1 no declara formato: validarlo aquí rechazaría datos que hoy se almacenan. {@code notas} no
+ * declara longitud porque la columna es {@code TEXT}.</p>
  *
- * <p><strong>{@code email} no lleva {@code @Email} a propósito.</strong> La columna
- * {@code paciente.email} de V1 es {@code VARCHAR(180)} sin CHECK ni formato
- * declarado: agregar aquí una validación de formato sería inventar una regla que la
- * base no tiene y rechazar datos que hoy sí se almacenan. Es una decisión declarada,
- * no un olvido.</p>
+ * <p><strong>La CURP es opcional</strong> —urgencia, menor, extranjero— y no lleva {@code @NotBlank};
+ * vacía se guarda como {@code null} para no competir por el hueco de la restricción única. Llega ya
+ * canónica a la validación porque el constructor compacto delega en
+ * {@link Paciente#normalizarCurp(String)}: de ahí que el {@code @Pattern} exija la forma canónica y
+ * acepte minúsculas. La validación es <strong>estructural</strong>: comprobar que la CURP existe en el
+ * registro nacional queda fuera de alcance.</p>
  *
- * <p><strong>{@code notas} no declara longitud</strong> porque la columna es
- * {@code TEXT} en V1 y no fija límite. Poner un máximo aquí sería inventar una
- * restricción ausente en el schema.</p>
- *
- * <p><strong>La CURP es opcional y viaja plana.</strong> Un paciente puede registrarse sin ella
- * —urgencia, menor, extranjero— y eso es normal, así que no lleva {@code @NotBlank}. Cuando viene,
- * su estructura se valida aquí; cuando viene vacía se acepta y se guarda como {@code null}, para
- * que dos pacientes sin CURP no compitan por el mismo hueco en la restricción única de la base.</p>
- *
- * <p><strong>La CURP llega ya canónica a la validación.</strong> El constructor compacto la recorta
- * y la pasa a mayúsculas delegando en {@link Paciente#normalizarCurp(String)}, que es la única
- * definición de «la misma CURP» del módulo, y convierte el vacío en {@code null}. De ahí que el
- * {@code @Pattern} exija la forma canónica y a la vez acepte minúsculas: cuando el cuerpo trae
- * {@code sasc850101mdfrrn01}, lo que se valida es {@code SASC850101MDFRRN01}.</p>
- *
- * <p><strong>La validación de la CURP es estructural, no autoritativa.</strong> El
- * {@code @Pattern} comprueba 18 posiciones con la forma declarada —cuatro letras, seis dígitos,
- * sexo, cinco letras, homoclave y dígito de control—, que es lo que este borde puede afirmar sin
- * salir de la petición. Comprobar que la CURP existe en el registro nacional, o que su dígito de
- * control cierra, queda fuera de alcance: aquí solo se rechaza lo que no puede ser una CURP.</p>
- *
- * <p>El resto de los campos opcionales no se normaliza: llegan al mapper tal como el cliente los
- * envió, porque el contrato de actualización es un reemplazo y una cadena vacía significa «campo
- * presente y vacío», no «campo ausente». Solo la CURP se canoniza, porque de ella depende la
+ * <p>El resto de los opcionales no se normaliza, porque el {@code PUT} es un reemplazo y una cadena
+ * vacía significa «campo presente y vacío». Solo la CURP se canoniza, porque de ella depende la
  * unicidad.</p>
  *
- * <p><strong>Formato de los datos de la ficha.</strong> Nombre, ocupación, nombre del responsable y
- * parentesco son texto sin dígitos; teléfono y teléfono del responsable comparten la regla de
- * teléfono. Las expresiones no se escriben aquí: son las de {@link PatronesDeFormato}, las mismas
- * que usan médico y consultorio, porque dos copias desincronizadas aceptarían en un formulario lo
- * que rechazan en otro. El <strong>domicilio es libre y solo tiene un máximo de longitud</strong>:
- * una dirección lleva número de casa —{@code Av. Juárez 210}— y aplicarle el alfabeto del nombre
- * rechazaría la mitad de las direcciones reales.</p>
+ * <p><strong>Formato de la ficha.</strong> Nombre, ocupación, nombre del responsable y parentesco son
+ * texto sin dígitos; los dos teléfonos comparten la regla de teléfono; y las expresiones son las de
+ * {@link PatronesDeFormato}, las mismas de médico y consultorio, porque dos copias desincronizadas
+ * aceptarían en un formulario lo que rechazan en otro. El <strong>domicilio es libre</strong> con solo
+ * un máximo: una dirección lleva número —{@code Av. Juárez 210}— y aplicarle el alfabeto del nombre
+ * rechazaría la mitad de las reales.</p>
  *
- * <p><strong>El parentesco y el nombre del responsable se validan juntos.</strong> Cada campo por
- * separado puede ser correcto —`parentesco = "amigo"` es un valor válido y `nombreResponsable`
- * vacío es un campo opcional— y aun así la ficha no describe nada: dice qué es esa persona del
- * paciente sin decir quién es. La regla es de clase ({@link #isResponsableInformadoCuandoHayParentesco()})
- * porque cruza dos campos, y va en **una sola dirección**: los dos campos vacíos son el caso normal
- * —un paciente que llega solo al mostrador— y un responsable sin parentesco también es válido.</p>
+ * <p><strong>Parentesco y responsable se validan juntos.</strong> Cada campo por separado puede ser
+ * correcto y aun así la ficha no describe nada: un parentesco informado con el responsable vacío dice qué
+ * es esa persona sin decir quién es. Va en una sola dirección: los dos vacíos son el caso normal —un
+ * paciente que llega solo al mostrador— y un responsable sin parentesco también es válido.</p>
  *
  * <p>Las validaciones Jakarta viven aquí, nunca en la entidad.</p>
  *
  * @param nombre          nombre del paciente (obligatorio, 1..160 caracteres, sin dígitos)
- * @param telefono        teléfono de contacto (opcional, 7..20 caracteres con dígitos, {@code +}
- *                        inicial opcional, espacios, guiones y paréntesis)
+ * @param telefono        teléfono de contacto (opcional, 7..20 caracteres: dígitos, {@code +} inicial
+ *                        opcional, espacios, guiones y paréntesis)
  * @param fechaNacimiento fecha de nacimiento (opcional, {@code DATE} sin hora ni zona)
  * @param sexo            sexo registrado (opcional, uno de {@code M}, {@code F}, {@code O})
- * @param email           correo electrónico (opcional, máx. 180 caracteres, sin
- *                        validación de formato)
+ * @param email           correo electrónico (opcional, máx. 180 caracteres, sin validación de formato)
  * @param notas           notas libres (opcional, columna {@code TEXT})
  * @param curp            CURP del paciente (opcional, 18 posiciones; se guarda canónica)
  * @param ocupacion       ocupación del paciente (opcional, máx. 120 caracteres, sin dígitos)
  * @param domicilio       domicilio del paciente (opcional y libre, máx. 240 caracteres)
  * @param nombreResponsable nombre del responsable (opcional, máx. 160 caracteres, sin dígitos)
- * @param telefonoResponsable teléfono del responsable (opcional, 7..20 caracteres, misma regla
- *                        que {@code telefono})
- * @param parentesco      parentesco del responsable con el paciente (opcional, máx. 40
- *                        caracteres, sin dígitos); si viene informado, exige
- *                        {@code nombreResponsable}
+ * @param telefonoResponsable teléfono del responsable (opcional, 7..20 caracteres, regla de {@code telefono})
+ * @param parentesco      parentesco del responsable (opcional, máx. 40 caracteres, sin dígitos); si viene
+ *                        informado, exige {@code nombreResponsable}
  */
 public record PacienteRequest(
 
@@ -110,7 +78,7 @@ public record PacienteRequest(
         @Schema(description = "Teléfono de contacto del paciente; null o vacío si no se registró. "
                 + "De 7 a 20 caracteres: dígitos, un + inicial opcional, espacios, guiones y paréntesis.",
                 example = "+52 55 5555 4321")
-        // El máximo de 20 vive dentro del patrón compartido: declarar además @Size produciría dos
+        // El máximo de 20 vive dentro del patrón compartido: un @Size además produciría dos
         // mensajes para el mismo dato.
         @Pattern(regexp = PatronesDeFormato.TELEFONO)
         String telefono,
@@ -139,10 +107,9 @@ public record PacienteRequest(
                 + "dentro de la organización y se guarda en mayúsculas.",
                 example = "SASC850101MDFRRN01")
         @Size(max = 18)
-        // Acepta vacío (la CURP es opcional) y acepta minúsculas (el constructor compacto ya
-        // canonizó el valor); cuando hay valor exige las 18 posiciones de una CURP: cuatro
-        // letras, seis dígitos de la fecha, sexo, cinco letras, homoclave alfanumérica y dígito
-        // de control. Es estructural: la validación autoritativa es del registro nacional.
+        // Acepta vacío (la CURP es opcional) y minúsculas (el constructor compacto ya canonizó el
+        // valor); con valor exige 18 posiciones: cuatro letras, seis dígitos, sexo, cinco letras,
+        // homoclave y dígito de control. Estructural: la autoritativa es del registro nacional.
         @Pattern(regexp = "^$|^(?i)[A-Z]{4}\\d{6}[HM][A-Z]{5}[A-Z0-9]\\d$")
         String curp,
 
@@ -157,8 +124,7 @@ public record PacienteRequest(
                 + "máximo 240 caracteres: una dirección lleva números y letras mezclados.",
                 example = "Av. Reforma 123, Col. Centro")
         // Libre a propósito: aquí NO se aplica el patrón de texto sin dígitos. `Av. Juárez 210` es
-        // una dirección válida y restringirla al alfabeto del nombre rompería la mayoría de las
-        // reales. Solo se limita la longitud que declara la columna.
+        // una dirección válida y restringirla rompería la mayoría de las reales.
         @Size(max = 240)
         String domicilio,
 
@@ -186,14 +152,9 @@ public record PacienteRequest(
     /**
      * Canoniza la CURP en el borde de la API, antes de que Bean Validation la mire.
      *
-     * <p>Se delega en {@link Paciente#normalizarCurp(String)} para que la forma canónica tenga una
-     * sola definición: recorta, pasa a mayúsculas y convierte el vacío en {@code null}. Así
-     * {@code "  sasc850101mdfrrn01 "} y {@code "SASC850101MDFRRN01"} son la misma CURP, y una CURP
-     * en blanco es «no se registró» en lugar de una cadena vacía que competiría consigo misma en
-     * la restricción única de la base.</p>
-     *
-     * <p>Es idempotente respecto del mapper y de la entidad, que vuelven a aplicarla: las tres
-     * capas comparten la misma función, así que no pueden discrepar.</p>
+     * <p>Delega en {@link Paciente#normalizarCurp(String)}, única definición de la forma canónica: así
+     * {@code "  sasc850101mdfrrn01 "} y {@code "SASC850101MDFRRN01"} son la misma CURP, y una CURP en
+     * blanco es «no se registró» en lugar de una cadena vacía que competiría consigo misma.</p>
      */
     public PacienteRequest {
         curp = Paciente.normalizarCurp(curp);
@@ -202,15 +163,11 @@ public record PacienteRequest(
     /**
      * Regla de dos campos de la ficha: si hay parentesco, el nombre del responsable es obligatorio.
      *
-     * <p>El nombre del método se lee como la regla —«responsable informado cuando hay
-     * parentesco»— porque es el nombre que el resumen de errores de validación usa para señalar la
-     * regla: {@code El campo responsableInformadoCuandoHayParentesco es inválido}. El texto propio
-     * del rechazo es el del mensaje de la restricción.</p>
-     *
-     * <p>Un parentesco en blanco cuenta como «no registrado», igual que el resto de los campos
-     * opcionales del contrato. Un responsable en blanco no cuenta como informado: es justamente lo
-     * que la regla prohíbe. El camino inverso no se valida a propósito —un responsable sin
-     * parentesco es un dato real— y los dos campos vacíos tampoco producen error.</p>
+     * <p>El nombre del método es el que el resumen de errores de validación usa para señalar la regla:
+     * {@code El campo responsableInformadoCuandoHayParentesco es inválido}. Un parentesco en blanco cuenta
+     * como «no registrado» y un responsable en blanco no cuenta como informado. El camino inverso no se
+     * valida a propósito —un responsable sin parentesco es un dato real— y los dos vacíos tampoco producen
+     * error.</p>
      *
      * @return {@code true} si la ficha cumple la regla de los dos campos
      */

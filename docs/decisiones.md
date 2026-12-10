@@ -1136,3 +1136,161 @@ lo lleva a una forma canónica documentada y lo compara con las constantes de
 - (-) `TEXTO_SIN_DIGITOS_OPCIONAL` no tiene pareja en el frontend (allí el patrón base ya acepta
   la cadena vacía), así que la paridad cubre cinco expresiones y no seis. La prueba lo declara en
   lugar de fingir que compara todo.
+
+## ADR-022 · Comentarios: qué hace el código, por qué el comentario, y el recorte por módulo
+
+**Estado:** Aceptado (10-dic-2026)
+
+**Contexto:** El backend tiene más líneas de comentario que de código. Medido sobre `src/main/java`
+con un criterio único —línea de comentario es la que pertenece a un bloque `//`, `/* */` o `/** */`,
+incluidos sus delimitadores y sus líneas en blanco; línea de código es toda línea no vacía que no sea
+comentario—, el 10-dic-2026 daba **8,327 líneas de comentario contra 6,313 de código: ratio 1.32**.
+La revisión técnica lo señala (H18) y el módulo `paciente` era su ejemplo: 941 contra 696, **ratio
+1.35**.
+
+El diagnóstico, archivo por archivo, es siempre el mismo y tiene tres formas:
+
+1. **Duplicación triple.** El Javadoc de un método repetía lo que ya decía su `@Operation`, y a veces
+   también su `@ApiResponses`, y a veces también el propio nombre del método. Lo mismo en los DTO,
+   donde el `@param` repetía palabra por palabra el `@Schema` del campo.
+2. **Razonamiento largo escondido en el código.** Decisiones con contexto, alternativas descartadas y
+   consecuencias vivían dentro de un Javadoc de cuarenta líneas, donde nadie las busca y donde
+   envejecen sin que nada las revise: la mitad de ese texto ya estaba en un ADR, o debería estarlo.
+3. **Referencias internas.** `S3`, `S11`, `D5.7`, `L2`, `R-SEG-04`, `H12`: números que solo el equipo
+   de esta sesión puede descifrar y que dentro de seis meses no significan nada. En el módulo
+   `paciente` había catorce referencias de ese tipo.
+
+Y una cuarta forma que solo se ve al recortar: **el comentario que ya es falso**. En `paciente` había
+tres. El Javadoc del `PacienteController` afirmaba que la cadena de filtros «exige `ADMIN` para crear,
+actualizar, dar de baja y reactivar, y admite `MEDICO` solo en las dos lecturas»; `SecurityConfig`
+concede además `RECEPCIONISTA` en las cuatro escrituras desde que recepción administra las fichas del
+mostrador. El de `buscarPorId` decía que «la comparación la hace el service con la organización del
+paciente y el tenant del claim», que dejó de ser cierto cuando ADR-021 llevó esa comparación al
+`WHERE`. Y la entidad decía ser «espejo columna por columna de la tabla `paciente` de V1» cuando seis
+de sus dieciséis columnas llegaron en V8. Ninguna prueba podía notarlo: un comentario equivocado no
+falla, solo desinforma.
+
+**Decisión:**
+
+**1. La regla.** **El código dice qué hace; el comentario dice por qué.** Un comentario útil ocupa una
+a tres líneas y responde una pregunta que el código no responde: una restricción externa, una
+alternativa descartada, una consecuencia no obvia. Si el razonamiento no cabe en tres líneas, no va
+en el código: va en un ADR y se enlaza por su número (`ADR-021`), que es estable y público.
+
+**2. Qué es ruido.** Se elimina, sin sustituirlo por nada:
+
+- Lo que el nombre ya dice. `/** Lista los pacientes activos de una organización, ordenados por
+  nombre. */` sobre `listarActivosPorOrganizacion` no añade información.
+- Lo que repite el contrato OpenAPI. `@Operation` y `@ApiResponses` **son** el contrato y no se
+  tocan; el Javadoc que los parafrasea se borra.
+- Lo que repite el `@Schema` de un DTO campo por campo.
+- La narración de la implementación («primero se crea la variable, luego se guarda»).
+- Las referencias internas de proceso (`S#`, `D#`, `H#`, `R-SEG-#`, `L#`, números de requerimiento
+  sueltos). Si la referencia aporta algo, se sustituye por el ADR o el documento que la sostiene.
+
+**3. Qué se conserva.** Todo lo que no está en el código y que alguien necesitaría saber antes de
+cambiarlo. En `paciente` sobrevivieron, comprimidas: por qué la CURP se guarda recortada y en
+mayúsculas y por qué el vacío se guarda como `NULL`; por qué un path de otra organización responde
+`403` y un recurso ajeno pedido por id responde `404`; por qué el listado ordena por nombre y por qué
+el `id` cierra el desempate; por qué la baja es lógica y por qué la reactivación es una ruta propia;
+por qué la auditoría es fire-and-forget, no espera al `commit` y no registra la traza; por qué
+`@ManyToOne` es `LAZY`; por qué `createdAt` es `OffsetDateTime` y `sexo` un `String` que valida el
+CHECK; por qué `email` no lleva `@Email`; por qué el mapper lee de la organización solo su `id`.
+
+Los bloques `@param`, `@throws` y `@return` que describen el contrato público **se conservan**: se
+recorta la prosa que sobra dentro de ellos, no el dato. Es la parte que fija el suelo del ratio, y por
+eso se mide aparte (ver la tabla de medición).
+
+**4. Por qué por módulo y no de golpe.** Dos razones, y las dos se vieron en este módulo.
+
+- **El diff tiene que ser revisable.** Un barrido del repositorio serían unas 8,300 líneas quitadas de
+  una vez, sin forma de revisar que el porqué se conservó. Un módulo son unos cientos de líneas de
+  comentario, y un revisor puede leerlas y decir «esto explicaba algo que ahora no está».
+- **Ninguna prueba detecta el porqué perdido.** La suite no cambia cuando se borra un comentario: en
+  este módulo, las 1,161 pruebas quedaron idénticas antes y después. Un recorte grande y silencioso es
+  exactamente el cambio que puede llevar a alguien a «arreglar» un `404` que era deliberado. Por eso el
+  porqué que se conserva se decide de a un módulo, con su revisión, y por eso este ADR deja escrito qué
+  se conservó.
+
+**5. Cómo se comprueba que no cambió el código.** La regla operativa del recorte es que **no se toca una
+sola línea de código**: ni firmas, ni cuerpos, ni anotaciones de validación, ni `@Operation`, ni
+`@ApiResponses`. La comprobación no es de confianza, es mecánica, y se hace de dos maneras que deben
+coincidir:
+
+- `git diff -U0` del módulo: todas las líneas cambiadas empiezan por ` * `, ` */`, ` /**`, ` //` o son
+  continuación de esas; ninguna es una línea de código.
+- comparar contra `HEAD` la lista de **líneas no comentario** de cada archivo (incluidas las vacías,
+  para que ni siquiera la estructura cambie): las siete listas salen idénticas.
+
+**6. La medición del módulo modelo.** `paciente`, antes y después, con el mismo criterio:
+
+| Archivo | Antes (com/cód) | Después (com/cód) |
+|---|---|---|
+| `controller/PacienteController.java` | 141 / 163 | 80 / 163 |
+| `service/PacienteService.java` | 300 / 157 | 142 / 157 |
+| `repository/PacienteRepository.java` | 99 / 27 | 64 / 27 |
+| `model/Paciente.java` | 186 / 167 | 110 / 167 |
+| `mapper/PacienteMapper.java` | 61 / 44 | 39 / 44 |
+| `dto/request/PacienteRequest.java` | 122 / 83 | 79 / 83 |
+| `dto/response/PacienteResponse.java` | 32 / 55 | 25 / 55 |
+| **Módulo** | **941 / 696 = 1.35** | **539 / 696 = 0.77** |
+
+De las 539 líneas que quedan, **122 son `@param`/`@throws`/`@return`** del contrato público —la regla
+manda conservarlas—, **105 son estructura** (`/**`, `*/` y las líneas en blanco del bloque) y **312 son
+prosa**, es decir el porqué que no está en el código. El backend entero pasó de 8,327 / 6,313 = **1.32**
+a 7,925 / 6,313 = **1.26**: el módulo modelo es un 7 % del total de comentarios, así que sirve de vara,
+no de resultado. Bajarlo a 0.77 no baja el del backend; lo que fija es **el criterio y el techo**: un
+módulo terminado no debería superar 0.8 con este criterio.
+
+**7. Los módulos que faltan.** Por volumen de comentario, en este orden:
+
+| Módulo | com / cód | ratio |
+|---|---|---|
+| `Usuario` (controller, service, repository, DTOs, mapper) | 872 / 591 | 1.48 |
+| `HorarioMedico` + `HorarioConsultorio` + `MedicoConsultorio` | 1,268 / 867 | 1.46 |
+| `Medico` | 609 / 502 | 1.21 |
+| `Consultorio` | 574 / 476 | 1.21 |
+| `Organizacion` | 382 / 383 | 1.00 |
+| `SecurityConfig` | 398 / 150 | 2.65 |
+| `JwtAuthenticationFilter` | 128 / 204 | 0.63 |
+| `AuthPublicKey` | 104 / 99 | 1.05 |
+| `TenantAccessGuard` | 89 / 28 | 3.18 |
+| `GlobalExceptionHandler` (más las excepciones de validación) | 799 / 436 | 1.83 |
+| `integracion/{auth,audit}` (puertos y adaptadores) | 400 / 209 | 1.91 |
+| `paginacion/` (`PeticionDePagina`, `ResolutorDePeticionDePagina`, `Pagina`, `CatalogoDeOrden`) | 209 / 243 | 0.86 |
+| `validation/PatronesDeFormato` | 113 / 12 | 9.42 |
+
+Los números son del reparto por nombre de archivo del 10-dic-2026, con el mismo criterio que la
+medición anterior; los de `security/` y `exception/` se dan por archivo o por grupo nombrado para que
+la comparación siguiente sepa qué contar.
+
+`PatronesDeFormato` es el caso extremo y no se resuelve recortando: doce líneas de código con seis
+expresiones regulares explicadas línea por línea. Ahí el destino natural es un ADR de formatos y tres
+líneas por patrón.
+
+**8. El comentario que envejeció se corrige, no se borra.** Cuando el recorte encuentra un comentario
+que contradice al código, la regla no es eliminarlo sino arreglarlo y anotarlo: el comentario falso
+señala un cambio de comportamiento que alguien hizo sin actualizar su explicación, y esa explicación
+—corregida— es justo la que hay que conservar. Los tres casos de este módulo quedan corregidos en el
+mismo cambio y nombrados en el informe de la tarea.
+
+**Consecuencias:**
+
+- (+) El módulo `paciente` pasa de 1.35 a 0.77 sin perder ninguna explicación de porqué, y el criterio
+  queda escrito para el siguiente.
+- (+) El contrato OpenAPI y la validación no se movieron: `@Operation`, `@ApiResponses`, `@Schema` y las
+  anotaciones de Jakarta están intactos, y la suite no cambió ni una expectativa.
+- (+) Tres comentarios que mentían quedan corregidos. Uno de ellos describía la matriz de roles al revés
+  de como la aplica `SecurityConfig`.
+- (+) El razonamiento largo que vivía en Javadocs ya tiene casa: los ADR. Un ADR se revisa y se fecha;
+  un Javadoc de cuarenta líneas no.
+- (-) El ratio del backend apenas se movió (1.32 → 1.26) porque un módulo es un 7 % del total. La
+  mejora es real donde importa —el módulo que se lee y se copia— pero el número global solo baja
+  cuando se hagan los ocho módulos que faltan, y eso es trabajo de varias sesiones.
+- (-) El recorte es una convención, no una regla que el compilador haga cumplir. Nada impide que el
+  próximo Javadoc vuelva a tener cuarenta líneas. ArchUnit fija dependencias (ADR-020), no longitudes
+  de comentario; si esto se degrada, la defensa es la revisión, con este ADR como referencia.
+- (-) El criterio de medición es explícito pero no está automatizado: no hay script en el repositorio
+  que cuente líneas de comentario, así que el próximo que mida puede usar otro y obtener otro número.
+  El criterio queda escrito acá para que la comparación sea posible; automatizarlo es una tarea
+  pendiente, no un supuesto.
