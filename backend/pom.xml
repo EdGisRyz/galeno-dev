@@ -128,6 +128,18 @@
 			<artifactId>spring-boot-starter-webmvc-test</artifactId>
 			<scope>test</scope>
 		</dependency>
+		<dependency>
+			<groupId>com.tngtech.archunit</groupId>
+			<artifactId>archunit-junit5</artifactId>
+			<!--
+				ArchUnit lee el bytecode ya compilado y afirma las dependencias entre paquetes que fija
+				ADR-020: es una herramienta de aserción, no parte de la aplicación. Con alcance test no se
+				empaqueta en el artefacto de producción (R-SEG-09) y el código de main no puede usarla.
+				La versión va explícita porque el padre de Spring Boot no la gestiona
+			-->
+			<version>1.5.1</version>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
 
 	<build>

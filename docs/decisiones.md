@@ -839,3 +839,193 @@ cabeceras no den.
 - (-) El orden por `curp` ordena por el texto canónico (mayúsculas), no por una colación local: la
   base no tiene configuración de idioma por columna y añadirla es una decisión de esquema, no de
   paginación.
+
+---
+
+## ADR-020 · Arquitectura en capas, organización por capa y reglas de ArchUnit
+
+**Estado:** Aceptado (9-dic-2026)
+
+**Contexto:** La revisión técnica (H9) propone reorganizar el backend por feature y fijar la
+arquitectura con ArchUnit. Ninguna de las dos cosas estaba decidida: no existía documento que
+dijera **qué estilo tiene el proyecto**, y las dependencias entre paquetes se sostenían por
+disciplina, sin nada que impidiera invertirlas en un cambio distraído.
+
+El estado real, medido con `ClassFileImporter` sobre `backend/target/classes` (126 archivos en 12
+paquetes de primer nivel, 18 contando los subpaquetes):
+
+- `controller → service → repository` es el camino de una petición, pero **el dominio no está
+  aislado**: 8 de los 12 archivos de `model/` son `@Entity` con anotaciones JPA, y los servicios
+  reciben y devuelven DTO (8 de los 9 servicios de `service/` importan `dto.request` o
+  `dto.response`).
+- Dos DTO de entrada llaman a funciones estáticas de la entidad (`Paciente.normalizarCurp`,
+  `Usuario.recortarEmail`): la forma canónica de un dato vive en el modelo y la aplica el contrato
+  HTTP.
+- `security/` conoce `model`, `repository`, `dto` y `config`; `config/` cablea `security`; y
+  `model/ConfiguracionTenant` nombra en sus `@Convert` el converter de cifrado que vive en
+  `security/cifrado`.
+
+**Decisión:**
+
+**1. Arquitectura en capas, no Clean Architecture.** El estilo del proyecto es
+`controller → service → repository`, con `dto` como contrato de entrada y salida, `mapper` como
+traducción y `model` como centro. **No** hay capa de dominio independiente de la infraestructura y
+no se introduce ahora.
+
+El coste, escrito para que nadie lo descubra después:
+
+- **Las entidades son la persistencia.** Un cambio de esquema toca el modelo, y el modelo no se
+  puede probar ni reutilizar sin JPA en el classpath. `ConfiguracionTenant` incluso nombra
+  `security.cifrado.ApiKeyCifradaConverter` en sus `@Convert` (excepción declarada más abajo).
+- **El servicio devuelve DTO.** El contrato HTTP entra hasta la capa de aplicación: renombrar un
+  campo de la respuesta obliga a tocar el servicio, y su prueba compara DTO, no dominio.
+- **La regla de formato se comparte sin arista.** `validation/PatronesDeFormato` lo usan los DTO de
+  entrada como constante de `@Pattern(regexp = …)`; al ser `public static final String`, el
+  compilador inlina el valor y no queda referencia a la clase, así que **ninguna regla de
+  dependencia puede atar esa validación**: se puede cambiar sin que la arquitectura se entere.
+- Migrar a Clean Architecture no es mover carpetas: es reescribir cada entidad, servicio, mapper y
+  prueba. Lo que se ganaría no lo necesita el producto de hoy, y lo que costaría se paga en
+  estabilidad de la rama.
+
+**2. Organización por capa, no feature-first.** Se consideró y **no se adopta por ahora**.
+
+- **Qué costaría:** mover los 126 archivos de `main` y 92 de prueba, reescribir todos los imports,
+  perder `git blame` de la reorganización, y conflictos con las ramas abiertas del equipo.
+- **Qué se pierde al no hacerlo:** nada de comportamiento; se mantiene el coste de navegación de
+  una convención por capa, que con 12 paquetes de primer nivel sigue siendo legible.
+- **Qué problema resuelve feature-first que hoy no está medido:** que cada cambio toque cuatro
+  carpetas a la vez y que dos equipos se pisen. No hay evidencia de ninguno de los dos en este
+  repositorio.
+- **Condiciones que lo justificarían** (cualquiera de las tres): un dominio que pase de ~30 clases
+  propias; dos equipos trabajando en paralelo sobre dominios distintos; que la mayoría de los
+  cambios toquen a la vez `controller`, `service`, `repository` y `dto` de un mismo dominio. Si se
+  cumple, se migra **módulo por módulo**, no de una vez.
+
+**3. `integracion/` es una frontera de salida, no una feature.** `integracion.auth`
+(`RegistroDeCuentasDeIdentidad` con su implementación local) e `integracion.audit`
+(`RegistroDeAuditoria` y sus eventos) agrupan **el contrato con un sistema externo**, no un dominio
+de la clínica: no tienen entidad, repositorio ni controlador propios y no aparecen en el path de la
+API. Por eso viven fuera de la convención por capa y así se quedan; no es un descuido de la
+estructura. Su lugar en las reglas:
+
+- Los usa `service` (y `controller` solo para la auditoría de la petición); **ellos no usan**
+  `controller` ni `service`.
+- Pueden depender de `model`, porque el evento de auditoría y el alta de cuenta se escriben con
+  tipos del dominio.
+- No forman ciclo entre sí: son dos sistemas externos distintos y el fallo de uno no debe arrastrar
+  al otro.
+- Una frontera nueva (`integracion/notif`, por ejemplo) se añade con la misma forma y la regla de
+  ciclos la trata como una rebanada propia sin tocar nada más.
+
+**4. Dependencias permitidas y prohibidas.** Lo que sigue es la tabla que las reglas de ArchUnit
+hacen cumplir. La segunda columna son las aristas **medidas en el bytecode** de `main` (número de
+dependencias directas, subpaquetes incluidos), y la última es la razón de la prohibición, no una
+preferencia de estilo.
+
+| Paquete | Depende hoy de (aristas medidas) | Prohibido (regla) | Por qué se prohíbe |
+|---|---|---|---|
+| `controller` | `dto.response` (96), `service` (55), `security` (47), `dto.request` (15), `paginacion` (3), `integracion.audit` (2) | `repository`, `model`, `mapper`, `integracion.auth`; y nadie depende de él | Es la puerta HTTP: si una capa de abajo lo nombra, el flujo de la petición se invierte y esa capa deja de probarse sin MVC |
+| `service` | `model` (121), `repository` (112), `dto.request` (53), `mapper` (41), `security` (41), `exception` (38), `integracion.audit` (38), `dto.response` (34), `paginacion` (8), `integracion.auth` (6) | `controller` | El caso de uso no puede depender de la capa que lo invoca; si lo hace, el servicio solo existe dentro de una petición |
+| `repository` | `model` (30) | `controller`, `service`, `dto` | Es el borde de la base: si conoce el DTO o el servicio, la consulta arrastra reglas de aplicación y la capa de arriba deja de poder sustituirse |
+| `model` | `security.cifrado` (4, todas ellas la excepción 1) | `controller`, `service`, `dto`, `security` | Es el centro del sistema y no debe saber quién lo sirve: lo usan servicios, mapeos y migraciones |
+| `mapper` | `model` (111), `dto.request` (74), `dto.response` (12) | `controller`, `service` | Traduce entidad a DTO: si conoce a quien lo llama deja de ser una función pura |
+| `security` | `repository` (3), `dto.response` (2), `model` (1), `config` (1, la excepción 2); y `security.limite → security` (1) | `controller`, `service` | La cadena de seguridad corre antes de que exista un controlador o un servicio |
+| `integracion.auth` | `model` (3) | `controller`, `service` | Frontera de salida: la usa el servicio, no al revés |
+| `integracion.audit` | — (ninguna saliente; recibe 38 de `service` y 2 de `controller`) | `controller`, `service` | Frontera de salida fire-and-forget: un fallo suyo no bloquea la respuesta (ADR-014) |
+| `validation` | — (ninguna, ni saliente ni entrante: ver nota) | `controller`, `service`, `repository` | Los patrones de formato son constantes compartidas: si se atan a una capa dejan de poder compartirse |
+| `dto.request` | `model` (12) | `controller`, `service`, `repository`, `security` | Es el contrato HTTP: si toca la persistencia, el caso de uso o la seguridad, cambiar el contrato obliga a arrastrarlas |
+| `dto.response` | `model` (9) | `controller`, `service`, `repository`, `security` | Igual que el de entrada: el controlador tiene en el DTO su única frontera |
+| `exception` | `dto.response` (23), `model` (1) | — (sin regla propia; la de ciclos lo cubre) | El traductor de errores conoce el contrato de error y los nombres del dominio |
+| `config` | `security.limite` (13), `dto.response` (2) | — (sin regla propia; la de ciclos lo cubre) | Cableado de arranque: registra el filtro del límite y responde con el contrato de error |
+| `paginacion` | `dto.response` (2) | — (sin regla propia) | Resuelve la petición de página y traduce su error con el contrato de la casa |
+
+**Lo que el bytecode no ve, y por eso la tabla no lo cuenta.** `exception/GlobalExceptionHandler`
+usa `SecurityErrorResponder.MENSAJE_ACCESO_DENEGADO` y los DTO de entrada usan `PatronesDeFormato.*`
+en `@Pattern(regexp = …)`: son `public static final String`, el compilador **inlina** el valor y no
+queda referencia a la clase declarante, así que no hay arista `exception → security` ni
+`dto → validation` (esta última existió en una versión anterior de esta tabla y era falsa). Un
+`import` sin uso tampoco deja arista. La tabla mide el bytecode porque es lo único que las reglas
+pueden afirmar; en el código fuente esas dependencias existen y son deuda de diseño —una constante
+compartida que se puede cambiar sin que la arquitectura lo note—, no un error de medición.
+
+Ninguna regla es exhaustiva: `controller` puede usar `security` y `paginacion` (resuelve el
+argumento de la petición y responde con los errores de la casa) y `service` puede usar `security`
+(`TenantAccessGuard`, el aislamiento por tenant). Lo que las prohibiciones cierran son las
+direcciones que hoy no existen y que romperían la separación de verdad: la base llamando a la
+aplicación, la aplicación llamando a la web, el modelo conociendo la seguridad, el DTO tocando la
+persistencia.
+
+**5. Dos reglas que no son de dependencia.**
+
+- **Inyección por constructor.** Ninguna clase de `main` anota atributos **ni métodos** con
+  `@Autowired`, `@Value`, `@Inject` ni `@Resource`: hay una regla para atributos y otra para
+  métodos, las dos sin excepciones, y si alguna vez una clase las necesita se declara aquí en vez
+  de aflojar la condición.
+- **La producción no nombra clases de prueba.** Es **una red, no una garantía**: con Maven no
+  puede fallar, porque el classpath de `main` excluye `target/test-classes` y el caso ni compila.
+  Se conserva para donde sí puede ocurrir —un IDE con todo el módulo en un mismo classpath, un
+  build incremental que reutiliza `test-classes`— y lo que sí se comprueba de verdad es que el
+  predicado que separa producción de prueba reconozca las dos colecciones; si dejara de
+  reconocerlas, la regla pasaría sin evaluar nada. La distinción no puede ser por paquete (las
+  pruebas viven en el mismo paquete que la clase que prueban, bajo `src/test/java`), así que usa la
+  ubicación compilada. Y no se escribe una regla sobre el *paquete* de las pruebas: el import de
+  ArchUnit ya está acotado a `com.intoglobe.clinicas`, así que no podría fallar nunca.
+
+**6. Excepciones declaradas.** Solo hay dos, las dos con dueño y con pendiente, y las dos se
+declaran como **par de clases** origen → destino —no eximiendo la clase de origen entera— en
+`ExcepcionesDeclaradas`, que es la única fuente: la usa la regla que las aplica, la regla de ciclos
+que las ignora y la prueba de alcance que las compara con el bytecode.
+
+| Excepción | Arista eximida | Por qué existe | Qué habría que hacer |
+|---|---|---|---|
+| 1 | `model.ConfiguracionTenant` → `security.cifrado.ApiKeyCifradaConverter` (sus cuatro `@Convert`) | JPA obliga a nombrar la clase del converter en la anotación de la entidad que se cifra (ADR-017) | Mover el converter junto a la entidad (o a un paquete de persistencia) y dejar en `security.cifrado` solo la llave y el cifrador; cierra además el ciclo `model ↔ security` |
+| 2 | `security.SecurityConfig` → `config.CorsConfig` | La cadena de seguridad importa la política CORS, declarada en `config` | Mover `CorsConfig` a `security/` (o la política dentro de `SecurityConfig`); cierra el ciclo `config ↔ security` |
+
+La excepción 1 exime **la arista, no la clase**: cualquier otra dependencia de `ConfiguracionTenant`
+hacia `security` sigue siendo una violación de la regla del modelo. El resto del cableado
+`config → security.limite` (el registro del filtro del límite de registro, ADR-018) es **una sola
+dirección** y no forma ciclo, así que no necesita excepción.
+
+**Dónde viven las reglas.** `backend/src/test/java/com/intoglobe/clinicas/arquitectura/`, en cinco
+clases con nombres de la prohibición que afirman y un `.because(...)` por regla:
+
+- `ArquitecturaDependenciasTest` (10 reglas de dirección, incluida la del modelo con la excepción
+  por par y la de `dto → repository`/`controller`/`service`/`security`).
+- `ArquitecturaSinCiclosTest` (2: paquetes de primer nivel y fronteras de salida).
+- `ArquitecturaInyeccionPorConstructorTest` (2: atributos y métodos).
+- `ArquitecturaDePruebasTest` (1 regla y la comprobación de que el predicado ve las dos
+  colecciones).
+- `ArquitecturaDeAlcanceTest` (3 comprobaciones de verde vacío: motor de ArchUnit registrado en el
+  `ServiceLoader`, todo paquete con regla con sujeto, y las aristas eximidas exactamente iguales a
+  las declaradas). Es una prueba **de JUnit y no de ArchUnit** a propósito: si fuera `@ArchTest` no
+  podría denunciar el motor ausente, porque ella misma dejaría de ejecutarse.
+
+ArchUnit entra con `com.tngtech.archunit:archunit-junit5`, versión **1.5.1** explícita y alcance
+**test**: es una herramienta de aserción sobre bytecode, no forma parte de la aplicación, y con
+alcance test no viaja en el artefacto de producción ni puede usarse desde `main`.
+
+**Consecuencias:**
+
+- (+) Las direcciones peligrosas dejan de depender de la disciplina: invertir una hace fallar la
+  suite con la clase, el miembro y la línea señalados.
+- (+) Las excepciones son aristas concretas: una dependencia nueva desde la misma clase de origen
+  hacia el mismo paquete ya no queda tapada por la excepción.
+- (+) Las dos excepciones tienen dueño y pendiente escritos aquí, y la prueba de alcance falla si
+  aparece o desaparece una arista eximida: el ADR no puede quedarse desactualizado en silencio.
+- (+) El verde vacío está cubierto por tres caminos: motor no registrado, regla sin sujeto y
+  excepción inventada.
+- (+) Las reglas se escribieron contra la estructura real y quedan verdes desde el primer commit;
+  ninguna obliga a tocar código de producción.
+- (-) **Dos dependencias siguen invertidas** (las dos excepciones). Mientras no se muevan, un
+  cambio en `security/cifrado` o en `CorsConfig` puede obligar a recompilar `model` o `security`.
+- (-) **`exception`, `config` y `paginacion` no tienen regla propia** (la de ciclos los cubre como
+  rebanadas). Se dejó así a propósito: una regla por paquete sin una dirección peligrosa real es
+  ruido que se aprende a ignorar.
+- (-) **La regla de producción contra pruebas no puede fallar con Maven**; es una red para el IDE y
+  el build incremental, y así está escrito. Si el equipo prefiere no tener reglas que no muerden en
+  el build canónico, se retira sin perder nada más.
+- (-) **La prueba de alcance obliga a mantener el documento al día**: mover el converter o
+  `CorsConfig` hará fallar `ArquitecturaDeAlcanceTest` hasta que se actualice la lista de
+  excepciones. Es deliberado, pero es trabajo que alguien tiene que hacer cuando llegue el arreglo.
+- (-) **ArchUnit no impide la duplicación ni el tamaño**: dice qué puede depender de qué, no si un
+  servicio tiene 900 líneas. Eso queda para la revisión de código.
