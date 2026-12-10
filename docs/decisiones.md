@@ -431,8 +431,7 @@ del dato.
   auditoría del entorno.
 - (-) El evento se emite dentro de la transacción, después de que la operación devuelve, y no espera
   al `commit`: una transacción que falle después de registrar deja un evento de un acceso que no se
-  confirmó. Se prefiere ese falso positivo a bloquear la respuesta esperando al auditor.
-- (-) La reactivación **sí** emite evento, con la misma atribución que la baja
+  confirmó. Se prefiere ese falso positivo a bloquear la respuesta esperando al auditor.- (-) La reactivación **sí** emite evento, con la misma atribución que la baja
   (`REACTIVACION_DE_PACIENTE`): devuelve el expediente a circulación, así que el par
   baja/reactivación queda completo en la bitácora en lugar de tener el segundo lado en blanco.
   La contrapartida es la de toda la decisión: mientras falte el contrato de la plataforma, ese
@@ -573,6 +572,12 @@ los datos; no hay recarga en caliente.
 - (-) Las pruebas que persisten `ConfiguracionTenant` necesitan la llave maestra: el perfil `test` la
 aporta por configuración, y las rebanadas de JPA que corren sin la configuración de la aplicación la
 leen del propio proceso (misma variable, misma validación, sin camino que cifre sin llave).
+- (-) **Deuda conocida del registro de proceso.** Hibernate instancia los converters fuera del
+contenedor, así que el cifrado se obtiene de un registro estático que el arranque publica; una
+rebanada de JPA no lo carga y tiene que sembrar la llave por sí misma, y dos contextos con llaves
+distintas en la misma JVM se pisan. La salida limpia es dejar que Hibernate construya el converter
+como bean (contenedor de beans de Spring) e inyectarle el cifrado, con lo que el registro desaparece;
+no se hizo en el mismo cambio por tamaño, y queda anotado aquí.
 ---
 
 ## ADR-018 · Registro público: tres dimensiones de límite, coincidencia sobre la ruta decodificada y techo del servicio

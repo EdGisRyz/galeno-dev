@@ -10,10 +10,19 @@ import java.util.Base64;
  * el resultado a merced del orden en que se crean. {@link #OTRA} existe solo para comprobar que una
  * llave distinta <strong>no</strong> descifra.</p>
  */
-final class LlaveMaestraDePrueba {
+/**
+ * Llaves maestras de cifrado de las pruebas.
+ *
+ * <p>Públicas a propósito: las rebanadas {@code @DataJpaTest} de otros paquetes necesitan
+ * sembrar la llave del proceso antes de que Hibernate instancie el converter de
+ * {@code ConfiguracionTenant}, y duplicar el valor en cada una de esas clases convertiría
+ * una llave de pruebas en varias. No son secretos: son 32 bytes ASCII obvios del ámbito
+ * {@code src/test}, y ninguna sirve para cifrar nada real.</p>
+ */
+public final class LlaveMaestraDePrueba {
 
     /** 32 bytes ASCII en base64: la llave con la que cifran todos los contextos de la suite. */
-    static final String VALOR = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+    public static final String VALOR = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
     /** Otra llave de 32 bytes, distinta de {@link #VALOR}. */
     static final String OTRA = "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=";
