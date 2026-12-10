@@ -49,6 +49,17 @@ public class CorsConfig {
     private static final List<String> METODOS_PERMITIDOS = List.of("GET", "POST", "PUT", "DELETE", "OPTIONS");
     private static final List<String> CABECERAS_PERMITIDAS = List.of("Authorization", "Content-Type");
 
+    /**
+     * Cabeceras de respuesta que el navegador puede leer.
+     *
+     * <p>Por omisión, CORS deja al cliente a ciegas sobre todas las cabeceras salvo las simples: un
+     * frontend de otro origen no puede leer {@code X-Total-Count} aunque la petición sea correcta. Sin
+     * esta lista, la paginación aditiva del listado de pacientes sería invisible desde la interfaz, que
+     * es justo quien necesita saber cuántos registros hay para pintar el control de páginas.</p>
+     */
+    private static final List<String> CABECERAS_EXPUESTAS =
+            List.of("X-Total-Count", "X-Page", "X-Page-Size", "X-Page-Count");
+
     /** Una hora: el navegador puede cachear el preflight y no repetirlo en cada petición. */
     private static final Duration ANTIGUEDAD_MAXIMA = Duration.ofHours(1);
 
@@ -67,6 +78,7 @@ public class CorsConfig {
         configuracion.setAllowedOrigins(origenes);
         configuracion.setAllowedMethods(METODOS_PERMITIDOS);
         configuracion.setAllowedHeaders(CABECERAS_PERMITIDAS);
+        configuracion.setExposedHeaders(CABECERAS_EXPUESTAS);
         configuracion.setAllowCredentials(true);
         configuracion.setMaxAge(ANTIGUEDAD_MAXIMA);
 

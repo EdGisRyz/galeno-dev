@@ -13,6 +13,10 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.access.AccessDeniedException;
 
 import com.intoglobe.clinicas.dto.request.PacienteRequest;
@@ -24,6 +28,9 @@ import com.intoglobe.clinicas.integracion.audit.RegistroDeAuditoria;
 import com.intoglobe.clinicas.model.Organizacion;
 import com.intoglobe.clinicas.model.Paciente;
 import com.intoglobe.clinicas.model.PlanTipo;
+import com.intoglobe.clinicas.paginacion.Pagina;
+import com.intoglobe.clinicas.paginacion.PeticionDePagina;
+import com.intoglobe.clinicas.paginacion.PropiedadesDePaginacion;
 import com.intoglobe.clinicas.repository.OrganizacionRepository;
 import com.intoglobe.clinicas.repository.PacienteRepository;
 
@@ -31,6 +38,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -228,17 +236,101 @@ class PacienteServiceTest {
         var organizacionAjena = UUID.randomUUID();
         var tenantId = UUID.randomUUID();
 
-        assertThatThrownBy(() -> pacienteService.listarPorOrganizacion(organizacionAjena, actorDe(tenantId)))
+        assertThatThrownBy(() -> pacienteService.listarPorOrganizacion(organizacionAjena, actorDe(tenantId),
+                false, PeticionDePagina.sinParametros()))
                 .as("el path es una afirmación del cliente: desmentirla no cuesta ninguna lectura")
                 .isInstanceOf(AccessDeniedException.class);
         verify(organizacionRepository, never()).findById(any(UUID.class));
+        verify(pacienteRepository, never()).paginarActivosPorOrganizacion(any(UUID.class), any(Pageable.class));
         verify(pacienteRepository, never()).listarActivosPorOrganizacion(any(UUID.class));
     }
 
     @Test
-    @DisplayName("actualizar reemplaza los seis campos editables y conserva id, activo, createdAt y organización")
-    void actualizar_shouldReplaceEditableFieldsAndPreserveImmutableOnes() {
+    @DisplayName("sin parámetros de página el listado conserva la consulta de siempre y su total")
+    void listarPorOrganizacion_shouldKeepTheCurrentQuery_whenNotPaginated() {
         var organizacionId = UUID.randomUUID();
+        var organizacion = organizacionConId(organizacionId);
+        var primero = pacientePersistidoConNombre(organizacion, "Ana Alfa");
+        var segundo = pacientePersistidoConNombre(organizacion, "Beto Beta");
+        when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.of(organizacion));
+        when(pacienteRepository.listarActivosPorOrganizacion(organizacionId))
+                .thenReturn(List.of(primero, segundo));
+
+        Pagina<PacienteResponse> pagina = pacienteService.listarPorOrganizacion(organizacionId,
+                actorDe(organizacionId), false, PeticionDePagina.sinParametros());
+
+        assertThat(pagina.paginada()).isFalse();
+        assertThat(pagina.total()).isEqualTo(2);
+        assertThat(pagina.contenido()).extracting(PacienteResponse::nombre)
+                .containsExactly("Ana Alfa", "Beto Beta");
+        verify(pacienteRepository, never()).paginarActivosPorOrganizacion(any(UUID.class), any(Pageable.class));
+    }
+
+    @Test
+    @DisplayName("con ventana el repositorio recibe el Pageable: no se pagina en memoria")
+    void listarPorOrganizacion_shouldPassThePageableToTheRepository_whenPaginated() {
+        var organizacionId = UUID.randomUUID();
+        var organizacion = organizacionConId(organizacionId);
+        var quinto = pacientePersistidoConNombre(organizacion, "Eva Epsilon");
+        when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.of(organizacion));
+        when(pacienteRepository.paginarActivosPorOrganizacion(eq(organizacionId), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(quinto),
+                        PageRequest.of(2, 2, Sort.by("nombre", "id")), 5));
+
+        Pagina<PacienteResponse> pagina = pacienteService.listarPorOrganizacion(organizacionId,
+                actorDe(organizacionId), false, PeticionDePagina.desde("2", "2", null,
+                        new PropiedadesDePaginacion(50, 200)));
+
+        var captor = ArgumentCaptor.forClass(Pageable.class);
+        verify(pacienteRepository).paginarActivosPorOrganizacion(eq(organizacionId), captor.capture());
+        assertThat(captor.getValue().getPageNumber()).isEqualTo(2);
+        assertThat(captor.getValue().getPageSize()).isEqualTo(2);
+        assertThat(captor.getValue().getOffset())
+                .as("el desplazamiento viaja a la consulta: el recorte no ocurre en memoria")
+                .isEqualTo(4);
+        assertThat(captor.getValue().getSort()).extracting(Sort.Order::getProperty)
+                .as("el orden por omisión sigue siendo nombre ascendente")
+                .containsExactly("nombre", "id");
+        verify(pacienteRepository, never()).listarActivosPorOrganizacion(any(UUID.class));
+
+        assertThat(pagina.total())
+                .as("el total es el del filtro, no el de la página")
+                .isEqualTo(5);
+        assertThat(pagina.contenido()).hasSize(1);
+        assertThat(pagina.paginada()).isTrue();
+        assertThat(pagina.pagina()).isEqualTo(2);
+        assertThat(pagina.tamano()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("con incluirInactivos la consulta paginada es la de todos y el total los cuenta")
+    void listarPorOrganizacion_shouldQueryTheFullListAndCountThem_whenIncluirInactivos() {
+        var organizacionId = UUID.randomUUID();
+        var organizacion = organizacionConId(organizacionId);
+        var activo = pacientePersistidoConNombre(organizacion, "Ana Alfa");
+        var inactivo = pacientePersistidoConNombre(organizacion, "Zoe Inactiva");
+        inactivo.desactivar();
+        when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.of(organizacion));
+        when(pacienteRepository.paginarPorOrganizacion(eq(organizacionId), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(activo, inactivo),
+                        PageRequest.of(0, 10, Sort.by("nombre", "id")), 12));
+
+        Pagina<PacienteResponse> pagina = pacienteService.listarPorOrganizacion(organizacionId,
+                actorDe(organizacionId), true, PeticionDePagina.desde("0", "10", null,
+                        new PropiedadesDePaginacion(50, 200)));
+
+        assertThat(pagina.total())
+                .as("el total lo pone el count del filtro, no las filas de la ventana")
+                .isEqualTo(12);
+        assertThat(pagina.contenido()).extracting(PacienteResponse::activo)
+                .containsExactly(true, false);
+        verify(pacienteRepository).paginarPorOrganizacion(eq(organizacionId), any(Pageable.class));
+        verify(pacienteRepository, never()).paginarActivosPorOrganizacion(any(UUID.class), any(Pageable.class));
+    }
+
+    @Test
+    @DisplayName("actualizar reemplaza los seis campos editables y conserva id, activo, createdAt y organización")
+    void actualizar_shouldReplaceEditableFieldsAndPreserveImmutableOnes() {        var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         var paciente = pacientePersistido(organizacion);
         var createdAt = OffsetDateTime.parse("2025-01-15T10:30:00-06:00");

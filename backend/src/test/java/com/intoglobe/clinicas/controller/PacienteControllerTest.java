@@ -29,6 +29,10 @@ import com.intoglobe.clinicas.dto.response.PacienteResponse;
 import com.intoglobe.clinicas.exception.CurpDuplicadaEnOrganizacionException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
 import com.intoglobe.clinicas.integracion.audit.ActorDeLaPeticion;
+import com.intoglobe.clinicas.paginacion.ConfiguracionDePaginacion;
+import com.intoglobe.clinicas.paginacion.Pagina;
+import com.intoglobe.clinicas.paginacion.PeticionDePagina;
+import com.intoglobe.clinicas.paginacion.PeticionDePaginaInvalidaException;
 import com.intoglobe.clinicas.security.ClaveRsaDePrueba;
 import com.intoglobe.clinicas.security.SecurityConfig;
 import com.intoglobe.clinicas.security.SecurityErrorResponder;
@@ -90,7 +94,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @WebMvcTest(PacienteController.class)
 @ActiveProfiles("test")
-@Import(SecurityConfig.class)
+@Import({SecurityConfig.class, ConfiguracionDePaginacion.class})
 class PacienteControllerTest {
 
     private static final UUID TENANT_ID = UUID.fromString("3f1c2b7a-8d4e-4a9b-9c1f-2e6d5a7b8c90");
@@ -114,6 +118,20 @@ class PacienteControllerTest {
             "El parámetro 'id' tiene un formato inválido";
     private static final String MENSAJE_ORGANIZACION_ID_INVALIDO =
             "El parámetro 'organizacionId' tiene un formato inválido";
+
+    /**
+     * Mensaje que el listado produce cuando el {@code sort} nombra un campo que no está en la lista
+     * blanca de pacientes. El texto lo fija {@code PaginacionCatalogoDeOrdenTest}; aquí se usa para
+     * afirmar que el {@code 400} llega al cliente con el cuerpo de la casa y no con el de Spring.
+     */
+    private static final String MENSAJE_SORT_NO_PERMITIDO =
+            "El parámetro 'sort' no admite el campo 'password'. "
+                    + "Los campos ordenables son: nombre, curp, id, createdAt";
+
+    /** Mensaje del listado cuando la dirección de {@code sort} no es {@code asc} ni {@code desc}. */
+    private static final String MENSAJE_DIRECCION_INVALIDA =
+            "El parámetro 'sort' solo admite las direcciones 'asc' y 'desc' "
+                    + "(por ejemplo, sort=nombre,desc)";
 
     private static final String CUERPO_PACIENTE_VALIDO = """
             {"nombre":"María López Ramírez","telefono":"+52 55 5555 4321","fechaNacimiento":"1985-03-14","sexo":"F","email":"maria.lopez@example.com","notas":"Alergia a la penicilina"}
@@ -200,9 +218,10 @@ class PacienteControllerTest {
     @Test
     @DisplayName("GET anidado devuelve 200 con el arreglo de pacientes activos en el orden del contrato")
     void listarPorOrganizacion_shouldReturn200WithArray() throws Exception {
-        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false))).thenReturn(List.of(
-                respuesta(PACIENTE_ID, "Ana Beltrán", true),
-                respuesta(OTRO_PACIENTE_ID, "María López Ramírez", true)));
+        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false),
+                any(PeticionDePagina.class))).thenReturn(Pagina.completa(List.of(
+                        respuesta(PACIENTE_ID, "Ana Beltrán", true),
+                        respuesta(OTRO_PACIENTE_ID, "María López Ramírez", true))));
 
         perform(get("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID))
                 .andExpect(status().isOk())
@@ -212,15 +231,17 @@ class PacienteControllerTest {
                 .andExpect(jsonPath("$[1].nombre").value("María López Ramírez"))
                 .andExpect(jsonPath("$[*].activo",
                         org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is(true))));
-        verify(pacienteService).listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false));
+        verify(pacienteService).listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false),
+                any(PeticionDePagina.class));
     }
 
     @Test
     @DisplayName("GET anidado con «incluirInactivos» devuelve también los pacientes dados de baja")
     void listarPorOrganizacion_shouldIncludeInactive_whenParamIsTrue() throws Exception {
-        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(true))).thenReturn(List.of(
-                respuesta(PACIENTE_ID, "Ana Beltrán", true),
-                respuesta(OTRO_PACIENTE_ID, "María López Ramírez", false)));
+        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(true),
+                any(PeticionDePagina.class))).thenReturn(Pagina.completa(List.of(
+                        respuesta(PACIENTE_ID, "Ana Beltrán", true),
+                        respuesta(OTRO_PACIENTE_ID, "María López Ramírez", false))));
 
         perform(get("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
                 .param("incluirInactivos", "true"))
@@ -230,7 +251,167 @@ class PacienteControllerTest {
 
         // El parámetro tiene que llegar al servicio. Si se ignorara, el listado devolvería solo
         // activos y la pantalla no podría ofrecer la reactivación después de recargar.
-        verify(pacienteService).listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(true));
+        verify(pacienteService).listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(true),
+                any(PeticionDePagina.class));
+    }
+
+    // ------------------------------------------------------------------
+    // Paginación aditiva (H12): misma forma de cuerpo, cabeceras siempre
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("sin parámetros de página el controller entrega una petición sin ventana y el total real")
+    void listarPorOrganizacion_shouldReportTheTotalCount_whenNoPagingParams() throws Exception {
+        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false),
+                eq(PeticionDePagina.sinParametros()))).thenReturn(Pagina.completa(List.of(
+                        respuesta(PACIENTE_ID, "Ana Beltrán", true),
+                        respuesta(OTRO_PACIENTE_ID, "María López Ramírez", true))));
+
+        perform(get("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(header().string("X-Total-Count", "2"))
+                .andExpect(header().string("X-Page", "0"))
+                .andExpect(header().string("X-Page-Size", "2"))
+                .andExpect(header().string("X-Page-Count", "1"));
+
+        verify(pacienteService).listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false),
+                eq(PeticionDePagina.sinParametros()));
+    }
+
+    @Test
+    @DisplayName("con page, size y sort el controller pasa la ventana y publica sus cabeceras")
+    void listarPorOrganizacion_shouldPassTheRequestedWindowAndPublishItsHeaders() throws Exception {
+        var peticion = new PeticionDePagina(true, 1, 1, List.of("nombre,desc"));
+        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false),
+                eq(peticion))).thenReturn(new Pagina<>(
+                        List.of(respuesta(OTRO_PACIENTE_ID, "María López Ramírez", true)), 2, true, 1, 1));
+
+        perform(get("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
+                .param("page", "1")
+                .param("size", "1")
+                .param("sort", "nombre,desc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].nombre").value("María López Ramírez"))
+                .andExpect(header().string("X-Total-Count", "2"))
+                .andExpect(header().string("X-Page", "1"))
+                .andExpect(header().string("X-Page-Size", "1"))
+                .andExpect(header().string("X-Page-Count", "2"));
+    }
+
+    @Test
+    @DisplayName("el parámetro sort repetible llega al service en el orden pedido")
+    void listarPorOrganizacion_shouldPassEverySortCriterion() throws Exception {
+        var peticion = new PeticionDePagina(true, 0, 2, List.of("curp,desc", "nombre,asc"));
+        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false),
+                eq(peticion))).thenReturn(new Pagina<>(
+                        List.of(respuesta(PACIENTE_ID, "Ana Beltrán", true)), 3, true, 0, 2));
+
+        perform(get("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
+                .param("page", "0")
+                .param("size", "2")
+                .param("sort", "curp,desc", "nombre,asc"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("X-Total-Count", "3"));
+    }
+
+    @Test
+    @DisplayName("incluirInactivos combinado con la ventana llega al service como un solo pedido")
+    void listarPorOrganizacion_shouldCombineIncluirInactivosWithTheWindow() throws Exception {
+        var peticion = new PeticionDePagina(true, 0, 1, List.of());
+        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(true),
+                eq(peticion))).thenReturn(new Pagina<>(
+                        List.of(respuesta(OTRO_PACIENTE_ID, "María López Ramírez", false)), 4, true, 0, 1));
+
+        perform(get("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
+                .param("incluirInactivos", "true")
+                .param("page", "0")
+                .param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].activo").value(false))
+                .andExpect(header().string("X-Total-Count", "4"));
+    }
+
+    @Test
+    @DisplayName("un sort fuera de la lista blanca responde 400 con ErrorResponse")
+    void listarPorOrganizacion_shouldReturn400_whenSortFieldIsNotAllowed() throws Exception {
+        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false),
+                any(PeticionDePagina.class)))
+                .thenThrow(new PeticionDePaginaInvalidaException(MENSAJE_SORT_NO_PERMITIDO));
+
+        perform(get("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
+                .param("sort", "password,asc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.codigo").value(400))
+                .andExpect(jsonPath("$.error").value("Bad Request"))
+                .andExpect(jsonPath("$.mensaje").value(MENSAJE_SORT_NO_PERMITIDO))
+                .andExpect(jsonPath("$.ruta").value("/api/v1/organizaciones/" + TENANT_ID + "/pacientes"));
+    }
+
+    @Test
+    @DisplayName("una dirección de sort inválida responde 400 con ErrorResponse")
+    void listarPorOrganizacion_shouldReturn400_whenSortDirectionIsInvalid() throws Exception {
+        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false),
+                any(PeticionDePagina.class)))
+                .thenThrow(new PeticionDePaginaInvalidaException(MENSAJE_DIRECCION_INVALIDA));
+
+        perform(get("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
+                .param("sort", "nombre,arriba"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.codigo").value(400))
+                .andExpect(jsonPath("$.mensaje").value(MENSAJE_DIRECCION_INVALIDA));
+    }
+
+    @Test
+    @DisplayName("un size por encima del máximo configurado responde 400 con ErrorResponse")
+    void listarPorOrganizacion_shouldReturn400_whenSizeExceedsTheMaximum() throws Exception {
+        perform(get("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
+                .param("page", "0")
+                .param("size", "1000000"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.codigo").value(400))
+                .andExpect(jsonPath("$.mensaje")
+                        .value("El parámetro 'size' debe ser un número entero entre 1 y 200"));
+        verifyNoInteractions(pacienteService);
+    }
+
+    @Test
+    @DisplayName("un page negativo responde 400 con ErrorResponse")
+    void listarPorOrganizacion_shouldReturn400_whenPageIsNegative() throws Exception {
+        perform(get("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
+                .param("page", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.codigo").value(400))
+                .andExpect(jsonPath("$.mensaje")
+                        .value("El parámetro 'page' debe ser un número entero mayor o igual a 0"));
+        verifyNoInteractions(pacienteService);
+    }
+
+    @Test
+    @DisplayName("un page no numérico responde 400 con ErrorResponse")
+    void listarPorOrganizacion_shouldReturn400_whenPageIsNotNumeric() throws Exception {
+        perform(get("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
+                .param("page", "dos"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.codigo").value(400))
+                .andExpect(jsonPath("$.mensaje")
+                        .value("El parámetro 'page' debe ser un número entero mayor o igual a 0"));
+        verifyNoInteractions(pacienteService);
+    }
+
+    @Test
+    @DisplayName("un size no numérico responde 400 con ErrorResponse")
+    void listarPorOrganizacion_shouldReturn400_whenSizeIsNotNumeric() throws Exception {
+        perform(get("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
+                .param("size", "muchos"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.codigo").value(400))
+                .andExpect(jsonPath("$.mensaje")
+                        .value("El parámetro 'size' debe ser un número entero entre 1 y 200"));
+        verifyNoInteractions(pacienteService);
     }
 
     @Test
@@ -273,7 +454,8 @@ class PacienteControllerTest {
     @Test
     @DisplayName("GET anidado con organización inexistente devuelve 404 con ErrorResponse")
     void listarPorOrganizacion_shouldReturn404_whenOrganizacionIsMissing() throws Exception {
-        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false)))
+        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false),
+                any(PeticionDePagina.class)))
                 .thenThrow(new ResourceNotFoundException("Organizacion", TENANT_ID));
 
         perform(get("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID))
@@ -914,8 +1096,9 @@ class PacienteControllerTest {
     @Test
     @DisplayName("MEDICO recibe 200 en las dos lecturas y el tenant del claim llega al service")
     void lecturas_shouldReturn200_whenActorIsMedico() throws Exception {
-        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false))).thenReturn(List.of(
-                respuesta(PACIENTE_ID, "María López Ramírez", true)));
+        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false),
+                any(PeticionDePagina.class))).thenReturn(Pagina.completa(List.of(
+                        respuesta(PACIENTE_ID, "María López Ramírez", true))));
         when(pacienteService.buscarPorId(eq(PACIENTE_ID), eq(actorEsperado())))
                 .thenReturn(respuesta(PACIENTE_ID, "María López Ramírez", true));
 
@@ -928,7 +1111,8 @@ class PacienteControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(PACIENTE_ID.toString()));
 
-        verify(pacienteService).listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false));
+        verify(pacienteService).listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false),
+                any(PeticionDePagina.class));
         verify(pacienteService).buscarPorId(eq(PACIENTE_ID), eq(actorEsperado()));
     }
 

@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -52,6 +54,43 @@ public interface PacienteRepository extends JpaRepository<Paciente, UUID> {
      */
     @Query("SELECT p FROM Paciente p WHERE p.organizacion.id = :orgId ORDER BY p.nombre")
     List<Paciente> listarPorOrganizacion(@Param("orgId") UUID organizacionId);
+
+    /**
+     * Devuelve una página de los pacientes activos de una organización (H12, ADR-019).
+     *
+     * <p>La ventana y el orden los resuelve Spring Data: el {@link Pageable} se traduce a
+     * {@code LIMIT}/{@code OFFSET} y a {@code ORDER BY} dentro de la consulta, y el {@code count} que
+     * acompaña a la página cuenta el filtro completo, no las filas devueltas. Paginar en memoria
+     * —traer todo y recortar— habría dejado intacto el problema que el hallazgo señala: la consulta
+     * sigue trayendo la clínica entera.</p>
+     *
+     * <p>La consulta <strong>no</strong> lleva {@code ORDER BY}: el orden es el que pide el cliente a
+     * través de su {@link Pageable}, validado antes contra la lista blanca del listado, y el orden por
+     * omisión —nombre ascendente— también viaja así. Declarar aquí un {@code ORDER BY} y además uno en
+     * el {@code Pageable} produciría dos órdenes encadenados.</p>
+     *
+     * @param organizacionId organización dueña de los pacientes
+     * @param pageable       ventana y orden ya validados
+     * @return la página de pacientes activos y el total que cumple el filtro
+     */
+    @Query("SELECT p FROM Paciente p WHERE p.organizacion.id = :orgId AND p.activo = true")
+    Page<Paciente> paginarActivosPorOrganizacion(
+            @Param("orgId") UUID organizacionId, Pageable pageable);
+
+    /**
+     * Devuelve una página de todos los pacientes de una organización —activos e inactivos—, con el
+     * mismo criterio de ventana y orden que la consulta anterior (H12, ADR-019).
+     *
+     * <p>Es la pareja de {@link #listarPorOrganizacion(UUID)} en versión paginada: el total cuenta a
+     * los inactivos porque son parte del filtro, y es lo que permite a la pantalla de reactivación
+     * saber cuántas filas tiene sin traérselas todas.</p>
+     *
+     * @param organizacionId organización dueña de los pacientes
+     * @param pageable       ventana y orden ya validados
+     * @return la página de pacientes y el total que cumple el filtro
+     */
+    @Query("SELECT p FROM Paciente p WHERE p.organizacion.id = :orgId")
+    Page<Paciente> paginarPorOrganizacion(@Param("orgId") UUID organizacionId, Pageable pageable);
 
     /**
      * Busca un paciente por su CURP dentro de una organización.

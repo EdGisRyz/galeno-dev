@@ -7,6 +7,9 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +26,9 @@ import com.intoglobe.clinicas.integracion.audit.RecursoAuditado;
 import com.intoglobe.clinicas.integracion.audit.RegistroDeAuditoria;
 import com.intoglobe.clinicas.mapper.PacienteMapper;
 import com.intoglobe.clinicas.model.Paciente;
+import com.intoglobe.clinicas.paginacion.CatalogoDeOrden;
+import com.intoglobe.clinicas.paginacion.Pagina;
+import com.intoglobe.clinicas.paginacion.PeticionDePagina;
 import com.intoglobe.clinicas.repository.OrganizacionRepository;
 import com.intoglobe.clinicas.repository.PacienteRepository;
 
@@ -50,9 +56,11 @@ import com.intoglobe.clinicas.repository.PacienteRepository;
  * inexistente: aquí un {@code 403} confirmaría que el recurso existe en otra clínica.
  * Las operaciones por id obtienen la fila con {@code findById} y comparan
  * {@code paciente.getOrganizacion().getId()} en memoria, el mismo mecanismo que usa
- * {@code HorarioMedicoService}. Las consultas propias del repositorio son tres: los dos listados
+ * {@code HorarioMedicoService}. Las consultas propias del repositorio son cinco: los dos listados
  * ({@code listarActivosPorOrganizacion} y {@code listarPorOrganizacion}, este último para que la
- * pantalla pueda ofrecer la reactivación) y la búsqueda por CURP
+ * pantalla pueda ofrecer la reactivación), sus dos versiones paginadas
+ * ({@code paginarActivosPorOrganizacion} y {@code paginarPorOrganizacion}, que reciben la ventana y el
+ * orden ya validados) y la búsqueda por CURP
  * ({@code buscarPorOrganizacionYCurp}) que sostiene la unicidad; el acotamiento por organización de
  * las operaciones por id vive en este servicio.
  * En {@code crear} y {@code listarPorOrganizacion} el acotamiento se comprueba comparando
@@ -94,6 +102,17 @@ import com.intoglobe.clinicas.repository.PacienteRepository;
 public class PacienteService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PacienteService.class);
+
+    /**
+     * Campos por los que el listado de pacientes se puede ordenar (H12, ADR-019).
+     *
+     * <p>Son columnas de la propia tabla y de coste constante: ordenar por una asociación perezosa
+     * obligaría a un {@code JOIN} por fila de la página. El orden por omisión es el que el listado ya
+     * tenía —{@code nombre} ascendente— y el {@code id} cierra el desempate para que dos pacientes con
+     * el mismo nombre no se dupliquen ni se pierdan entre páginas.</p>
+     */
+    public static final CatalogoDeOrden ORDEN_DE_PACIENTES = CatalogoDeOrden.de(
+            Sort.Direction.ASC, "nombre", "nombre", "curp", "id", "createdAt");
 
     private final PacienteRepository pacienteRepository;
     private final OrganizacionRepository organizacionRepository;
@@ -196,10 +215,7 @@ public class PacienteService {
     @Transactional(readOnly = true)
     public List<PacienteResponse> listarPorOrganizacion(UUID organizacionId, ActorDeLaPeticion actor,
             boolean incluirInactivos) {
-        exigirOrganizacionDelTenant(organizacionId, actor.organizacionId());
-        if (organizacionRepository.findById(organizacionId).isEmpty()) {
-            throw new ResourceNotFoundException("Organizacion", organizacionId);
-        }
+        exigirOrganizacionAccesible(organizacionId, actor.organizacionId());
         var pacientes = incluirInactivos
                 ? pacienteRepository.listarPorOrganizacion(organizacionId)
                 : pacienteRepository.listarActivosPorOrganizacion(organizacionId);
@@ -209,6 +225,55 @@ public class PacienteService {
         auditar(actor, AccionAuditada.LISTADO_DE_PACIENTES,
                 new ObjetoAuditado.ConjuntoDeRegistros(respuestas.size()));
         return respuestas;
+    }
+
+    /**
+     * Lista los pacientes de una organización con la ventana y el orden que pida el cliente, o la
+     * colección completa cuando no pide ninguna (H12, ADR-019).
+     *
+     * <p><strong>Aditivo.</strong> Sin {@code page}, {@code size} ni {@code sort} delega en
+     * {@link #listarPorOrganizacion(UUID, ActorDeLaPeticion, boolean)}, que es la consulta de siempre:
+     * el cuerpo de la respuesta no cambia y el frontend que lo consume tampoco. Con ventana, la
+     * consulta la resuelve la base a través del {@link Pageable} —límite, desplazamiento y orden
+     * dentro del {@code SQL}— y el total del filtro viaja al cliente en las cabeceras de
+     * {@link Pagina#cabeceras()}, no en el cuerpo.</p>
+     *
+     * <p><strong>Las comprobaciones de acceso son las mismas en los dos caminos</strong> y ocurren
+     * antes de cualquier consulta: primero la organización del path contra el claim, después su
+     * existencia. Una petición paginada a una organización ajena sigue respondiendo {@code 403} sin
+     * leer la base, y a una inexistente {@code 404} en vez de una página vacía.</p>
+     *
+     * <p><strong>La auditoría cuenta la ventana servida</strong>, igual que el listado completo cuenta
+     * lo que devolvió: el evento responde cuántos expedientes se expusieron en esa respuesta. El total
+     * del filtro no va al evento porque no es lo que se expuso.</p>
+     *
+     * @param organizacionId   organización dueña de los pacientes
+     * @param actor            usuario autenticado y su organización —el tenant del token—
+     * @param incluirInactivos {@code true} para incluir a los pacientes dados de baja
+     * @param peticion         ventana y orden ya validados, o {@link PeticionDePagina#sinParametros()}
+     * @return la ventana de pacientes y el total que cumple el filtro
+     * @throws AccessDeniedException     si la organización del path no es la del token
+     * @throws ResourceNotFoundException si no existe una organización con ese id
+     */
+    @Transactional(readOnly = true)
+    public Pagina<PacienteResponse> listarPorOrganizacion(UUID organizacionId, ActorDeLaPeticion actor,
+            boolean incluirInactivos, PeticionDePagina peticion) {
+        if (peticion.sinPaginar()) {
+            return Pagina.completa(listarPorOrganizacion(organizacionId, actor, incluirInactivos));
+        }
+        // La ventana y el orden se validan antes de tocar la base: un sort no permitido responde 400
+        // sin consultar nada.
+        Pageable pageable = peticion.aPageable(ORDEN_DE_PACIENTES);
+        exigirOrganizacionAccesible(organizacionId, actor.organizacionId());
+        Page<Paciente> pagina = incluirInactivos
+                ? pacienteRepository.paginarPorOrganizacion(organizacionId, pageable)
+                : pacienteRepository.paginarActivosPorOrganizacion(organizacionId, pageable);
+        var respuestas = pagina.getContent().stream()
+                .map(PacienteMapper::aResponse)
+                .toList();
+        auditar(actor, AccionAuditada.LISTADO_DE_PACIENTES,
+                new ObjetoAuditado.ConjuntoDeRegistros(respuestas.size()));
+        return Pagina.desde(pagina, respuestas);
     }
 
     /**
@@ -386,6 +451,25 @@ public class PacienteService {
         if (!Objects.equals(organizacionId, tenantId)) {
             throw new AccessDeniedException(
                     "El organizacionId de la ruta no corresponde al tenant del token");
+        }
+    }
+
+    /**
+     * Exige que la organización del path sea la del token y que exista.
+     *
+     * <p>El orden importa y es el mismo en los dos listados: primero la comparación pura —un id de
+     * otra clínica responde {@code 403} sin leer la base— y después la existencia, para responder
+     * {@code 404} en vez de una lista vacía que ocultaría el error del cliente.</p>
+     *
+     * @param organizacionId organización recibida por el path
+     * @param tenantId       organización del token de la petición
+     * @throws AccessDeniedException     si la organización del path no es la del token
+     * @throws ResourceNotFoundException si no existe una organización con ese id
+     */
+    private void exigirOrganizacionAccesible(UUID organizacionId, UUID tenantId) {
+        exigirOrganizacionDelTenant(organizacionId, tenantId);
+        if (organizacionRepository.findById(organizacionId).isEmpty()) {
+            throw new ResourceNotFoundException("Organizacion", organizacionId);
         }
     }
 

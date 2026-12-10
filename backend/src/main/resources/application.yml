@@ -107,3 +107,27 @@ app:
         intentos-por-dia: ${APP_SEGURIDAD_LIMITE_REGISTRO_INTENTOS_POR_DIA:20}
         cuota-de-altas-por-dia: ${APP_SEGURIDAD_LIMITE_REGISTRO_CUOTA_DE_ALTAS_POR_DIA:100}
         maximo-de-ips: ${APP_SEGURIDAD_LIMITE_REGISTRO_MAXIMO_DE_IPS:10000}
+
+  # =====================================================
+  # Paginación aditiva de los listados (H12, ADR-019)
+  # =====================================================
+  # GET /api/v1/organizaciones/{id}/pacientes acepta `?page&size&sort` sin cambiar la forma de la
+  # respuesta: el cuerpo sigue siendo un arreglo y el total del filtro viaja en `X-Total-Count`. Sin
+  # parámetros, el listado devuelve la colección completa en el orden de siempre, que es lo que
+  # consume el frontend.
+  #
+  #   tamano-por-omision: filas que devuelve una página cuando el cliente pide `page` sin `size`.
+  #     Cincuenta es la densidad de una pantalla de tabla: entra en una vista sin scroll y deja el
+  #     `count` de la consulta en un coste que se mide en milisegundos.
+  #   tamano-maximo: techo de filas por petición. Existe para que nadie pida `size=1000000` y
+  #     convierta un listado en una consulta que serializa la clínica entera en una sola respuesta;
+  #     sin este techo, `size` es una forma barata de agotar memoria y tiempo de respuesta con una
+  #     petición autenticada.
+  #
+  # Los dos deben ser enteros positivos y el máximo no puede ser menor que el tamaño por omisión; un
+  # valor inválido, 0 o EN BLANCO aborta el arranque nombrando la propiedad, igual que el límite del
+  # registro público y la llave maestra de cifrado. Holgados para una clínica real y estrechos para
+  # un script.
+  paginacion:
+    tamano-por-omision: ${APP_PAGINACION_TAMANO_POR_OMISION:50}
+    tamano-maximo: ${APP_PAGINACION_TAMANO_MAXIMO:200}

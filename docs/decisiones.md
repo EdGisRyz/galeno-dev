@@ -731,3 +731,111 @@ seguridad se resuelvan por omisión del lado seguro (R-SEG-09).
   `app.seguridad.confiar-en-proxy=true` sin un proxy delante, el límite se salta con una cabecera. Está
   dicho en las propiedades, en el ADR y en el documento de limitación, y el valor por omisión es el
   seguro.
+
+## ADR-019 · Paginación aditiva de los listados: cabeceras en vez de envoltorio, lista blanca de orden y ventana en la base
+
+**Estado:** Aceptado (9-dic-2026)
+
+**Contexto:** `GET /api/v1/organizaciones/{organizacionId}/pacientes` devolvía **todos** los pacientes
+de la clínica en un arreglo, ordenados por nombre y sin forma de pedir una parte. Con una clínica de
+cientos de expedientes la respuesta crece con el padrón entero, y el cliente no tiene manera de saber
+cuántos registros hay sin contarlos. Santiago lo señala (H12) y la casa ya tenía el patrón del
+contrato de error único (`ErrorResponse`, ADR-013) y de la configuración versionada que aborta el
+arranque ante una errata (ADR-018).
+
+La restricción que manda sobre el diseño: **el frontend consume ese arreglo tal cual** (TanStack
+Query sobre el cuerpo de la respuesta). Cambiar la forma del cuerpo por un objeto
+`{content, totalElements, ...}` obliga a cambiar cada pantalla y cada hook para ganar nada que las
+cabeceras no den.
+
+**Decisión:**
+
+- **Aditivo, no un envoltorio.** Sin `page`, `size` ni `sort` la respuesta es **el mismo arreglo, con
+  la misma lista y el mismo orden** que antes: el listado sin parámetros sigue llamando a la consulta
+  histórica (`listarActivosPorOrganizacion` / `listarPorOrganizacion`) y no toca el camino paginado.
+  Con parámetros, el cuerpo **sigue siendo un arreglo** y lo que cambia es la ventana servida. Un
+  arreglo no puede llevar metadatos, así que el total, la página, el tamaño y el número de páginas
+  viajan en `X-Total-Count`, `X-Page`, `X-Page-Size` y `X-Page-Count`, presentes **siempre**, también
+  cuando no se pidió ventana. Un cliente actual no se entera del cambio; uno nuevo puede paginar sin
+  cambiar la forma de la respuesta; y el día que se quiera el envoltorio se puede añadir como otro
+  endpoint o con negociación de contenido, sin haber roto el contrato mientras tanto.
+- **La ventana la resuelve la base.** El repositorio declara las consultas con `Page<T>` y recibe un
+  `Pageable`: Spring Data construye el `LIMIT`/`OFFSET` y el `ORDER BY` dentro del `SQL`, y ejecuta un
+  `count` con el mismo `WHERE` para el total. Traer todas las filas y recortarlas en memoria habría
+  dejado intacto el problema que H12 señala —la consulta sigue trayendo la clínica entera— y habría
+  empeorado el consumo de memoria al añadir una copia de la lista. Las consultas paginadas **no**
+  llevan `ORDER BY` en el JPQL: el orden es el que llega en el `Pageable`, para no encadenar dos
+  órdenes.
+- **El total es el del filtro, no el de la página.** `X-Total-Count` cuenta los registros que cumplen
+  el `WHERE` —con o sin `incluirInactivos`— y por eso no sirve para saber cuántas filas llegaron:
+  para eso está el tamaño del arreglo. Una página fuera de rango no es un error: responde `200` con
+  `[]` y el total real, que es lo que un cliente necesita para corregir su propia página sin
+  adivinar.
+- **Lista blanca de orden, por listado.** Un `sort` del cliente no llega nunca a la consulta como
+  texto: se compara contra un `CatalogoDeOrden` —campos de la propia entidad, sin asociaciones
+  perezosas— y solo entonces se convierte en un `Sort`. Un campo fuera de la lista responde `400` con
+  el `ErrorResponse` de la casa, no `500` ni un `ORDER BY` con lo que el cliente escribió; ignorarlo en
+  silencio se descartó porque el cliente creería que ordenó. El catálogo de pacientes es
+  `nombre`, `curp`, `id` y `createdAt`; el orden por omisión sigue siendo `nombre` ascendente, que era
+  el contrato del listado.
+- **Desempate por `id`.** `ORDER BY nombre` no decide el orden de dos pacientes homónimos, y un orden
+  que no es total hace que entre dos páginas consecutivas una fila pueda repetirse y otra perderse. El
+  `id` cierra siempre el orden, pedido o no por el cliente. Es la única diferencia observable frente al
+  listado anterior y solo aparece entre filas con el mismo nombre.
+- **`sort` sin `page`/`size` no recorta.** Pedir orden no es pedir una página: sin ventana, la
+  colección completa sale ordenada (`Pageable.unpaged(sort)`), para que un cliente que solo quiere
+  cambiar el orden no reciba de sorpresa cincuenta filas.
+- **Reutilizable sin copiar.** La petición (`PeticionDePagina`), su parseador
+  (`ResolutorDePeticionDePagina`, registrado como argumento de MVC), el catálogo de orden y la página
+  de resultado viven en `paginacion/`. Un controlador que quiera paginar declara el argumento y el
+  servicio construye el `Pageable` con su catálogo: no se repite el parseo, ni los rangos de `size`, ni
+  el contrato de error. Las otras listas se migran con dos líneas cada una.
+- **Configuración versionada, con su porqué.** `app.paginacion.tamano-por-omision` (50) y
+  `app.paginacion.tamano-maximo` (200) en `application.yml`, documentadas en
+  `application-example.properties`. El máximo existe para que nadie pida `size=1000000` y convierta un
+  listado en una consulta que serializa la clínica entera: la validación ocurre antes de la base, así
+  que el rechazo no cuesta una consulta. Un valor en blanco, no numérico o no positivo —o un máximo
+  menor que el tamaño por omisión— aborta el arranque nombrando la propiedad, igual que el límite del
+  registro público (ADR-018).
+- **El `400` sale con el contrato de la casa.** `PeticionDePaginaInvalidaException` la traduce un
+  `@RestControllerAdvice` del propio paquete con el mismo cuerpo que el traductor global: la validación
+  ocurre al resolver el argumento del controlador, antes de que exista un cuerpo que validar con Bean
+  Validation, y el tipo que atiende es exclusivo del paquete, así que no tapa ninguna otra excepción.
+  El mensaje dice qué parámetro, qué rango y, en `sort`, qué campos sí se pueden usar.
+
+**Consecuencias:**
+
+- (+) El frontend no cambia: sin parámetros recibe el mismo arreglo, en el mismo orden, y además puede
+  leer `X-Total-Count` para mostrar «N pacientes» sin cargarlos todos.
+- (+) Una petición paginada trae una ventana y no el padrón: el coste de la respuesta ya no crece con
+  el tamaño de la clínica, y el `count` es la única consulta adicional.
+- (+) Un `sort` inventado o una inyección de `ORDER BY` no llegan a la base: el campo se compara con
+  una lista blanca y el rechazo es un `400` del contrato único, con los campos válidos en el mensaje.
+- (+) La paginación se reutiliza en las otras listas sin copiar el parseo ni las reglas.
+- (+) La ventana y el orden se comprueban contra H2 con el esquema migrado
+  (`PaginacionEnLaBaseTest`) y de extremo a extremo sobre la cadena real
+  (`PaginacionDePacientesTest`), no solo con un doble del repositorio. El doble, además, afirma que al
+  repositorio le llega un `Pageable` con el desplazamiento de la página pedida: si alguien volviera a
+  paginar en memoria, el `Pageable` desaparecería y la prueba fallaría.
+- (-) **El navegador todavía no puede leer las cabeceras.** El frontend es de otro origen y la política
+  CORS no las expone (`CorsConfig` solo declara `allowedHeaders`, no `exposedHeaders`), así que
+  `X-Total-Count` y compañía quedan visibles para curl, Postman y las pruebas, pero no para
+  `fetch`/TanStack Query desde `localhost:5173`. Falta añadir
+  `setExposedHeaders(List.of("X-Total-Count", "X-Page", "X-Page-Size", "X-Page-Count"))` a
+  `CorsConfig`. No se hace aquí porque la paginación ya es útil para un cliente servidor a servidor y
+  el cambio de CORS merece su propia prueba de preflight.
+- (-) **La interfaz no pagina todavía.** El cuerpo del listado sigue devolviendo todo cuando no hay
+  parámetros, y ninguna pantalla pide ventana: el trabajo de H12 en el cliente —controles de página,
+  caché por página en TanStack Query, `keepPreviousData`— queda como tarea aparte. Mientras tanto el
+  problema del backend está resuelto; el de la pantalla, no.
+- (-) **Los demás listados siguen sin paginar.** Quedan sin ventana: `GET /organizaciones`,
+  `GET /organizaciones/{id}/consultorios`, `GET /organizaciones/{id}/medicos`,
+  `GET /organizaciones/{id}/usuarios`, los bloques de horario de un médico y los consultorios
+  asignados a un médico. La infraestructura ya está; cada uno necesita su catálogo de orden y su
+  prueba. No se migran en este cambio para no mezclar el hallazgo con seis módulos a la vez.
+- (-) Se añade un segundo `@RestControllerAdvice`. Es deliberado y su tipo de excepción no lo atiende
+  nadie más, pero si el equipo prefiere un único traductor, el caso se mueve a
+  `GlobalExceptionHandler` y el consejo del paquete desaparece sin cambiar el contrato.
+- (-) El orden por `curp` ordena por el texto canónico (mayúsculas), no por una colación local: la
+  base no tiene configuración de idioma por columna y añadirla es una decisión de esquema, no de
+  paginación.

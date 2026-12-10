@@ -94,6 +94,21 @@ class CorsDeSeguridadTest {
     }
 
     @Test
+    @DisplayName("El preflight expone las cabeceras de paginación al navegador del frontend")
+    void elPreflightExponeLasCabecerasDePaginacion() throws Exception {
+        // Sin Access-Control-Expose-Headers, CORS esconde toda cabecera no simple: el frontend
+        // recibiría el arreglo pero no X-Total-Count, y no podría pintar el número de páginas.
+        mockMvc.perform(options("/api/v1/organizaciones/1c7d9a11-4b2e-4c7d-9a11-77aa3e2d1a55/pacientes")
+                        .header(HttpHeaders.ORIGIN, ORIGEN_PERMITIDO)
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, HttpMethod.GET.name()))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS,
+                        org.hamcrest.Matchers.allOf(
+                                org.hamcrest.Matchers.containsString("X-Total-Count"),
+                                org.hamcrest.Matchers.containsString("X-Page-Count"))));
+    }
+
+    @Test
     @DisplayName("Sin la propiedad configurada el origen de desarrollo por defecto es http://localhost:5173")
     void sinPropiedadElOrigenPorDefectoEsElDelFrontendDeDesarrollo() {
         try (var contexto = new AnnotationConfigApplicationContext()) {

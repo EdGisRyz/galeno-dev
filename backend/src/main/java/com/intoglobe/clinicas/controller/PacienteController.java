@@ -19,6 +19,8 @@ import com.intoglobe.clinicas.dto.request.PacienteRequest;
 import com.intoglobe.clinicas.dto.response.ErrorResponse;
 import com.intoglobe.clinicas.dto.response.PacienteResponse;
 import com.intoglobe.clinicas.integracion.audit.ActorDeLaPeticion;
+import com.intoglobe.clinicas.paginacion.Pagina;
+import com.intoglobe.clinicas.paginacion.PeticionDePagina;
 import com.intoglobe.clinicas.security.TenantAccessGuard;
 import com.intoglobe.clinicas.service.PacienteService;
 
@@ -133,19 +135,34 @@ public class PacienteController {
      * responde 404 en vez de un {@code 200 []} que ocultaría el error del cliente, y un id de
      * otra organización responde {@code 403} sin llegar a consultar el listado. Las dos
      * comprobaciones viven en el service. Los pacientes dados de baja lógica quedan fuera del
-     * listado, y el orden lo fija la consulta del repositorio: es parte del contrato y evita
-     * que cada cliente reordene por su cuenta.</p>
+     * listado, y el orden por omisión lo fija el catálogo del service: nombre ascendente. Es parte
+     * del contrato y evita que cada cliente reordene por su cuenta.</p>
      *
-     * @param organizacionId organización dueña de los pacientes
-     * @return 200 con el arreglo de pacientes activos
+     * <p><strong>Paginación aditiva (H12, ADR-019).</strong> Sin {@code page}, {@code size} ni
+     * {@code sort}, el cuerpo es el mismo arreglo con la misma lista y el mismo orden que antes de
+     * este cambio: es lo que consume el frontend. Con esos parámetros el cuerpo <em>sigue siendo un
+     * arreglo</em> y lo que cambia es la ventana servida; las cabeceras {@code X-Total-Count},
+     * {@code X-Page}, {@code X-Page-Size} y {@code X-Page-Count} viajan siempre para que un cliente
+     * pueda paginar sin cambiar la forma de la respuesta. La ventana y el orden los resuelve la base,
+     * y un {@code sort} fuera de la lista blanca responde {@code 400} con el {@code ErrorResponse} de
+     * la casa antes de llegar aquí: el {@link PeticionDePagina} ya viene validado.</p>
+     *
+     * @param organizacionId   organización dueña de los pacientes
+     * @param incluirInactivos {@code true} para incluir a los pacientes dados de baja
+     * @param paginacion       ventana y orden validados; sin parámetros, la colección completa
+     * @return 200 con el arreglo de pacientes y las cabeceras de paginación
      */
     @GetMapping("/organizaciones/{organizacionId}/pacientes")
-    @Operation(summary = "Listar pacientes activos de una organización",
-            description = "Devuelve los pacientes activos de la organización indicada, ordenados alfabéticamente por nombre.")
+    @Operation(summary = "Listar pacientes de una organización",
+            description = "Devuelve los pacientes activos de la organización indicada, ordenados alfabéticamente "
+                    + "por nombre. Acepta los parámetros opcionales page (desde 0), size (1..máximo configurado) y "
+                    + "sort (repetible, con la forma campo o campo,asc|desc). El cuerpo es siempre un arreglo; el "
+                    + "total de registros del filtro y la posición de la ventana viajan en las cabeceras X-Total-Count, "
+                    + "X-Page, X-Page-Size y X-Page-Count.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Listado de pacientes activos",
                     content = @Content(array = @ArraySchema(schema = @Schema(implementation = PacienteResponse.class)))),
-            @ApiResponse(responseCode = "400", description = "Identificador de la organización con formato inválido",
+            @ApiResponse(responseCode = "400", description = "Identificador de la organización, de la página, del tamaño o del orden con formato inválido",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
             @ApiResponse(responseCode = "403", description = "Organización del path distinta de la organización del token",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
@@ -156,10 +173,13 @@ public class PacienteController {
             @Parameter(description = "Identificador UUID de la organización cuyos pacientes se listan.", example = "3f1c2b7a-8d4e-4a9b-9c1f-2e6d5a7b8c90")
             @PathVariable UUID organizacionId,
             @Parameter(description = "Incluye también los pacientes dados de baja, para poder reactivarlos.")
-            @RequestParam(name = "incluirInactivos", defaultValue = "false") boolean incluirInactivos) {
-        return ResponseEntity.ok(
-                pacienteService.listarPorOrganizacion(organizacionId, actorDeLaPeticion(),
-                        incluirInactivos));
+            @RequestParam(name = "incluirInactivos", defaultValue = "false") boolean incluirInactivos,
+            @Parameter(hidden = true) PeticionDePagina paginacion) {
+        Pagina<PacienteResponse> pagina = pacienteService.listarPorOrganizacion(organizacionId,
+                actorDeLaPeticion(), incluirInactivos, paginacion);
+        return ResponseEntity.ok()
+                .headers(pagina.cabeceras())
+                .body(pagina.contenido());
     }
 
     /**
