@@ -12,53 +12,22 @@ import java.util.Objects;
 
 /**
  * Estado en memoria del límite del registro público: intentos por IP y cuota global de altas
- * (H7, ADR-018).
+ * (ADR-018).
  *
- * <h2>Tres dimensiones, y por qué hacen falta las tres</h2>
+ * <p><strong>Tres dimensiones, porque frenan ataques distintos:</strong> la ventana corta frena el pico,
+ * la cuota diaria por IP frena la suma de una IP y la cuota global pone el techo del servicio sin
+ * importar cuántas IP participen. Solo la tercera no se esquiva repartiendo intentos, y mientras no
+ * exista verificación de correo es el único tope honesto de clínicas nuevas por día.</p>
  *
- * <ul>
- *   <li><strong>Ventana corta por IP</strong> (un minuto): el pico. Un script que dispara cien altas
- *       en un segundo.</li>
- *   <li><strong>Cuota diaria por IP</strong> (24 horas móviles): la suma de una IP. El mismo script
- *       espaciado para no hacer ruido, que la ventana corta no ve.</li>
- *   <li><strong>Cuota diaria global de altas</strong>: el techo del servicio, sin importar cuántas IP
- *       participen. Es la única dimensión que no se puede esquivar repartiendo intentos entre muchas
- *       IP (o falseando la cabecera reenviada si algún día se confía en ella sin proxy). Mientras no
- *       exista verificación de correo, es el único tope honesto del número de clínicas que pueden
- *       nacer en un día.</li>
- * </ul>
+ * <p><strong>Ventana deslizante y no cubeta fija:</strong> cada clave guarda los instantes de sus
+ * intentos admitidos, así que el borde del minuto no deja pasar diez en dos segundos ni el cambio de
+ * fecha regala el doble de altas. Un rechazo del limitador <strong>no</strong> se anota; si se anotara,
+ * cada reintento renovaría el castigo.</p>
  *
- * <h2>Ventana deslizante y no cubeta fija</h2>
- *
- * <p>Cada clave guarda <strong>los instantes de sus intentos admitidos</strong>, no un contador que se
- * reinicia en seco. La diferencia se nota en el borde: con una cubeta fija de un minuto, quien manda
- * cinco peticiones al final de un minuto y cinco al principio del siguiente pasa diez en dos segundos,
- * que es exactamente el pico que el límite quiere frenar. Con la ventana deslizante la cuenta son
- * siempre los últimos sesenta segundos, sin borde que saltar. Las cuotas diarias usan la misma
- * estructura con una ventana de 24 horas, así que el día no es el del calendario —no hay un corte a
- * medianoche que deje pasar el doble de altas en el cambio de fecha— sino las últimas veinticuatro
- * horas.</p>
- *
- * <p><strong>Un rechazo del limitador no es un intento.</strong> Solo se anotan las peticiones que
- * pasan. Si se anotaran también las rechazadas, el castigo se renovaría con cada reintento y un cliente
- * que reintenta cada segundo no saldría nunca; el plazo de {@code Retry-After} se calcula, en cambio,
- * desde el intento admitido más antiguo que todavía cuenta.</p>
- *
- * <h2>Memoria acotada: techo de IP rastreadas</h2>
- *
- * <p>El mapa de IP está acotado por {@code maximoDeIps}. Al llegar al techo se descarta la entrada
- * <strong>menos usada</strong> (orden de acceso) para hacer sitio a la nueva: así un diluvio de IP
- * distintas no puede hacer crecer la memoria hasta tumbar el proceso. El precio está declarado: al
- * techo, un atacante con IP rotativas «recicla» su propia entrada y la cuota por IP deja de morderle.
- * Por eso la cuota global de altas no vive en ese mapa —es un contador aparte, que nunca se descarta—:
- * con el mapa lleno, el techo del servicio lo sigue poniendo la cuota global.</p>
- *
- * <p>Además, una purga periódica —una vez por minuto, no por petición— descarta las entradas
- * inactivas, así que en operación normal el mapa solo contiene IP con intentos en las últimas 24
- * horas.</p>
- *
- * <p><strong>El reloj entra como dependencia</strong> para que las pruebas no esperen: la ventana se
- * repone avanzando el reloj, no durmiendo el hilo.</p>
+ * <p><strong>Memoria acotada:</strong> al llegar al techo de IP se descarta la entrada menos usada, y
+ * una purga por minuto elimina las inactivas. La cuota global vive fuera de ese mapa justamente para
+ * que el techo del servicio sobreviva a la presión de memoria. El reloj entra por constructor para
+ * que las pruebas muevan la ventana sin dormir el hilo.</p>
  */
 public final class RegistroDeIntentosPorIp {
 

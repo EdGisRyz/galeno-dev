@@ -5,13 +5,12 @@ import java.util.UUID;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
- * Respuesta del alta pública de una clínica (S2).
+ * Respuesta del alta pública de una clínica.
  *
- * <p>Es exactamente lo que el formulario de la landing ya esperaba: el identificador de la
- * organización recién creada y su nombre. <strong>No lleva ningún dato de autenticación</strong> —ni
- * correo de la cuenta, ni rol, ni {@code auth_user_id}, ni contraseña—: la pantalla ya sabe con qué
- * correo se registró la persona y se lo recuerda junto a la contraseña del entorno, así que
- * devolverlo aquí solo ampliaría la superficie de un endpoint público.</p>
+ * <p>Es exactamente lo que el formulario de la landing ya esperaba: el identificador de la organización recién
+ * creada y su nombre. <strong>No lleva ningún dato de autenticación</strong> —ni correo de la cuenta, ni rol, ni
+ * {@code auth_user_id}, ni contraseña—: la pantalla ya sabe con qué correo se registró la persona, y devolverlo
+ * aquí solo ampliaría la superficie de un endpoint público.</p>
  *
  * @param organizacionId identificador de la organización creada
  * @param nombreClinica  nombre de la organización, tal como se guardó

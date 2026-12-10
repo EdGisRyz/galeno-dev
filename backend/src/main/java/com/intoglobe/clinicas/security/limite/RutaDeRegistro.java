@@ -6,45 +6,25 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Decide si una petición va al alta pública, comparando la ruta <strong>decodificada</strong> (H7).
+ * Decide si una petición va al alta pública, comparando la ruta <strong>decodificada</strong>
+ * (ADR-018).
  *
- * <h2>Por qué no basta comparar la ruta tal como llega</h2>
+ * <p>{@code getRequestURI()} llega codificada y el contenedor decodifica antes de mapear, así que
+ * {@code /registro-clinic%61}, {@code /registro-clinica;x=1} y {@code /registro-clinica/} acaban en el
+ * mismo controlador: una comparación sobre la ruta cruda se esquiva con un {@code %}, que es lo que
+ * pasó en la primera versión del filtro.</p>
  *
- * <p>{@code getRequestURI()} devuelve la ruta <em>codificada</em>: {@code %61} sigue siendo
- * {@code %61}. El contenedor, en cambio, decodifica antes de mapear, así que
- * {@code /registro-clinic%61}, {@code /registro-clinica;x=1} y {@code /registro-clinica/} llegan al
- * mismo controlador que {@code /registro-clinica}. Una comparación de cadenas sobre la ruta cruda
- * —o confiar en el patrón de URL del registro del filtro, que cada contenedor resuelve a su manera—
- * deja que un atacante escriba la misma ruta de otra forma y pase sin consumir cupo: el límite se
- * esquiva con un {@code %}. Eso es exactamente lo que pasó en la primera versión de este filtro.</p>
- *
- * <h2>Qué normaliza, y por qué agrupa de más en vez de repartir de menos</h2>
- *
- * <p>La comparación se hace sobre la ruta con estas tres operaciones, todas en la dirección de
- * <em>reconocer más formas como el alta</em>:</p>
- * <ol>
- *   <li><strong>Decodificar</strong> las secuencias {@code %XX} como bytes UTF-8. No se usa
- *       {@code URLDecoder} porque convierte {@code +} en espacio, y en una ruta {@code +} es un
- *       carácter literal.</li>
- *   <li><strong>Descartar los parámetros de ruta</strong> ({@code ;x=1}), también cuando llegan
- *       codificados como {@code %3B}: el contenedor los quita antes de mapear, así que la petición
- *       llega al alta igual.</li>
- *   <li><strong>Colapsar</strong> barras repetidas, segmentos vacíos, {@code .} y {@code ..}, y la
- *       barra final, que es lo que hace la normalización del contenedor.</li>
- * </ol>
- *
- * <p>El resultado es una <strong>lista blanca</strong>: solo la ruta normalizada exactamente igual a
- * {@link #RUTA} se considera el alta. Cualquier cosa que no se pueda decodificar se compara tal cual y,
- * por lo tanto, no coincide; el contenedor responde {@code 400} a esas formas antes de llegar a ningún
- * controlador, así que no hay nada que limitar. La query string no forma parte de la ruta y no se mira:
- * {@code ?x=1} no cambia el endpoint.</p>
+ * <p>Se normaliza en la dirección de <em>reconocer más formas como el alta</em> —decodificar
+ * {@code %XX} como UTF-8 (sin {@code URLDecoder}, que convierte {@code +} en espacio), descartar los
+ * parámetros de ruta y colapsar barras y segmentos vacíos— y solo la ruta idéntica a {@link #RUTA}
+ * cuenta. Lo que no se puede decodificar no coincide y el contenedor responde {@code 400} antes de
+ * mapear.</p>
  */
 public final class RutaDeRegistro {
 
     /**
-     * Tope de pasadas de decodificación. Con dos basta para {@code %2561} y {@code %252561}; el
-     * tope está para que una cadena construida para no terminar nunca de decodificar no consuma
-     * CPU, y al agotarse se compara lo último obtenido, que no coincide con el alta.
+     * Tope de pasadas de decodificación: una cadena construida para no terminar de decodificar no
+     * puede consumir CPU, y al agotarse se compara lo último obtenido.
      */
     private static final int PASADAS_MAXIMAS = 3;
 
@@ -109,11 +89,8 @@ public final class RutaDeRegistro {
     }
 
     /**
-     * Decodifica las secuencias {@code %XX} como bytes UTF-8.
-     *
-     * <p>Una secuencia incompleta o con dígitos que no son hexadecimales deja la ruta tal cual: la
-     * comparación no coincidirá y el contenedor responderá {@code 400} antes de mapear, así que no hay
-     * nada que proteger.</p>
+     * Decodifica las secuencias {@code %XX} como bytes UTF-8; una secuencia inválida deja la ruta tal
+     * cual, que no coincide con el alta y el contenedor responde {@code 400} antes de mapear.
      *
      * @param ruta ruta codificada
      * @return la ruta decodificada, o la original si no se pudo decodificar
@@ -133,12 +110,9 @@ public final class RutaDeRegistro {
     /**
      * Decodifica una sola vez la ruta.
      *
-     * <p>Separada de {@link #decodificar(String)} para poder repetir la operación sin duplicar el
-     * recorrido de bytes: la codificación doble ({@code %2561} es {@code %61} y luego {@code a})
-     * llega al alta si alguien relaja la defensa del contenedor, y aquí se ve igual porque se
-     * decodifica hasta que no queda nada. Agrupar de más es la dirección segura: una forma que
-     * acabe respondiendo un error solo gasta un intento, y una que llegue al servicio sin
-     * consumir cupo es el bypass que ya se corrigió una vez.</p>
+     * <p>Separada de {@link #decodificar(String)} para repetir la operación sin duplicar el recorrido:
+     * la codificación doble ({@code %2561} → {@code %61} → {@code a}) también llega al alta, y agrupar
+     * de más solo cuesta un intento, mientras que no reconocer una forma deja pasar un alta sin cupo.</p>
      *
      * @param ruta ruta tal como la recibió el contenedor
      * @return la ruta decodificada, o la original si no se pudo decodificar

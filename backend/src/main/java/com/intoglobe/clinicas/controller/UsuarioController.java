@@ -51,7 +51,7 @@ import jakarta.validation.Valid;
  * apunta a la ruta plana del ítem y se emite como ruta relativa, para que siga siendo correcta detrás
  * de cualquier proxy reverso.</p>
  *
- * <p><strong>El actor sale del claim, nunca de la URL ni del cuerpo (R11).</strong> La baja y el
+ * <p><strong>El actor sale del claim, nunca de la URL ni del cuerpo.</strong> La baja y el
  * cambio de rol reciben el {@code AuthenticatedUser} del {@code SecurityContext} —con
  * {@link TenantAccessGuard#usuarioActual()}— porque el servicio necesita saber <em>quién</em> opera
  * para rechazar que una cuenta se dé de baja o se quite el rol a sí misma. El resto de las
@@ -182,7 +182,7 @@ public class UsuarioController {
      * <p>La organización, la identidad de autenticación, el estado lógico y la fecha de alta nunca
      * cambian. Cambiar de {@code MEDICO} a otro rol libera el médico, y retirarle el rol a la última
      * administradora activa responde 409. El actor de la sesión viaja al servicio para que nadie se
-     * cambie el rol a sí mismo (R11), que responde 403.</p>
+     * cambie el rol a sí mismo, que responde 403.</p>
      *
      * <p>El nombre es obligatorio también aquí: guardar una cuenta anterior a la V10 obliga a
      * completárselo, y es intencional. El teléfono puede quedar nulo, que lo borra.</p>
@@ -219,8 +219,8 @@ public class UsuarioController {
      * sigue devolviendo 204. No existe borrado físico: la cuenta conserva el historial de la
      * organización y su correo sigue ocupado por la restricción de unicidad.
      *
-     * <p>Responde 403 si el actor intenta darse de baja a sí mismo (R11) y 409 si es la última
-     * administradora activa de la organización (R8).</p>
+     * <p>Responde 403 si el actor intenta darse de baja a sí mismo y 409 si es la última
+     * administradora activa de la organización.</p>
      *
      * @param id identificador de la cuenta
      * @return 204 sin cuerpo

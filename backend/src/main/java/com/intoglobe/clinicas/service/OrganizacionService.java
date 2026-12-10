@@ -19,22 +19,16 @@ import com.intoglobe.clinicas.security.TenantAccessGuard;
 /**
  * Lógica de negocio de organizaciones.
  *
- * <p>Orquesta el repositorio y el {@link OrganizacionMapper}. Las lecturas son
- * transacciones de solo lectura; las escrituras usan una transacción de lectura
- * y escritura. Cuando la organización no existe se lanza
- * {@link ResourceNotFoundException}, que el handler traduce a 404.</p>
+ * <p>Orquesta el repositorio y el {@link OrganizacionMapper}. Las lecturas son transacciones de solo
+ * lectura y un recurso inexistente se traduce a {@link ResourceNotFoundException}, que el handler
+ * convierte en 404.</p>
  *
- * <p><strong>Aislamiento por tenant (R-SEG-04, R-SEG-06, D5):</strong> el listado recibe el
- * {@code tenantId} del token y devuelve solo esa organización. Las operaciones por id reciben
- * <em>dos</em> identificadores: el del path y el tenant del claim. Antes de consultar el
- * repositorio se comparan, y una discrepancia responde {@link AccessDeniedException}, que el
- * handler traduce a {@code 403} con el contrato de error. La comparación es pura —sin repositorio,
- * sin base de datos— así que negar el path ajeno no revela si esa organización existe; su única
- * definición es {@link TenantAccessGuard#exigirMismoTenant(UUID, UUID)}. Aplica a
- * los tres roles que operan sobre organizaciones, {@code ADMIN} incluido: no existe un rol de
- * plataforma que administre varias. El identificador que llega a {@link #buscarOFallar(UUID)} es
- * el del path, pero solo después de haber demostrado que coincide con el claim —y como aquí la
- * organización <em>es</em> el tenant, ese {@code findById} ya está acotado por construcción—.</p>
+ * <p><strong>Aislamiento por tenant (ADR-013, ADR-021):</strong> el listado recibe el {@code tenantId} del
+ * token y devuelve solo esa organización; las operaciones por id reciben <em>dos</em> identificadores —el
+ * del path y el del claim— y se comparan antes de consultar nada. La comparación es pura, sin base, así
+ * que negar el path ajeno no revela si esa organización existe, y su única definición es
+ * {@link TenantAccessGuard#exigirMismoTenant(UUID, UUID)}. Aplica también a {@code ADMIN}: no existe un rol
+ * de plataforma que administre varias.</p>
  */
 @Service
 public class OrganizacionService {
@@ -59,20 +53,19 @@ public class OrganizacionService {
     }
 
     /**
-     * Crea la organización del registro público: activa, con el plan elegido y con un slug derivado
-     * del nombre y único en toda la plataforma (S4).
+     * Crea la organización del registro público: activa, con el plan elegido y con un slug derivado del
+     * nombre y único en toda la plataforma.
      *
-     * <p>Devuelve la <strong>entidad</strong> y no la representación de salida porque el alta de la
-     * clínica no termina aquí: el mismo caso de uso tiene que crear su primer administrador dentro de
-     * la misma transacción (S1), y para eso necesita la fila ya persistida con su identificador.</p>
+     * <p>Devuelve la <strong>entidad</strong> y no la representación de salida porque el alta de la clínica
+     * sigue en el mismo caso de uso: hay que crear su primer administrador en la misma transacción y para
+     * eso hace falta la fila ya persistida con su identificador.</p>
      *
-     * <p><strong>El slug.</strong> Se compone con {@link GeneradorDeSlug} a partir del nombre y, si
-     * ya está tomado, se le agrega un sufijo: dos clínicas pueden llamarse igual y el registro no
-     * debe fallar por eso. La comprobación consulta la tabla ya con el slug normalizado, así que
-     * {@code Clínica San Rafael} y {@code clinica san rafael} compiten por el mismo hueco. La
-     * restricción única {@code organizacion_slug_key} —que ya existía desde la V2— sigue siendo la
-     * última palabra frente a dos registros simultáneos: en esa carrera el segundo recibe un error
-     * de integridad, no un slug duplicado.</p>
+     * <p><strong>El slug</strong> se compone con {@link GeneradorDeSlug} y, si ya está tomado, se le agrega
+     * un sufijo: dos clínicas pueden llamarse igual y el registro no debe fallar por eso. La comprobación
+     * consulta la tabla con el slug ya normalizado, así que {@code Clínica San Rafael} y
+     * {@code clinica san rafael} compiten por el mismo hueco. La restricción única
+     * {@code organizacion_slug_key} —que existe desde la V2— sigue siendo la última palabra ante dos
+     * registros simultáneos: en esa carrera el segundo recibe un error de integridad, no un duplicado.</p>
      *
      * @param nombre nombre de la organización, ya validado por el DTO
      * @param plan   plan elegido, ya validado contra el enum
@@ -105,12 +98,9 @@ public class OrganizacionService {
     /**
      * Lista las organizaciones activas del tenant indicado.
      *
-     * <p>Resuelve R8.3(a): el endpoint {@code GET /api/v1/organizaciones} deja de enumerar
-     * la plataforma y devuelve <strong>solo la organización del token</strong>. El resultado
-     * es una lista de cero o un elemento para no romper el contrato de respuesta (un arreglo)
-     * ni obligar al cliente a distinguir dos formas. Cero elementos significa que la
-     * organización del token no existe o está inactiva: el endpoint lista lo vigente, y una
-     * sesión de una organización dada de baja no debe ver nada.</p>
+     * <p>Devuelve <strong>solo la organización del token</strong>, en una lista de cero o un elemento para
+     * no romper el contrato de respuesta (un arreglo). Cero elementos significa que la organización del
+     * token no existe o está inactiva: el endpoint lista lo vigente.</p>
      *
      * @param tenantId organización del token de la petición, nunca un valor del path
      * @return la organización activa del tenant en su representación de salida, o lista vacía
@@ -163,11 +153,10 @@ public class OrganizacionService {
     /**
      * Exige que el identificador del path sea el del tenant del token antes de consultar nada.
      *
-     * <p>La regla —y su mensaje— no se escriben aquí: viven en
-     * {@link TenantAccessGuard#exigirMismoTenant(UUID, UUID)}, que es su única definición desde que
-     * las tres copias que había en los servicios se unificaron. Se llama desde el servicio porque
-     * esta capa es la que garantiza el aislamiento de las operaciones por id: quien llame al service
-     * —desde el controlador o desde otro servicio— no puede saltarse la comprobación.</p>
+     * <p>La regla y su mensaje viven en {@link TenantAccessGuard#exigirMismoTenant(UUID, UUID)}, que es su
+     * única definición desde que las tres copias de los servicios se unificaron. Se llama desde el
+     * servicio porque esta capa es la que garantiza el aislamiento de las operaciones por id: quien llame
+     * al service no puede saltarse la comprobación.</p>
      *
      * @param organizacionId organización recibida por el path
      * @param tenantId       organización del token de la petición
@@ -181,11 +170,9 @@ public class OrganizacionService {
     /**
      * Devuelve un slug libre a partir de un slug base.
      *
-     * <p>Si el base está ocupado se prueban {@code base-2}, {@code base-3}… hasta encontrar uno
-     * libre. El bucle termina porque cada candidato es distinto del anterior y el espacio de
-     * {@code base-N} no tiene tope; el caso realista es que el primer sufijo baste. La consulta no
-     * filtra por {@code activo}: un slug sigue ocupado aunque su organización esté dada de baja,
-     * porque el servicio de identidad podría seguir emitiendo tokens para ella.</p>
+     * <p>Si el base está ocupado se prueban {@code base-2}, {@code base-3}… hasta encontrar uno libre. La
+     * consulta no filtra por {@code activo}: un slug sigue ocupado aunque su organización esté dada de
+     * baja, porque el servicio de identidad podría seguir emitiendo tokens para ella.</p>
      *
      * @param base slug base, ya normalizado y con la longitud de la columna
      * @return el base si está libre, o su primera variante con sufijo libre

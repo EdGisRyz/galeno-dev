@@ -33,24 +33,18 @@ import jakarta.validation.Valid;
 /**
  * Punto de entrada HTTP de organizaciones.
  *
- * <p>El controller no contiene reglas de negocio: valida la forma del request
- * (Bean Validation) y delega en {@link OrganizacionService}. Los errores no se
- * construyen aquí, viajan siempre por {@code GlobalExceptionHandler} para que el
- * contrato de error sea único en todos los módulos. La cabecera {@code Location}
- * del alta se emite como ruta relativa para que sea correcta detrás de cualquier
- * proxy reverso.</p>
+ * <p>No contiene reglas de negocio: valida la forma del request y delega en {@link OrganizacionService}.
+ * Los errores viajan siempre por {@code GlobalExceptionHandler}, y el {@code Location} del alta es
+ * relativo para seguir siendo correcto detrás de un proxy reverso.</p>
  *
- * <p><strong>Tenant y rol (R-SEG-04 a R-SEG-06, ADR-013):</strong> el rol lo exige la
- * cadena de filtros —la colección y las escrituras son de {@code ADMIN}; la lectura por id es
- * compartida por {@code ADMIN}, {@code MEDICO} y {@code RECEPCIONISTA} (S3)— y el tenant sale
- * del claim. El {@code {id}} del path solo se acepta si coincide con el {@code tenantId} del
+ * <p><strong>Tenant y rol (ADR-013):</strong> el rol lo exige la cadena de filtros —la colección y las
+ * escrituras son de {@code ADMIN}; la lectura por id es compartida por los tres roles de personal— y el
+ * tenant sale del claim. El {@code {id}} del path solo se acepta si coincide con el {@code tenantId} del
  * token: lo comprueba {@link TenantAccessGuard} en esta capa y lo vuelve a comprobar
- * {@link OrganizacionService} antes de tocar el repositorio, sin excepción de rol (D5). Si no
- * coincide, la respuesta es {@code 403} <em>también</em> para {@code ADMIN}, porque no existe un
- * rol de plataforma. Al service viajan dos identificadores distintos y separados: el del path,
- * que es una afirmación del cliente, y el {@code tenantId} del claim, que es la referencia con
- * la que el service compara antes de tocar el repositorio. El claim nunca se sustituye por el
- * valor del path. El listado devuelve únicamente la organización del token.</p>
+ * {@link OrganizacionService} antes de tocar el repositorio, sin excepción de rol, porque no existe un rol
+ * de plataforma (ADR-021). Al service viajan dos identificadores separados: el del path, que es una
+ * afirmación del cliente, y el del claim, que es la referencia con la que se compara. El listado devuelve
+ * únicamente la organización del token.</p>
  */
 @RestController
 @RequestMapping("/api/v1/organizaciones")
@@ -67,30 +61,21 @@ public class OrganizacionController {
     }
 
     /**
-     * Registra una organización nueva. Método conservado para una futura administración de
-     * plataforma: hoy <strong>no es alcanzable por HTTP</strong>.
+     * Registra una organización nueva. Método conservado para una futura administración de plataforma:
+     * hoy <strong>no es alcanzable por HTTP</strong>.
      *
-     * <p><strong>El alta está bloqueada a propósito.</strong> {@code POST /api/v1/organizaciones}
-     * responde {@code 403} para todos los roles porque, con el aislamiento por tenant aplicado, la
+     * <p><strong>El alta está bloqueada a propósito.</strong> Con el aislamiento por tenant aplicado, la
      * organización recién creada quedaría inalcanzable para quien la crea —el {@code Location} del
-     * {@code 201} respondería {@code 403} a la lectura, al alta de hijos y a la baja— y dejaría una
-     * fila activa huérfana. Es una decisión de producto del 2026-10-29 y la regla vive en
-     * {@code SecurityConfig}, que documenta el bloqueo.</p>
+     * {@code 201} respondería {@code 403} a la lectura, al alta de hijos y a la baja— y dejaría una fila
+     * activa huérfana. La regla vive en {@code SecurityConfig}, que documenta el bloqueo (ADR-013).</p>
      *
-     * <p><strong>El onboarding ya existe, y no reabre esta celda.</strong> El alta de una clínica
-     * desde la landing se resolvió con una ruta pública propia,
-     * {@code POST /api/v1/onboarding/registro-clinica}, que crea la organización <em>y</em> su primer
-     * administrador en una sola transacción (ver {@code OnboardingController}). Este método se
-     * conserva intacto para el día que exista una administración de plataforma capaz de hacer
-     * alcanzable una organización suelta; hasta entonces su celda sigue en {@code denyAll()} y
-     * reabrirla —aunque sea «solo para ADMIN»— vuelve a crear filas que nadie puede usar.</p>
+     * <p><strong>El onboarding no reabre esta celda:</strong> el alta de una clínica desde la landing se
+     * resolvió con una ruta pública propia que crea la organización <em>y</em> su primer administrador en
+     * una transacción. Reabrirla —aunque sea «solo para ADMIN»— vuelve a crear filas que nadie puede usar.</p>
      *
-     * <p><strong>El {@code 400} ya no se documenta porque no es alcanzable:</strong> la cadena de
-     * filtros deniega antes de deserializar y validar, así que ni un JSON mal formado ni un campo
-     * inválido llegan a producir un {@code 400} en esta ruta. Las reglas de
-     * {@link OrganizacionRequest} (Bean Validation, enum y fecha) siguen cubiertas a través de
-     * {@code PUT /organizaciones/{id}}, que recibe el mismo DTO y sigue permitido; documentar aquí
-     * un {@code 400} que nadie puede recibir sería exactamente el contrato que este cambio corrige.</p>
+     * <p><strong>El {@code 400} ya no se documenta porque no es alcanzable:</strong> la cadena deniega
+     * antes de deserializar y validar, y las reglas del DTO siguen cubiertas a través del {@code PUT}, que
+     * lo recibe y sigue permitido.</p>
      *
      * @param request datos de entrada validados
      * @return 201 con la organización creada y la cabecera {@code Location} hacia su recurso
@@ -136,8 +121,9 @@ public class OrganizacionController {
     /**
      * Lista las organizaciones activas visibles para el token.
      *
-     * <p>Resuelve la pregunta abierta R8.3(a): el endpoint ya no enumera la plataforma y
-     * devuelve exclusivamente la organización del token, en un arreglo de cero o un elemento.</p>
+     * <p>No enumera la plataforma: devuelve exclusivamente la organización del token, en un arreglo de
+     * cero o un elemento, para no romper el contrato de respuesta ni obligar al cliente a distinguir dos
+     * formas.</p>
      *
      * @return 200 con el arreglo de organizaciones activas del token
      */
@@ -179,8 +165,8 @@ public class OrganizacionController {
     }
 
     /**
-     * Aplica la baja lógica de una organización. Es idempotente: repetir la
-     * operación sobre una organización ya inactiva sigue devolviendo 204.
+     * Aplica la baja lógica de una organización. Es idempotente: repetir la operación sobre una
+     * organización ya inactiva sigue devolviendo 204.
      *
      * @param id identificador de la organización; debe ser el {@code tenantId} del token
      * @return 204 sin cuerpo

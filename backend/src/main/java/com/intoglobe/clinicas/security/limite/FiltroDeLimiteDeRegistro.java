@@ -20,51 +20,18 @@ import jakarta.servlet.http.HttpServletResponse;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Filtro que aplica el límite de tasa al registro público de clínicas (H7, ADR-018).
+ * Filtro que aplica el límite de tasa al registro público de clínicas (ADR-018).
  *
- * <h2>Dónde se aplica, y por qué ahí</h2>
+ * <p>Corre antes de la cadena de seguridad y antes de la base: lo que el ataque agota no es la CPU
+ * sino el espacio de slugs y de organizaciones, así que el rechazo tiene que ocurrir antes de que
+ * {@code OnboardingService} escriba nada. Solo mira el {@code POST} del alta y compara la ruta
+ * <strong>decodificada</strong> ({@link RutaDeRegistro}): comparar {@code getRequestURI()} dejaba
+ * pasar {@code /registro-clinic%61} sin consumir cupo, que fue un bypass real.</p>
  *
- * <p>Es un filtro de servlet registrado <strong>antes de la cadena de seguridad</strong> que actúa
- * solo sobre el verbo {@code POST} y sobre la ruta del alta. Se elige ese punto por tres razones:</p>
- * <ul>
- *   <li><strong>Antes de la cadena de seguridad</strong> porque el registro es público: la cadena no
- *       tiene nada que decidir sobre esta petición y todo lo que hace (crear el contexto, resolver el
- *       token ausente) es trabajo que un rechazo no necesita.</li>
- *   <li><strong>Antes de la base</strong> porque el recurso que el ataque agota no es la CPU: es el
- *       espacio de slugs y de organizaciones. Un rechazo tiene que ocurrir antes de que
- *       {@code OnboardingService} escriba la organización, su administrador y consuma un slug. Por eso
- *       el filtro no llama al servicio ni consulta el repositorio: si responde {@code 429}, la cadena
- *       no sigue.</li>
- *   <li><strong>Sobre la ruta del alta y solo el verbo {@code POST}</strong> para no gastar cuota en
- *       peticiones que no son altas: entrar al listado de pacientes, pedir el catálogo de planes o un
- *       {@code OPTIONS} de preflight no son intentos de registro y no deben contar. La ruta se compara
- *       <strong>decodificada y normalizada</strong> ({@link RutaDeRegistro}), no como llega: comparar
- *       {@code getRequestURI()} —codificado— dejaba pasar {@code /registro-clinic%61} sin consumir cupo
- *       y fue un bypass real de la primera versión de este filtro.</li>
- * </ul>
- *
- * <h2>La respuesta es la del contrato de error</h2>
- *
- * <p>Un {@code 429} por omisión de Spring traería el cuerpo del framework ({@code timestamp},
- * {@code status}, {@code path}) y rompería el contrato único de error (ADR-013). Aquí se escribe con
- * el mismo constructor que usan el {@code 401} y el {@code 403}
- * ({@link SecurityErrorResponder}), así que el cliente recibe el mismo {@code ErrorResponse} de
- * siempre, más la cabecera {@code Retry-After} con los segundos que faltan.</p>
- *
- * <p>El mensaje del límite por IP no distingue cuál de sus dos dimensiones se agotó: decirle al
- * cliente cuál es contarle cómo está configurado el limitador. El de la cuota global sí la nombra, y
- * nombra la limitación que la hace necesaria (no hay verificación de correo), porque no es un castigo
- * al cliente sino un techo del servicio. El motivo sí queda en el log, con la IP y la ruta, sin cuerpo
- * de la petición (ADR-014, ADR-018).</p>
- *
- * <h2>El rechazo también pasa por CORS</h2>
- *
- * <p>Como el filtro corre antes de la cadena de seguridad, y las cabeceras CORS las pone esa cadena,
- * un {@code 429} escrito aquí llegaría al navegador sin {@code Access-Control-Allow-Origin}: el
- * frontend no podría leer ni el estado ni el {@code Retry-After} y vería un error de red genérico. Por
- * eso el rechazo se escribe a través del mismo {@link CorsFilter} que usa la aplicación, construido con
- * la única {@link CorsConfigurationSource} del proyecto: la política CORS no se duplica, y una petición
- * sin {@code Origin} (curl, un cliente servidor) atraviesa el filtro sin cambios.</p>
+ * <p>El {@code 429} se escribe con el contrato de error de la casa —{@link SecurityErrorResponder}
+ * más {@code Retry-After}, no el cuerpo por omisión de Spring, que rompería el contrato único
+ * (ADR-013)— y a través del mismo {@link CorsFilter} de la aplicación: como el filtro corre antes de
+ * la cadena, sin eso el navegador no podría leer ni el estado ni el plazo.</p>
  */
 public class FiltroDeLimiteDeRegistro extends OncePerRequestFilter {
 
@@ -79,12 +46,8 @@ public class FiltroDeLimiteDeRegistro extends OncePerRequestFilter {
             "Se alcanzó el límite de intentos de registro. Vuelve a intentarlo más tarde";
 
     /**
-     * Mensaje del {@code 429} por la cuota global de altas.
-     *
-     * <p>Este sí nombra la cuota y la limitación, a propósito: la cuota es un tope del servicio —no del
-     * cliente— y decir «vuelve más tarde» sin más dejaría a una clínica legítima sin saber que el
-     * registro está topado hasta mañana ni por qué. Mientras no exista verificación de correo, la cuota
-     * es el único límite del número de clínicas que pueden nacer en un día, y el mensaje lo dice.</p>
+     * Mensaje del {@code 429} por la cuota global de altas: este sí nombra la cuota y la limitación que
+     * la hace necesaria, porque es un techo del servicio y no un castigo al cliente.
      */
     public static final String MENSAJE_CUOTA_DE_ALTAS_EXCEDIDA =
             "Se alcanzó la cuota diaria de altas del registro público. Vuelve a intentarlo mañana. "
@@ -130,8 +93,7 @@ public class FiltroDeLimiteDeRegistro extends OncePerRequestFilter {
                 ip, peticion.getMethod(), peticion.getRequestURI(), decision.motivo(),
                 decision.segundosParaReintentar());
 
-        // El cuerpo y las cabeceras del rechazo se escriben por el filtro CORS: si no, el navegador
-        // no podría leer ni el estado ni el Retry-After (ver el Javadoc de la clase).
+        // El rechazo pasa por el filtro CORS: si no, el navegador no lee el estado ni el Retry-After.
         cors.doFilter(peticion, respuesta, (solicitud, respuestaConCors) -> escribirRechazo(
                 (HttpServletRequest) solicitud, (HttpServletResponse) respuestaConCors, decision));
     }
@@ -158,13 +120,9 @@ public class FiltroDeLimiteDeRegistro extends OncePerRequestFilter {
     /**
      * Decide si la petición es el alta pública y, por lo tanto, si consume cupo.
      *
-     * <p><strong>Solo se comprueba el verbo: la ruta la resuelve {@link RutaDeRegistro} sobre la ruta
-     * decodificada.</strong> Comparar {@code getRequestURI()} con la ruta esperada —o confiar en el
-     * patrón de URL del registro del filtro, que cada contenedor resuelve a su manera— deja pasar
-     * {@code /registro-clinic%61} y sus variantes sin consumir cupo: el contenedor las decodifica y las
-     * mapea al mismo controlador, así que el límite se esquiva con un {@code %}. Por eso el filtro se
-     * registra para todas las rutas y decide aquí, con la misma normalización que aplica el contenedor.
-     * El costo es una comparación de cadenas por petición.</p>
+     * <p>Aquí solo se comprueba el verbo: la ruta la resuelve {@link RutaDeRegistro} sobre la ruta
+     * decodificada, porque el patrón de URL del registro deja pasar las variantes que el contenedor
+     * decodifica y mapea al mismo controlador.</p>
      *
      * @param peticion petición en curso
      * @return {@code true} si la petición no es el alta y no debe consumir cupo

@@ -31,31 +31,21 @@ import jakarta.validation.Valid;
 /**
  * Punto de entrada HTTP de la asignación de consultorios a un médico.
  *
- * <p>El controller no contiene reglas de negocio: valida la forma del request con Bean Validation
- * y delega en {@link MedicoConsultorioService}. Ningún error se construye aquí, viajan todos por
- * {@code GlobalExceptionHandler} para que el contrato de error sea el mismo que el del resto de los
- * módulos. Eso incluye los {@code 404} del médico y del consultorio inexistentes o de otra
- * organización, el {@code 403} de propiedad, y los dos {@code 409} de las reglas de conflicto: los
- * cuatro dependen del estado de la base y su comprobación vive en el service.</p>
+ * <p>Solo valida la forma del request y delega en {@link MedicoConsultorioService}: los {@code 404} del
+ * médico y del consultorio, el {@code 403} de propiedad y los dos {@code 409} de las reglas de conflicto
+ * dependen del estado de la base y se comprueban allí. La ruta es una colección anidada al médico, porque
+ * el dueño inmediato del conjunto es el médico y no la organización: por eso no hay
+ * {@code organizacionId} que validar contra el claim y el cruce de tenant responde {@code 404}.</p>
  *
- * <p>La ruta es una colección anidada al médico —{@code /api/v1/medicos/{medicoId}/consultorios}—
- * porque el dueño inmediato del conjunto es el médico y no la organización: la asignación dice en
- * qué espacios atiende <em>ese</em> médico, y la organización ya está a un salto de distancia a
- * través de él. Por eso el {@code medicoId} viaja en el path y no hay {@code organizacionId} que
- * validar contra el claim: la organización sale siempre del token, y el cruce de tenant responde
- * {@code 404} en el service, igual que en el módulo de horarios.</p>
+ * <p>Las dos escrituras responden {@code 204} sin cuerpo y son <strong>idempotentes</strong>. No se
+ * devuelve la representación de la asignación porque el recurso que el cliente ve es la propia lista de
+ * consultorios del médico.</p>
  *
- * <p>Las dos escrituras responden {@code 204} sin cuerpo y son <strong>idempotentes</strong>:
- * asignar un consultorio que ya estaba asignado y retirar uno que ya no estaba responden igual que
- * la primera vez. No se devuelve la representación de la asignación porque el recurso que el
- * cliente ve es la propia lista de consultorios del médico.</p>
- *
- * <p><strong>Tenant y rol (R-SEG-04 a R-SEG-06, ADR-013).</strong> La cadena de filtros exige
- * {@code ADMIN} en las dos escrituras y admite {@code MEDICO} solo en la lectura; {@code PACIENTE}
- * queda cerrado por el fallback deny-by-default. Lo único que hace aquí el controller es tomar el
- * principal ya autenticado con {@link TenantAccessGuard#usuarioActual()}, igual que
- * {@code HorarioMedicoController}, para que el {@code tenantId}, el {@code role} y el
- * {@code medicoId} salgan del token y nunca del path, y pasarlo al service.</p>
+ * <p><strong>Tenant y rol (ADR-013).</strong> Las dos escrituras son de {@code ADMIN}, la lectura la
+ * comparten los tres roles de personal y {@code PACIENTE} queda cerrado por el fallback
+ * deny-by-default. Aquí solo se toma el principal ya autenticado con
+ * {@link TenantAccessGuard#usuarioActual()}, para que el {@code tenantId}, el {@code role} y el
+ * {@code medicoId} salgan del token y nunca del path.</p>
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -75,10 +65,9 @@ public class MedicoConsultorioController {
     /**
      * Lista los consultorios asignados al médico indicado, ordenados por nombre del consultorio.
      *
-     * <p>La existencia del padre es parte del contrato de la ruta anidada: un médico inexistente
-     * responde {@code 404} en vez de un {@code 200 []} que ocultaría el error del cliente. Esa
-     * comprobación vive en el service, igual que la regla de propiedad que rechaza a un
-     * {@code MEDICO} que pide los consultorios de otro médico.</p>
+     * <p>La existencia del padre es parte del contrato de la ruta anidada: un médico inexistente responde
+     * {@code 404} en vez de un {@code 200 []} que ocultaría el error del cliente. Esa comprobación y la
+     * regla de propiedad viven en el service.</p>
      *
      * @param medicoId médico cuyos consultorios se listan
      * @return 200 con el arreglo de consultorios asignados a ese médico
@@ -106,10 +95,10 @@ public class MedicoConsultorioController {
     /**
      * Asigna un consultorio al médico indicado. Es idempotente y no devuelve cuerpo.
      *
-     * <p>El médico viaja en el path y el consultorio en el cuerpo: el primero es el dueño del
-     * conjunto y no puede cambiar; el segundo es el elemento que se agrega. Un consultorio
-     * inexistente, o de otra organización, responde {@code 404} —nunca {@code 403}, que confirmaría
-     * que existe en otra clínica— antes de escribir nada.</p>
+     * <p>El médico viaja en el path y el consultorio en el cuerpo: el primero es el dueño del conjunto y
+     * no puede cambiar; el segundo es el elemento que se agrega. Un consultorio inexistente o de otra
+     * organización responde {@code 404} —nunca {@code 403}, que confirmaría que existe en otra clínica—
+     * antes de escribir nada.</p>
      *
      * @param medicoId médico al que se le asigna el consultorio
      * @param request  cuerpo validado con el consultorio a asignar
@@ -140,11 +129,9 @@ public class MedicoConsultorioController {
     /**
      * Retira un consultorio de un médico. Es idempotente y no devuelve cuerpo.
      *
-     * <p>El {@code consultorioId} viaja en el path porque identifica el elemento del conjunto, no
-     * un atributo que se reemplace. Dos reglas pueden impedir la baja y el service las comprueba
-     * antes de borrar: el consultorio principal del médico y un consultorio que todavía tiene
-     * bloques de horario suyos. Las dos responden {@code 409} con el motivo, no un error de
-     * integridad.</p>
+     * <p>Dos reglas pueden impedir la baja y el service las comprueba antes de borrar: el consultorio
+     * principal del médico y uno que todavía tiene bloques de horario suyos. Las dos responden
+     * {@code 409} con el motivo, no un error de integridad.</p>
      *
      * @param medicoId      médico al que se le retira el consultorio
      * @param consultorioId consultorio que se retira

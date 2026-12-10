@@ -3,25 +3,18 @@ package com.intoglobe.clinicas.security.limite;
 import java.util.regex.Pattern;
 
 /**
- * Resuelve la IP de origen de una petición, y decide cuándo se puede creer la cabecera reenviada (H7).
+ * Resuelve la IP de origen de una petición, y decide cuándo se puede creer la cabecera reenviada
+ * (ADR-018).
  *
- * <p><strong>Por omisión manda la conexión.</strong> {@code getRemoteAddr()} es la dirección del
- * extremo TCP: la escribe el contenedor, no el cliente, así que no se puede falsear. Se usa siempre
- * que no haya un proxy de confianza declarado.</p>
+ * <p><strong>Por omisión manda la conexión:</strong> {@code getRemoteAddr()} lo escribe el contenedor y
+ * el cliente no puede falsearlo. {@code X-Forwarded-For} la escribe el cliente, así que solo se lee con
+ * {@code app.seguridad.confiar-en-proxy} declarado: creerla sin proxy delante es <em>peor</em> que no
+ * tener límite, porque permite una IP distinta por petición.</p>
  *
- * <p><strong>{@code X-Forwarded-For} solo se lee con proxy de confianza.</strong> Es una cabecera que
- * escribe el cliente: sin un proxy delante que la sobrescriba, cualquiera puede poner una IP distinta
- * en cada petición y tener intentos infinitos. Por eso el valor por omisión de
- * {@code app.seguridad.confiar-en-proxy} es {@code false}: creerla «por si acaso» es exactamente lo
- * que convierte el límite en decorativo. Con un proxy delante, en cambio, la dirección de la conexión
- * es la del proxy y todas las peticiones del mundo caerían en la misma clave, así que hay que leer la
- * cabecera —la primera entrada, que es el cliente; las siguientes las agregan los proxies—.</p>
- *
- * <p><strong>Un valor que no es una dirección no se acepta.</strong> La cabecera se valida con una
- * forma de IPv4/IPv6 literal, sin resolver nombres: resolver un nombre en el camino de una petición
- * pública es una consulta DNS que un atacante puede provocar, y un valor arbitrario como clave del
- * mapa es memoria que también puede provocar. Si la cabecera no sirve, se cae en la dirección de la
- * conexión, que agrupa de más en vez de repartir de menos.</p>
+ * <p><strong>Un valor que no es una dirección no se acepta:</strong> se valida con forma de IPv4/IPv6
+ * literal y sin resolver nombres, porque una consulta DNS provocable desde una ruta pública también es
+ * un ataque. Un valor inaceptable cae en la dirección de la conexión, que agrupa de más en vez de
+ * repartir de menos.</p>
  */
 public final class DireccionDeOrigen {
 

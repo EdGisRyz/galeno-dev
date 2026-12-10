@@ -1,12 +1,11 @@
 package com.intoglobe.clinicas.security.limite;
 
 /**
- * Resultado de evaluar el límite para una IP: pasa, o no pasa y con qué plazo reintentar (H7).
+ * Resultado de evaluar el límite para una IP: pasa, o no pasa y con qué plazo reintentar (ADR-018).
  *
- * <p>La decisión lleva los segundos del reintento porque es lo único que el cliente necesita y lo que
- * el servidor debe decirle: sin {@code Retry-After}, un cliente honesto reintenta a ciegas y un
- * cliente automatizado reintenta en bucle. Los segundos se calculan desde el intento más antiguo que
- * todavía cuenta, no desde el último: es el momento en que la ventana vuelve a tener hueco.</p>
+ * <p>La decisión lleva los segundos del reintento porque sin {@code Retry-After} un cliente honesto
+ * reintenta a ciegas y uno automatizado reintenta en bucle. Los segundos se cuentan desde el intento
+ * admitido más antiguo que todavía vale, que es cuando la ventana vuelve a tener hueco.</p>
  *
  * @param permitido              {@code true} si la petición puede continuar
  * @param motivo                 dimensión que rechazó ({@code null} si se permitió)

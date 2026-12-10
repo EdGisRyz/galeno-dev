@@ -18,38 +18,24 @@ import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
 
 /**
- * Configuración de un tenant (organización): credenciales de integración y
- * estado de WhatsApp. Espejo columna por columna de la tabla
- * {@code configuracion_tenant} de la migración V1 (schema congelado).
+ * Configuración de un tenant (organización): credenciales de integración y estado de WhatsApp. Espejo
+ * columna por columna de la tabla {@code configuracion_tenant} de la migración V1.
  *
- * <p>Reglas de negocio que materializa este modelo:</p>
+ * <p>Reglas que materializa este modelo:</p>
  * <ul>
- *   <li>La relación con {@link Organizacion} es 1-1, unidireccional y obligatoria
- *       porque {@code organizacion_id} es NOT NULL + UNIQUE en BD. La navegación
- *       inversa no existe todavía.</li>
- *   <li>Las cuatro API keys son datos sensibles: sus getters existen para el
- *       sprint que las consuma, pero {@link #toString()} nunca las expone.</li>
- *   <li>Las cuatro columnas de API keys se guardan <strong>cifradas</strong> y se leen
- *       descifradas por {@link ApiKeyCifradaConverter}: el campo en memoria (y por tanto el
- *       getter) siempre lleva el valor en claro y la base siempre lleva
- *       {@code v1:<base64 de iv||texto cifrado||tag>}. Ningún servicio que escriba estas
- *       columnas tiene que acordarse de cifrar (H4, ADR-017). Un valor {@code null} o vacío
- *       se queda {@code null} o vacío: no hay nada que cifrar.</li>
- *   <li>La tabla no tiene {@code activo} ni {@code updated_at}: no hay borrado
- *       lógico; la baja ocurre por cascada al eliminar la organización.</li>
- *   <li>No existen setters ni métodos de dominio de escritura: la entidad se
- *       puebla exclusivamente por sus dos constructores de negocio. Tampoco hay
- *       validaciones Jakarta: la validación, si existe, vivirá en el DTO del
- *       sprint que administre estos valores.</li>
+ *   <li>La relación con {@link Organizacion} es 1-1, unidireccional y obligatoria porque
+ *       {@code organizacion_id} es NOT NULL + UNIQUE; la navegación inversa no existe.</li>
+ *   <li>Las cuatro API keys son datos sensibles: los getters existen para el sprint que las consuma y
+ *       {@link #toString()} nunca las expone. Se guardan <strong>cifradas</strong> y se leen
+ *       descifradas por {@link ApiKeyCifradaConverter}, así que el campo en memoria siempre lleva el
+ *       valor en claro y ningún servicio tiene que acordarse de cifrar (ADR-017).</li>
+ *   <li>La tabla no tiene {@code activo} ni {@code updated_at}: no hay borrado lógico; la baja ocurre
+ *       por cascada al eliminar la organización.</li>
+ *   <li>No hay setters ni métodos de dominio de escritura: la entidad se puebla por sus dos
+ *       constructores de negocio, uno para el alta sin credenciales y otro para el payload completo.
+ *       Tampoco lleva validaciones Jakarta: la validación vivirá en el DTO que administre los
+ *       valores.</li>
  * </ul>
- *
- * <p>Existen dos constructores de negocio porque la tabla cubre dos momentos
- * distintos: {@link #ConfiguracionTenant(Organizacion)} representa el alta de un
- * tenant que todavía no tiene credenciales (onboarding), mientras que
- * {@link #ConfiguracionTenant(Organizacion, String, String, String, String, boolean, String)}
- * recibe el payload completo. El constructor de payload existe porque la entidad
- * es la única dueña de sus columnas y debe poder poblarlas sin exponer setters
- * mutables; así la escritura queda concentrada y auditable en la construcción.</p>
  */
 @Entity
 @Table(name = "configuracion_tenant")
@@ -101,9 +87,8 @@ public class ConfiguracionTenant {
     /**
      * Crea la configuración de una organización.
      *
-     * <p>Deja WhatsApp desconectado y sin número, y las cuatro API keys en
-     * {@code null}: sus valores se asignarán cuando exista el sprint que los
-     * administre.</p>
+     * <p>Deja WhatsApp desconectado y sin número, y las cuatro API keys en {@code null}: sus valores se
+     * asignarán cuando exista el sprint que los administre.</p>
      *
      * @param organizacion organización dueña de la configuración (obligatoria)
      */
@@ -114,9 +99,8 @@ public class ConfiguracionTenant {
     /**
      * Crea la configuración de una organización a partir del payload completo.
      *
-     * <p>Es el único camino para poblar las columnas de credenciales y WhatsApp:
-     * la entidad no expone setters, de modo que cada escritura nace de una
-     * construcción explícita y el estado siempre refleja un payload conocido.</p>
+     * <p>Es el único camino para poblar las columnas de credenciales y WhatsApp, porque la entidad no
+     * expone setters: cada escritura nace de una construcción explícita.</p>
      *
      * @param organizacion       organización dueña de la configuración (obligatoria)
      * @param notifApiKey        clave de la API de notificaciones (opcional)
@@ -175,11 +159,9 @@ public class ConfiguracionTenant {
     }
 
     /**
-     * Igualdad basada SOLO en el identificador persistente. Dos instancias
-     * transitorias distintas (sin {@code id}) nunca son iguales, aunque compartan
-     * el resto de sus datos, y dos referencias al mismo registro lo son aunque una
-     * de ellas sea un proxy de Hibernate, porque se compara leyendo el {@code id}
-     * mediante el getter.
+     * Igualdad basada SOLO en el identificador persistente: dos instancias transitorias nunca son
+     * iguales, y dos referencias al mismo registro lo son aunque una sea un proxy de Hibernate, porque
+     * se compara leyendo el {@code id} mediante el getter.
      */
     @Override
     public final boolean equals(Object obj) {
@@ -193,10 +175,8 @@ public class ConfiguracionTenant {
     }
 
     /**
-     * Hash estable durante todo el ciclo de vida de la entidad. Se calcula a partir
-     * de la clase y no de {@code id} ni de campos mutables de negocio: así el valor
-     * no cambia cuando Hibernate asigna el UUID al persistir, y la entidad sigue
-     * siendo localizable en colecciones basadas en hash.
+     * Hash estable durante todo el ciclo de vida de la entidad: se calcula de la clase y no de
+     * {@code id} ni de campos mutables, así que no cambia cuando Hibernate asigna el UUID.
      */
     @Override
     public final int hashCode() {
@@ -204,9 +184,8 @@ public class ConfiguracionTenant {
     }
 
     /**
-     * Representación sin datos sensibles: omite deliberadamente las cuatro API keys
-     * (ni total ni parcialmente), porque su filtración a logs sería un incidente de
-     * seguridad.
+     * Representación sin datos sensibles: omite las cuatro API keys, porque su filtración a logs sería
+     * un incidente de seguridad.
      */
     @Override
     public String toString() {

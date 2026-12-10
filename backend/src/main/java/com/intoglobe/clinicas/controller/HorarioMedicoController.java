@@ -33,39 +33,24 @@ import jakarta.validation.Valid;
 /**
  * Punto de entrada HTTP de los bloques de disponibilidad de un médico.
  *
- * <p>El controller no contiene reglas de negocio: solo valida la forma del request con Bean
- * Validation y delega en {@link HorarioMedicoService}. Ningún error se construye aquí, viajan
- * todos por {@code GlobalExceptionHandler} para que el contrato de error sea el mismo que el
- * del resto de los módulos. Eso incluye los cinco {@code 400} que <em>no</em> produce este
- * archivo: rango horario invertido, duración fuera del catálogo y solapamiento los decide el
- * service contra el estado de la base, y el {@code 404} del médico, del horario y del consultorio
- * inexistentes —o de otra organización—, el {@code 403} de un médico que opera sobre la agenda de
- * otro y el {@code 409} de un consultorio que no está asignado al médico también. Aquí solo se
- * propagan.</p>
+ * <p>Solo valida la forma del request y delega en {@link HorarioMedicoService}: los {@code 400} de
+ * rango horario, duración y solapamiento los decide el service contra el estado de la base, igual que
+ * los {@code 404} del médico, del bloque y del consultorio, el {@code 403} de un médico que opera sobre
+ * la agenda de otro y el {@code 409} de un consultorio no asignado. Aquí solo se propagan, todos por
+ * {@code GlobalExceptionHandler}.</p>
  *
- * <p>La ruta base es {@code /api/v1} porque el módulo repite la convención del módulo 03: las
- * operaciones de colección cuelgan del dueño inmediato
- * ({@code /medicos/{medicoId}/horarios}) y las de ítem son planas
- * ({@code /horarios/{id}}). El dueño inmediato de un bloque es el médico, no la organización:
- * la agenda es del médico y la organización ya está a un salto de distancia, así que
- * anidar la ruta bajo la organización agregaría un segmento que el cliente tendría que
- * arrastrar sin obtener nada. Por eso {@code medicoId} viaja en el path del alta y el
- * {@code PUT} no lo recibe en absoluto —mover un bloque de un médico a otro dejaría la agenda
- * del primero sin ese bloque sin avisar— y el {@link HorarioMedicoRequest} es el mismo en
- * ambas operaciones.</p>
+ * <p>Las rutas de colección cuelgan del médico y las de ítem son planas: el dueño inmediato de un
+ * bloque es el médico, no la organización, que ya está a un salto de distancia. Por eso el
+ * {@code PUT} no recibe {@code medicoId} —mover un bloque de un médico a otro dejaría la agenda del
+ * primero sin ese bloque sin avisar— y el {@code Location} del alta es relativo, para seguir siendo
+ * correcto detrás de un proxy.</p>
  *
- * <p>La cabecera {@code Location} del alta apunta siempre a la ruta plana del ítem y se emite
- * como ruta relativa, para que siga siendo correcta detrás de cualquier proxy reverso.</p>
- *
- * <p><strong>Tenant y rol (R-SEG-04 a R-SEG-06, ADR-013).</strong> Este controller no decide
- * autorización: la cadena de filtros exige {@code ADMIN} o {@code MEDICO} en las cinco rutas y
- * deja a {@code PACIENTE} cerrado por el fallback deny-by-default. Lo único que hace aquí es
- * tomar el principal ya autenticado —con {@link TenantAccessGuard#usuarioActual()}, igual que
- * {@code MedicoController}, para que el {@code tenantId}, el {@code role} y el
- * {@code medicoId} salgan del token y nunca del path— y pasarlo al service. El acotamiento por
- * organización (404 para un médico o un bloque de otra clínica) y la propiedad de la agenda
- * (403 cuando un {@code MEDICO} toca la agenda de otro) viven en {@code HorarioMedicoService},
- * que es quien conoce el estado de la base.</p>
+ * <p><strong>Tenant y rol (ADR-013).</strong> Este controller no decide autorización: las escrituras
+ * son de {@code ADMIN} y {@code MEDICO}, las lecturas las comparten los tres roles de personal y
+ * {@code PACIENTE} queda cerrado por el fallback deny-by-default. Aquí solo se toma el principal ya
+ * autenticado —{@link TenantAccessGuard#usuarioActual()}, nunca un dato del path— y se pasa al service;
+ * el acotamiento por organización (404) y la propiedad de la agenda (403) viven en
+ * {@code HorarioMedicoService}, que conoce la base.</p>
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -84,13 +69,11 @@ public class HorarioMedicoController {
     /**
      * Registra un bloque de disponibilidad para el médico indicado en el path.
      *
-     * <p>El médico no viaja en el cuerpo: llega por la ruta porque es el dueño de la agenda y
-     * un bloque no puede cambiar de dueño. El identificador se resuelve antes de mirar el
-     * cuerpo, así que un médico inexistente responde {@code 404} y no persiste nada, en lugar
-     * de dejar que la clave foránea produzca un {@code 500}. Las tres reglas de negocio del
-     * cuerpo las aplica el service, en un orden que forma parte del contrato, y después el
-     * consultorio: sin {@code consultorioId} el bloque se dicta en el consultorio principal del
-     * médico, y con uno que no esté asignado a ese médico responde {@code 409}.</p>
+     * <p>El médico llega por la ruta porque es el dueño de la agenda y un bloque no puede cambiar de
+     * dueño. Se resuelve antes de mirar el cuerpo, así que un médico inexistente responde {@code 404} y
+     * no persiste nada. Las tres reglas de negocio del cuerpo las aplica el service, en un orden que
+     * forma parte del contrato; después el consultorio: sin {@code consultorioId} el bloque se dicta en
+     * el principal del médico, y con uno no asignado responde {@code 409}.</p>
      *
      * @param medicoId médico dueño de la agenda, tomado del path
      * @param request  datos de entrada validados
@@ -122,11 +105,9 @@ public class HorarioMedicoController {
     /**
      * Lista los bloques de disponibilidad de un médico, ordenados por día y hora de inicio.
      *
-     * <p>La existencia del padre es parte del contrato de la ruta anidada: un médico
-     * inexistente responde {@code 404} en vez de un {@code 200 []} que ocultaría el error del
-     * cliente. Esa comprobación vive en el service. El orden —día y después hora de
-     * inicio— también: lo fija la consulta y es lo que permite pintar la rejilla semanal tal
-     * como llega, sin reordenar en el cliente.</p>
+     * <p>La existencia del padre es parte del contrato de la ruta anidada: un médico inexistente responde
+     * {@code 404} en vez de un {@code 200 []} que ocultaría el error del cliente. El orden —día y después
+     * hora de inicio— lo fija la consulta y es lo que permite pintar la rejilla semanal tal como llega.</p>
      *
      * @param medicoId médico dueño de la agenda
      * @return 200 con el arreglo de bloques de ese médico
@@ -154,12 +135,9 @@ public class HorarioMedicoController {
     /**
      * Consulta un bloque de disponibilidad por su identificador.
      *
-     * <p>Es una ruta plana: el dueño no participa en la búsqueda porque el identificador del
-     * bloque es único en la tabla. Un identificador inexistente responde {@code 404}, igual
-     * que en el resto de los módulos, y un bloque de otra organización responde el mismo
-     * {@code 404} para no revelar que existe. El service es quien compara la organización del
-     * bloque con el tenant del token y quien rechaza con {@code 403} a un médico que pide el
-     * bloque de otro.</p>
+     * <p>Es una ruta plana: el dueño no participa en la búsqueda porque el identificador del bloque es
+     * único. Un identificador inexistente y un bloque de otra organización responden el mismo
+     * {@code 404}, y el service rechaza con {@code 403} a un médico que pide el bloque de otro.</p>
      *
      * @param id identificador del bloque
      * @return 200 con el bloque encontrado
@@ -186,16 +164,11 @@ public class HorarioMedicoController {
     /**
      * Reemplaza los cuatro campos editables de un bloque de disponibilidad existente.
      *
-     * <p>El médico nunca cambia porque el request no lo contiene y el mapper no toca la
-     * asociación: un {@code 200} que moviera el bloque a otro médico sería un cambio de dueño
-     * silencioso. El service repite sobre el bloque editado las mismas tres reglas del alta,
-     * esta vez sin contar el propio bloque como solapado consigo mismo, y publica sus dos
-     * {@code 400} en el contrato para que el cliente no los confunda con el de un DTO
-     * inválido.</p>
-     *
-     * <p>El consultorio sí puede cambiar: sin {@code consultorioId} en el cuerpo el bloque
-     * conserva el que ya tiene, y con uno asignado al médico se mueve a él. Un consultorio no
-     * asignado responde {@code 409}, igual que en el alta.</p>
+     * <p>El médico nunca cambia: el request no lo contiene y el mapper no toca la asociación, porque un
+     * {@code 200} que moviera el bloque a otro médico sería un cambio de dueño silencioso. El service
+     * repite las tres reglas del alta sin contar el propio bloque como solapado consigo mismo. El
+     * consultorio sí puede cambiar: sin {@code consultorioId} el bloque conserva el que tiene, y con uno
+     * asignado se mueve a él; uno no asignado responde {@code 409}.</p>
      *
      * @param id      identificador del bloque
      * @param request datos de entrada validados
@@ -229,10 +202,9 @@ public class HorarioMedicoController {
     /**
      * Elimina un bloque de disponibilidad.
      *
-     * <p>El borrado es físico y no idempotente en el contrato: {@code horario_medico} no tiene
-     * columna {@code activo} y ninguna otra tabla la referencia, así que no hay estado que
-     * conservar, y repetir la operación sobre un bloque ya eliminado responde {@code 404} en
-     * vez de {@code 204}.</p>
+     * <p>El borrado es físico y no idempotente en el contrato: {@code horario_medico} no tiene columna
+     * {@code activo} y ninguna otra tabla la referencia, así que no hay estado que conservar y repetir la
+     * operación sobre un bloque ya eliminado responde {@code 404} en vez de {@code 204}.</p>
      *
      * @param id identificador del bloque
      * @return 204 sin cuerpo

@@ -10,24 +10,20 @@ import io.swagger.v3.oas.annotations.media.Schema;
 /**
  * Representación de salida de una cuenta de usuario.
  *
- * <p>Es plana: la organización y el médico se exponen únicamente como identificadores, nunca
- * como entidades anidadas. Así la serialización no depende de asociaciones perezosas —que
- * podrían fallar fuera de la transacción— y no se filtra el estado de la organización ni los
- * datos personales del médico.</p>
+ * <p>Es plana: la organización y el médico se exponen únicamente como identificadores, nunca como entidades
+ * anidadas, así que la serialización no depende de asociaciones perezosas y no se filtra el estado de la
+ * organización ni los datos personales del médico.</p>
  *
- * <p><strong>No expone {@code authUserId}.</strong> Es un identificador del servicio de
- * identidad, no un dato de negocio de la organización, y no hace falta para operar la cuenta;
- * publicarlo solo ofrecería un dato con el que intentar suplantar a la persona en otro sistema.
- * Para depurar existe la consulta SQL documentada en el módulo.</p>
+ * <p><strong>No expone {@code authUserId}</strong>, que es un identificador del servicio de identidad y no un dato
+ * de negocio de la organización; publicarlo solo ofrecería un dato con el que intentar suplantar a la persona en
+ * otro sistema. Para depurar existe la consulta SQL documentada en el módulo.</p>
  *
- * <p>El correo se devuelve tal como está almacenado, es decir normalizado a minúsculas, para
- * que la respuesta no sugiera que conviven dos formas del mismo correo.</p>
- *
- * <p><strong>El nombre y el teléfono viajan en la respuesta (S3)</strong> para que la lista del
- * personal muestre a la persona sin una segunda consulta. Los dos son <em>nulables</em> y el contrato
- * lo dice: las cuentas anteriores a la V10 no tienen ninguno de los dos, y el teléfono es opcional en
- * el alta. Un {@code nombre} nulo no se rellena con nada —la pantalla muestra el correo como dato
- * principal— porque un nombre inventado a partir de la dirección es peor que el dato ausente.</p>
+ * <p>El correo se devuelve tal como está almacenado, es decir normalizado a minúsculas, para que la respuesta no
+ * sugiera que conviven dos formas del mismo correo. El nombre y el teléfono viajan para que la lista del personal
+ * muestre a la persona sin una segunda consulta; los dos son <em>nulables</em> y el contrato lo dice: las cuentas
+ * anteriores a la V10 no tienen ninguno de los dos, y el teléfono es opcional en el alta. Un {@code nombre} nulo no
+ * se rellena con nada —la pantalla muestra el correo como dato principal— porque un nombre inventado a partir de
+ * la dirección es peor que el dato ausente.</p>
  *
  * @param id             identificador único asignado por el sistema
  * @param organizacionId identificador de la organización dueña de la cuenta

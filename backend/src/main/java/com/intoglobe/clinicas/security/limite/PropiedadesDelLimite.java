@@ -3,26 +3,17 @@ package com.intoglobe.clinicas.security.limite;
 import org.springframework.core.env.Environment;
 
 /**
- * Las cinco propiedades del límite del registro público, validadas al arrancar (H7, ADR-018).
+ * Las cinco propiedades del límite del registro público, validadas al arrancar (ADR-018).
  *
- * <p>Las tres dimensiones se configuran por separado porque responden a ataques distintos: la ventana
- * corta frena el pico —un script que dispara cien altas en un segundo—, la cuota diaria por IP frena la
- * suma de una IP, y la cuota global de altas pone el techo del servicio sin importar cuántas IP
- * participen. Esa última es la única que no se esquiva repartiendo intentos, y hoy es el único tope
- * honesto del número de organizaciones que pueden nacer en un día (ver
- * {@code docs/limitacion-registro-publico.md}). Las otras dos propiedades no son límites: el techo de IP
- * rastreadas acota la memoria del proceso y {@code confiar-en-proxy} decide si se puede leer la cabecera
- * reenviada (ver {@link DireccionDeOrigen}).</p>
+ * <p>Las tres dimensiones se configuran por separado porque responden a ataques distintos; las otras
+ * dos no son límites: el techo de IP acota la memoria del proceso y {@code confiar-en-proxy} decide si
+ * se puede leer la cabecera reenviada (ver {@link DireccionDeOrigen}). El porqué de cada una está en
+ * {@code docs/limitacion-registro-publico.md} y en ADR-018.</p>
  *
- * <p><strong>Una errata aborta el arranque, y una propiedad en blanco también.</strong> Un valor que no
- * sea un entero positivo se rechaza con un mensaje que nombra la propiedad, igual que
- * {@code auth.integracion.modo} y la llave maestra de cifrado (ADR-009, ADR-017): un límite en cero o
- * negativo no es «desactivado», es una configuración que nadie quiso y que dejaría el registro sin
- * protección o cerrado para siempre. Una propiedad <strong>presente y en blanco</strong> se trata igual
- * que una inválida: en la línea base versionada todos los valores tienen un default, así que un blanco
- * solo aparece cuando algo se resolvió vacío —una variable de entorno sin valor, una copia local
- * incompleta—, y en ese caso callar y usar el default esconde la avería. La propiedad
- * <strong>ausente</strong> sí toma su valor por omisión: es el caso de un perfil que no la declara.</p>
+ * <p><strong>Una errata aborta el arranque, y una propiedad en blanco también:</strong> un límite en
+ * cero no es «desactivado», es una configuración que nadie quiso; y un valor en blanco solo aparece
+ * cuando algo se resolvió vacío, así que usar el default en silencio esconde la avería. La propiedad
+ * ausente sí toma su valor por omisión.</p>
  *
  * @param intentosPorMinuto  altas admitidas por IP en un minuto
  * @param intentosPorDia     altas admitidas por IP en 24 horas
@@ -62,14 +53,13 @@ public record PropiedadesDelLimite(int intentosPorMinuto, int intentosPorDia, in
 
     /**
      * Valor por omisión del techo de IP rastreadas: diez mil. Con una lista de intentos por IP acotada
-     * por la cuota diaria, son unos pocos megabytes en el peor caso, y deja sitio de sobra para el
-     * tráfico real de una instancia.
+     * por la cuota diaria, son unos pocos megabytes en el peor caso.
      */
     public static final int MAXIMO_DE_IPS_POR_OMISION = 10_000;
 
     /**
      * Mensaje único de configuración inválida: nombra las propiedades, los valores por omisión y la
-     * decisión. Sin esos datos, el que despliega tiene que investigar; con ellos, corrige el arranque.
+     * decisión, para que el que despliega corrija el arranque sin investigar.
      */
     public static final String MENSAJE_INVALIDO =
             "Configuración del límite del registro público inválida: "

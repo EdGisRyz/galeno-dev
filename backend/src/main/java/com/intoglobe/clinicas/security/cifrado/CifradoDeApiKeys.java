@@ -16,31 +16,20 @@ import javax.crypto.spec.SecretKeySpec;
 import org.springframework.core.env.Environment;
 
 /**
- * Cifrado de las API keys de un tenant con AES-GCM de 256 bits (H4, ADR-017).
+ * Cifrado de las API keys de un tenant con AES-GCM de 256 bits (ADR-017).
  *
- * <p><strong>Por qué GCM y no otro modo.</strong> GCM cifra y autentica en la misma operación: un
- * byte alterado del texto cifrado o del tag no produce «basura descifrada», produce una excepción.
- * Con CBC sin MAC una alteración se detecta —si se detecta— al interpretar el resultado, que es
- * exactamente el momento en que ya es tarde. El IV es aleatorio, de 12 bytes, uno por operación:
- * reutilizar el IV con la misma llave en GCM rompe la confidencialidad y permite recuperar la llave
- * de autenticación. El tag es de 128 bits, el máximo del modo.</p>
+ * <p><strong>GCM y no otro modo</strong> porque cifra y autentica en la misma operación: un byte
+ * alterado produce una excepción, no basura descifrada. El IV es aleatorio de 12 bytes por operación
+ * —reutilizarlo con la misma llave rompe la confidencialidad— y el tag es de 128 bits.</p>
  *
- * <p><strong>El dato guardado es autodescriptivo.</strong> El texto que va a la columna tiene la
- * forma {@code v1:<base64 de iv||texto cifrado||tag>}. La versión no es decorativa: dice con qué
- * llave maestra se cifró, y es lo que permite rotar la llave sin reescribir la tabla a ciegas. Un
- * valor sin prefijo, con una versión desconocida, con base64 corrupto o más corto que iv + tag + un
- * byte <strong>falla cerrado</strong> con un mensaje que nombra el problema; nunca se descifra «a
- * ver qué sale». La versión viaja además como dato autenticado adicional (AAD), así que renombrar
- * un {@code v1:} a {@code v2:} tampoco cuela.</p>
+ * <p><strong>El dato guardado es autodescriptivo:</strong> {@code v1:<base64 de iv||cifrado||tag>}. La
+ * versión dice con qué llave maestra se cifró y permite rotarla sin reescribir la tabla a ciegas; viaja
+ * además como dato autenticado, así que renombrar un {@code v1:} a {@code v2:} tampoco cuela. Un valor
+ * sin prefijo, con versión desconocida, con base64 corrupto o demasiado corto <strong>falla
+ * cerrado</strong>. Nulo y vacío se preservan: la tabla admite filas sin keys.</p>
  *
- * <p>Nula o vacía se preservan: {@code configuracion_tenant} admite filas sin keys y no hay nada que
- * cifrar en una cadena vacía.</p>
- *
- * <p><strong>La llave maestra no vive en la base.</strong> Llega por {@value #PROPIEDAD} (variable de
- * entorno {@value #VARIABLE_DE_ENTORNO}), en base64 de 32 bytes. Sin ella no se puede descifrar lo
- * guardado, así que este backend no arranca: ver {@link CifradoStartupConfig}.</p>
- *
- * <p>Solo se usa {@code javax.crypto} de la JDK: no hay dependencia nueva que auditar.</p>
+ * <p>La llave maestra no vive en la base: llega por {@value #PROPIEDAD} y sin ella el backend no
+ * arranca (ver {@link CifradoStartupConfig}). Solo se usa {@code javax.crypto} de la JDK.</p>
  */
 public final class CifradoDeApiKeys {
 
@@ -73,8 +62,7 @@ public final class CifradoDeApiKeys {
 
     /**
      * Mensaje único de llave maestra inválida: nombra la propiedad y la variable de entorno, da el
-     * comando que genera una llave correcta y apunta al ADR. Sin esos cuatro datos el que despliega
-     * tiene que investigar; con ellos, corrige el arranque.
+     * comando que genera una llave correcta y apunta al ADR.
      */
     public static final String MENSAJE_LLAVE_INVALIDA =
             "Configuración de cifrado inválida: se requiere la llave maestra de 32 bytes en base64 en la "
@@ -143,11 +131,8 @@ public final class CifradoDeApiKeys {
     }
 
     /**
-     * Construye el cifrado con una llave por versión.
-     *
-     * <p>Es el punto donde entra una rotación: la versión nueva se registra aquí con su llave y los
-     * datos siguen descifrándose con la versión que cada uno declara. Se lanza si alguna llave no
-     * mide 32 bytes, para que un registro a medio construir no cifre nada.</p>
+     * Construye el cifrado con una llave por versión: es el punto donde entra una rotación. Se lanza
+     * si alguna llave no mide 32 bytes, para que un registro a medio construir no cifre nada.
      *
      * @param llavesPorVersion bytes de la llave de cada versión
      * @return el cifrado listo para usar

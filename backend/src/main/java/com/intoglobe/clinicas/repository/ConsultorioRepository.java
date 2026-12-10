@@ -13,20 +13,17 @@ import com.intoglobe.clinicas.model.Consultorio;
 /**
  * Acceso a datos de {@link Consultorio}.
  *
- * <p>Toda consulta propia se declara con nombre en español y {@code @Query} JPQL
- * explícito; está prohibido depender de la derivación de nombres de Spring Data.
- * Los métodos heredados de {@link JpaRepository} ({@code findById}, {@code save},
- * {@code existsById}, ...) siguen siendo válidos.</p>
+ * <p>Toda consulta propia se declara con nombre en español y {@code @Query} JPQL explícito; está prohibido
+ * depender de la derivación de nombres de Spring Data. Los métodos heredados de {@link JpaRepository} siguen
+ * siendo válidos.</p>
  */
 public interface ConsultorioRepository extends JpaRepository<Consultorio, UUID> {
 
     /**
-     * Lista los consultorios activos de una organización, ordenados
-     * alfabéticamente por nombre.
+     * Lista los consultorios activos de una organización, ordenados alfabéticamente por nombre.
      *
-     * <p>Es la consulta que alimenta el listado público, que muestra solo lo
-     * vigente; los consultorios inactivos siguen siendo accesibles por su id. El
-     * orden es parte del contrato: un listado sin orden estable obliga al cliente a
+     * <p>Es la consulta del listado por omisión, que muestra solo lo vigente; los inactivos siguen siendo
+     * accesibles por su id. El orden es parte del contrato: un listado sin orden estable obliga al cliente a
      * ordenar por su cuenta y hace irreproducible la respuesta.</p>
      *
      * @param organizacionId organización dueña de los consultorios
@@ -37,13 +34,13 @@ public interface ConsultorioRepository extends JpaRepository<Consultorio, UUID> 
     List<Consultorio> listarActivosPorOrganizacion(@Param("orgId") UUID organizacionId);
 
     /**
-     * Lista todos los consultorios de una organización —activos e inactivos—, con el mismo orden
-     * que la consulta anterior.
+     * Lista todos los consultorios de una organización —activos e inactivos—, con el mismo orden que la consulta
+     * anterior.
      *
-     * <p>Existe por la misma razón que su equivalente de pacientes y de médicos: con la baja
-     * lógica, ocultar siempre a los inactivos deja al consultorio dado de baja fuera de la tabla y
-     * la reactivación sin puerta de entrada (S8). La pantalla la pide con
-     * {@code incluirInactivos=true}; sin el parámetro se sigue usando la consulta de activos.</p>
+     * <p>Existe por la misma razón que su equivalente de pacientes y de médicos: con la baja lógica, ocultar
+     * siempre a los inactivos deja al consultorio dado de baja fuera de la tabla y la reactivación sin puerta de
+     * entrada. La pantalla la pide con {@code incluirInactivos=true}; sin el parámetro se sigue usando la consulta
+     * de activos.</p>
      *
      * @param organizacionId organización dueña de los consultorios
      * @return todos los consultorios de esa organización, ordenados por nombre
@@ -54,12 +51,10 @@ public interface ConsultorioRepository extends JpaRepository<Consultorio, UUID> 
     /**
      * Recupera un consultorio solo si pertenece a la organización indicada.
      *
-     * <p>Es la consulta de las cuatro operaciones por id ({@code GET}, {@code PUT},
-     * {@code DELETE} y {@code POST /activar}): el filtro por organización viaja en el
-     * {@code WHERE}, así que un consultorio de otro tenant no se carga nunca y la respuesta
-     * es el mismo {@code 404} que el de un identificador inexistente (R-SEG-04, D5.6).
-     * Comparar en memoria después de un {@code findById} también funcionaría, pero cargaría
-     * datos de otra organización para descartarlos.</p>
+     * <p>Es la consulta de las cuatro operaciones por id: el filtro por organización viaja en el {@code WHERE},
+     * así que un consultorio de otro tenant no se carga nunca y la respuesta es el mismo {@code 404} que el de un
+     * identificador inexistente (ADR-021). Comparar en memoria después de un {@code findById} también funcionaría,
+     * pero cargaría datos de otra organización para descartarlos.</p>
      *
      * @param id             identificador del consultorio solicitado
      * @param organizacionId organización dueña según el token de la petición

@@ -1182,10 +1182,12 @@ lo lleva a una forma canónica documentada y lo compara con las constantes de
 ## ADR-022 · Comentarios: qué hace el código, por qué el comentario, y el recorte por módulo
 
 **Estado:** Aceptado (10-dic-2026). Ampliado el 11-dic-2026 con la tanda de `security/`, el traductor
-de errores y los patrones de formato, y otra vez el 11-dic-2026 con la tanda de las integraciones, la
-paginación, la configuración y los mapeos: la regla es la misma, el segundo módulo es más grande y
-añade el caso del ADR propio (ADR-013 para la matriz, ADR-023 para los formatos), y el tercero es el
-primero que incluye paquetes que **no** se recortan porque ya estaban por debajo de 1.0.
+de errores y los patrones de formato, otra vez el 11-dic-2026 con la tanda de las integraciones, la
+paginación, la configuración y los mapeos, y una vez más el 11-dic-2026 con la de los módulos de
+dominio, el resto de `security/limite`, `security/cifrado` y el paquete `exception/`: la regla es la
+misma, cambia el tamaño del módulo. El segundo añade el caso del ADR propio (ADR-013 para la matriz,
+ADR-023 para los formatos), el tercero es el primero que incluye paquetes que **no** se recortan
+porque ya estaban por debajo de 1.0, y el cuarto es el que cierra la lista de módulos pendientes.
 
 **Contexto:** El backend tiene más líneas de comentario que de código. Medido sobre `src/main/java`
 con un criterio único —línea de comentario es la que pertenece a un bloque `//`, `/* */` o `/** */`,
@@ -1380,29 +1382,84 @@ Tres cosas que esta tanda deja dichas, porque son decisiones y no resultados:
   comentario de clase era la misma frase copiada tres veces; ahora es una, con la razón —no hay librería
   de mapeo— y no la enumeración de lo que la clase no tiene.
 
-**7. Los módulos: hechos y pendientes.** Por volumen de comentario, en este orden:
+**6 quater. La cuarta tanda: los módulos de dominio, el resto de `security/` y el paquete `exception/`.**
+El mismo criterio, antes y después, sobre 55 archivos. Esta tanda cubre lo que las tres anteriores
+dejaron fuera: el límite de tasa y el cifrado completos, los seis controladores y los ocho servicios
+de dominio, los siete repositorios y los DTO que aún tenían prosa, `ConfiguracionTenant`,
+`BackendApplication` y los diecisiete archivos de `exception/`.
 
-| Módulo | com / cód | ratio | Estado (11-dic-2026) |
-|---|---|---|---|
-| `Usuario` (controller, service, repository, DTOs) | 872 / 591 | 1.48 | pendiente |
-| `HorarioMedico` + `HorarioConsultorio` + `MedicoConsultorio` | 1,268 / 867 | 1.46 | pendiente |
-| `Medico` | 609 / 502 | 1.21 | pendiente |
-| `Consultorio` | 574 / 476 | 1.21 | pendiente |
-| `Organizacion` | 382 / 383 | 1.00 | pendiente |
-| `integracion/{auth,audit}` (puertos y adaptadores) | 399 / 161 | 2.48 | hecho: 291 / 161 = 1.81 |
-| `mapper/` (los seis archivos del paquete) | 273 / 189 | 1.44 | hecho: 248 / 189 = 1.31 |
-| `config/` (los cinco archivos del paquete) | 245 / 210 | 1.17 | hecho: 214 / 210 = 1.02 |
-| `paginacion/` (los ocho archivos del paquete) | 298 / 345 | 0.86 | medido y no recortado: 297 / 345 = 0.86 |
-| `security/` (los once archivos del paquete) | 993 / 676 | 1.47 | hecho: 632 / 676 = 0.93 |
-| `GlobalExceptionHandler` | 355 / 243 | 1.46 | hecho: 279 / 243 = 1.15 |
-| `validation/PatronesDeFormato` | 113 / 12 | 9.42 | hecho: 33 / 12 = 2.75, con ADR-023 |
+| Archivo o grupo | Antes (com/cód) | Después (com/cód) |
+|---|---|---|
+| `security/limite/` (los 7 archivos) | 392 / 423 = 0.93 | 271 / 423 = 0.64 |
+| `security/cifrado/` (los 3 archivos tocados) | 158 / 189 = 0.84 | 130 / 189 = 0.69 |
+| `model/ConfiguracionTenant.java` | 82 / 108 = 0.76 | 61 / 108 = 0.56 |
+| `BackendApplication.java` | 16 / 10 = 1.60 | 13 / 10 = 1.30 |
+| `controller/` (los 7 de dominio, incluido `UsuarioController`) | 587 / 854 = 0.69 | 488 / 854 = 0.57 |
+| `service/` (los 8 archivos del paquete tocados) | 1,356 / 742 = 1.83 | 1,170 / 742 = 1.58 |
+| `repository/` (los 7 de dominio) | 414 / 144 = 2.88 | 351 / 144 = 2.44 |
+| `dto/` (los 6 con prosa pendiente) | 263 / 199 = 1.32 | 193 / 199 = 0.97 |
+| `exception/` (los 15 tocados; el paquete entero queda en 588 / 426 = 1.38) | 414 / 176 = 2.35 | 297 / 176 = 1.69 |
+| **Tanda** (55 archivos) | **3,682 / 2,845 = 1.29** | **2,974 / 2,845 = 1.05** |
 
-Los números de las filas pendientes son del reparto por nombre de archivo del 10-dic-2026 y no han
-cambiado. `security/` se midió entonces solo en cuatro de sus once archivos: los otros siete —80, 44,
-37, 35, 33, 25 y 20 líneas de comentario— también estaban dentro y se recortaron en esa tanda. De
-`integracion/`, `mapper/`, `config/` y `paginacion/` el reparto del 10-dic nombraba `pagina`, `mapper`
-y los cuatro archivos grandes de la paginación: las filas de arriba son la medición completa de cada
-paquete, no la del reparto.
+El backend entero pasa de 7,243 / 6,313 = **1.15** a 6,535 / 6,313 = **1.04**.
+
+Cuatro cosas que esta tanda deja dichas:
+
+- **La prosa de los servicios es, en su mayoría, contrato público.** `HorarioMedicoService` (2.12 →
+  1.79) y `UsuarioService` (1.92 → 1.75) siguen por encima de 1.0 porque entre 69 y 73 de las 273
+  líneas de comentario que les quedan son `@param`/`@throws`/`@return` de sus métodos, que este ADR
+  manda conservar: el suelo de un servicio con contrato documentado no es el de un módulo de datos.
+  Lo que se fue es la narración duplicada y las referencias de proceso.
+- **El paquete `exception/` es el caso más claro de duplicación triple.** Quince archivos de entre
+  siete y veintidós líneas de código repetían el mismo párrafo —«materializa una regla de negocio»,
+  «el código es 409 y no 400», «la excepción representa la regla, no el protocolo»— hasta tres veces
+  por archivo. Se conserva una versión por archivo, con lo que **sí** distingue a cada regla: por qué
+  409 y no 400 cuando el motivo es el estado, y qué tiene que hacer el cliente para desbloquearse.
+  Los quince bajan de 2.35 a 1.69 y el paquete entero queda en 1.38: no baja más porque el ratio de un
+  archivo de ocho líneas de código que necesita explicar su código de estado no se compara con el de
+  uno de doscientas.
+- **`ConfiguracionTenant` estaba ya por debajo de 1.0 y se recortó solo por la referencia interna**,
+  igual que `Consultorio` y `Organizacion` en el módulo de datos: la cuenta de comentarios de la V1 y
+  del cifrado eran ciertas, así que no había nada que corregir.
+- **Todos los nombres de migración se conservaron** (`V1`, `V2`, `V5`, `V6`, `V10`): son referencias
+  estables al esquema, no vocabulario de proceso, y son precisamente lo que permite comprobar los
+  comentarios de esquema que esta tanda corrigió.
+
+**7. Los módulos: hechos y pendientes.** Por volumen de comentario, en este orden. Las cinco primeras
+filas se vuelven a medir sobre las cuatro capas que nombra su encabezado —controller, service,
+repository y DTOs—, que es lo que se puede reproducir hoy; los números anteriores venían del reparto
+del 10-dic, que además sumaba `model/` y `mapper/` y por eso era más alto.
+
+| Módulo | Antes (com / cód) | Estado (11-dic-2026) |
+|---|---|---|
+| `Usuario` (controller, service, repository, DTOs) | 607 / 415 = 1.46 | hecho: 531 / 415 = 1.28 |
+| `HorarioMedico` + `HorarioConsultorio` + `MedicoConsultorio` | 969 / 630 = 1.54 | hecho: 804 / 630 = 1.28 |
+| `Medico` | 427 / 340 = 1.26 | hecho: 349 / 340 = 1.03 |
+| `Consultorio` | 318 / 296 = 1.07 | hecho: 286 / 296 = 0.97 |
+| `Organizacion` | 274 / 256 = 1.07 | hecho: 243 / 256 = 0.95 |
+| `integracion/{auth,audit}` (puertos y adaptadores) | 399 / 161 = 2.48 | hecho: 291 / 161 = 1.81 |
+| `mapper/` (los seis archivos del paquete) | 273 / 189 = 1.44 | hecho: 248 / 189 = 1.31 |
+| `config/` (los cinco archivos del paquete) | 245 / 210 = 1.17 | hecho: 214 / 210 = 1.02 |
+| `paginacion/` (los ocho archivos del paquete) | 298 / 345 = 0.86 | medido y no recortado: 297 / 345 = 0.86 |
+| `security/` (los once archivos del paquete) | 993 / 676 = 1.47 | hecho: 632 / 676 = 0.93 |
+| `security/limite/` (7 archivos) y `security/cifrado/` (4) | 392 / 423 = 0.93 y 186 / 218 = 0.85 | hecho: 271 / 423 = 0.64 y 158 / 218 = 0.72 |
+| `GlobalExceptionHandler` + las dieciséis excepciones | 705 / 426 = 1.65 | hecho: 588 / 426 = 1.38 |
+| `validation/PatronesDeFormato` | 113 / 12 = 9.42 | hecho: 33 / 12 = 2.75, con ADR-023 |
+
+De la lista de módulos **no queda ninguno pendiente**: las cinco filas que estaban abiertas se
+cerraron en esta tanda y las demás ya lo estaban. «Hecho» no significa 0.8: `Usuario`, `HorarioMedico`
+y `Medico` quedan por encima porque su prosa restante es el contrato público de veinte métodos, y eso
+este ADR manda conservarlo (ver 6 quater). Lo que sigue por encima de 1.0 fuera de la tabla es otra
+cosa, y se dice para que nadie lo confunda con trabajo pendiente de este ADR:
+
+- **`model/` de dominio.** El paquete está en 0.98 y solo se recortó `ConfiguracionTenant`, el único
+  archivo suyo con una referencia interna. Quedan por encima `HorarioMedico` (159 / 109 = 1.46),
+  `Usuario` (206 / 144 = 1.43), `MedicoConsultorio` (69 / 63 = 1.10), `PlanTipo` (47 / 26 = 1.81),
+  `DiasDeLaSemana` (20 / 13 = 1.54) y `RolUsuario` (19 / 7 = 2.71). No tienen referencias de proceso:
+  les sobra prosa de negocio, y el porqué de varias de sus columnas ya vive en los ADR de esquema.
+- **Los suelos ya declarados.** `mapper/` (1.31), `config/` (1.02) e `integracion/` (1.81) se midieron
+  en su tanda y se dejaron en su suelo de `@param`/`@return`; `paginacion/` (0.86) se midió y no se
+  recortó a propósito. Ninguno se degradó en esta tanda.
 
 **8. El comentario que envejeció se corrige, no se borra.** Cuando el recorte encuentra un comentario
 que contradice al código, la regla no es eliminarlo sino arreglarlo y anotarlo: el comentario falso
@@ -1431,17 +1488,35 @@ mismo cambio y nombrados en el informe de la tarea.
   tiene esa columna, y la tiene desde la V5 —lo que falta es el mapeo en la entidad—; y `Pagina`
   afirmaba que las cabeceras no exponen nada que el cuerpo no exponga ya, cuando con ventana el total
   del filtro es justo el dato que el cuerpo no trae. Los tres quedan corregidos y anotados.
-- (+) Las referencias internas de esta tanda se sustituyeron por su casa: `R-SEG-09` desaparece —es una
-  regla de operación que el propio archivo explica—, `R-SEG-13`, `D3` y el CORS con credenciales pasan
-  a ADR-011, `R8.2` a ADR-008, `S5` a ADR-014 y `H7`/`H12` a ADR-018/ADR-019. Quedan anotadas, sin
-  tocar, las que viven en `security/limite` (`FiltroDeLimiteDeRegistro` y `RutaDeRegistro`), fuera de
-  la superficie de esta tanda.
+- (+) La cuarta tanda encontró ocho comentarios falsos más, y siete de ellos describían el esquema o
+  la matriz: `HorarioMedicoController` afirmaba que «las cinco rutas admiten `ADMIN` y `MEDICO`» cuando
+  `RECEPCIONISTA` lee dos de ellas; `HorarioMedicoService` y `HorarioMedicoRepository` decían que
+  `horario_medico` no tiene índice sobre `medico_id` y que el índice era «un pendiente declarado del
+  V2», y la V5 lo creó —`idx_horario_medico_medico`— justamente para ese listado;
+  `MedicoRepository.contarActivosPorConsultorioPrincipal` repetía lo mismo «igual que el listado por
+  médico de horario_medico»; `HorarioMedicoService` y `RangoHorarioInvalidoException` afirmaban que el
+  esquema no compara `hora_inicio` con `hora_fin`, y la V5 lo declara como
+  `horario_medico_rango_check`; `HorarioMedicoRepository` fechaba en la V7 un mapeo que hizo el código
+  —la V7 solo puso `NOT NULL`—; y `ConsultorioNoRetirableException` llevaba dos Javadocs muertos, con
+  `@param` de argumentos que sus métodos no tienen, además de un Javadoc huérfano en
+  `MedicoConsultorioService` que documentaba una tabla de días extraída a `DiasDeLaSemana`. Los ocho
+  quedan corregidos en su sitio.
+- (+) Las referencias internas se terminaron: `R-SEG-04..06`, `D5`, `D5.6`, `R8.3(a)`, `R1`, `R2`,
+  `R4`, `R5`, `R6`, `R8`, `R10`, `R11`, `R13`, `S1` a `S11`, `H1`, `H4`, `H7`, `H8`, `T7` y `L2`
+  desaparecieron de `src/main`: donde la regla tiene ADR se enlaza por número (ADR-013, ADR-017,
+  ADR-018, ADR-021, ADR-023), donde la regla la explica el propio archivo —la última administradora,
+  la propia cuenta, el correo único, el slug sin forma de UUID— se conservó la prosa y se fue el
+  número, y donde el porqué vive en un documento se nombra el documento
+  (`docs/limitacion-alta-de-cuentas-auth.md`). Lo único que queda con forma de referencia son los
+  nombres de migración, que son estables y verificables, y `H2`, que es la base de las pruebas.
 - (+) El razonamiento largo que vivía en Javadocs ya tiene casa: los ADR. Un ADR se revisa y se fecha;
   un Javadoc de cuarenta líneas no.
-- (-) El ratio del backend apenas se movió (1.32 → 1.26) porque un módulo es un 7 % del total. La
-  mejora es real donde importa —el módulo que se lee y se copia— pero el número global solo baja
-  cuando se hagan los siete módulos que siguen pendientes, y eso es trabajo de varias sesiones. Tras la
-  segunda tanda está en 1.17 y tras la tercera en 1.15.
+- (-) El ratio del backend apenas se movió al principio (1.32 → 1.26) porque un módulo es un 7 % del
+  total. La mejora es real donde importa —el módulo que se lee y se copia— y el número global solo
+  baja cuando se hacen todos los módulos: tras la segunda tanda quedó en 1.17, tras la tercera en
+  1.15 y tras la cuarta en **1.04**, con las cuatro quintas partes del comentario original ya fuera.
+  Lo que falta para llegar a 1.0 no es un módulo: son los suelos de contrato y los archivos mínimos
+  que este ADR manda conservar (ver 6 quater y 7).
 - (-) El recorte es una convención, no una regla que el compilador haga cumplir. Nada impide que el
   próximo Javadoc vuelva a tener cuarenta líneas. ArchUnit fija dependencias (ADR-020), no longitudes
   de comentario; si esto se degrada, la defensa es la revisión, con este ADR como referencia.
