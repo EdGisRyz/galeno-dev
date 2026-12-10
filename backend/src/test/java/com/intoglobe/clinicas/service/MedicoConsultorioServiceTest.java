@@ -114,7 +114,7 @@ class MedicoConsultorioServiceTest {
         var principal = consultorioConId(UUID.randomUUID(), organizacion, "Consultorio Uno");
         var segundo = consultorioConId(UUID.randomUUID(), organizacion, "Consultorio Dos");
         var medico = medicoConId(medicoId, organizacion, principal);
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(medicoConsultorioRepository.listarConsultoriosPorMedico(medicoId, tenantId))
                 .thenReturn(List.of(segundo, principal));
 
@@ -135,7 +135,7 @@ class MedicoConsultorioServiceTest {
     void listar_shouldThrowResourceNotFoundException_whenMedicoMissing() {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.empty());
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> medicoConsultorioService.listar(adminDe(tenantId), medicoId))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -154,7 +154,7 @@ class MedicoConsultorioServiceTest {
         var organizacionAjena = organizacionConId(tenantAjeno);
         var consultorioAjeno = consultorioConId(UUID.randomUUID(), organizacionAjena, "Consultorio Ajeno");
         var medicoAjeno = medicoConId(medicoId, organizacionAjena, consultorioAjeno);
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medicoAjeno));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantDelToken)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> medicoConsultorioService.listar(adminDe(tenantDelToken), medicoId))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -173,7 +173,7 @@ class MedicoConsultorioServiceTest {
         var principal = consultorioConId(UUID.randomUUID(), organizacion, "Consultorio Principal");
         var medico = medicoConId(medicoPedido, organizacion, principal);
         var actor = medicoDe(tenantId, medicoDelToken);
-        when(medicoRepository.findById(medicoPedido)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoPedido, tenantId)).thenReturn(Optional.of(medico));
 
         assertThatThrownBy(() -> medicoConsultorioService.listar(actor, medicoPedido))
                 .isInstanceOf(AccessDeniedException.class)
@@ -191,7 +191,7 @@ class MedicoConsultorioServiceTest {
         var principal = consultorioConId(UUID.randomUUID(), organizacion, "Consultorio Principal");
         var medico = medicoConId(medicoId, organizacion, principal);
         var actor = medicoDe(tenantId, null);
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
 
         assertThatThrownBy(() -> medicoConsultorioService.listar(actor, medicoId))
                 .isInstanceOf(AccessDeniedException.class);
@@ -209,7 +209,8 @@ class MedicoConsultorioServiceTest {
         var consultorioAjeno = consultorioConId(UUID.randomUUID(), organizacionAjena, "Consultorio Ajeno");
         var medicoAjeno = medicoConId(medicoPedido, organizacionAjena, consultorioAjeno);
         var actor = medicoDe(tenantDelToken, UUID.randomUUID());
-        when(medicoRepository.findById(medicoPedido)).thenReturn(Optional.of(medicoAjeno));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoPedido, tenantDelToken))
+                .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> medicoConsultorioService.listar(actor, medicoPedido))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -231,7 +232,7 @@ class MedicoConsultorioServiceTest {
         var principal = consultorioConId(UUID.randomUUID(), organizacion, "Consultorio Principal");
         var medico = medicoConId(medicoId, organizacion, principal);
         var consultorio = consultorioConId(consultorioId, organizacion, "Consultorio Dos");
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(consultorioRepository.buscarPorIdYOrganizacion(consultorioId, tenantId))
                 .thenReturn(Optional.of(consultorio));
         when(medicoConsultorioRepository.buscarAsignacion(medicoId, consultorioId, tenantId))
@@ -260,7 +261,7 @@ class MedicoConsultorioServiceTest {
         var medico = medicoConId(medicoId, organizacion, principal);
         var consultorio = consultorioConId(consultorioId, organizacion, "Consultorio Dos");
         var asignacionExistente = new MedicoConsultorio(medico, consultorio, organizacion);
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(consultorioRepository.buscarPorIdYOrganizacion(consultorioId, tenantId))
                 .thenReturn(Optional.of(consultorio));
         when(medicoConsultorioRepository.buscarAsignacion(medicoId, consultorioId, tenantId))
@@ -276,7 +277,7 @@ class MedicoConsultorioServiceTest {
     void asignar_shouldThrowResourceNotFoundException_whenMedicoMissing() {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.empty());
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> medicoConsultorioService.asignar(adminDe(tenantId), medicoId, UUID.randomUUID()))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -294,7 +295,7 @@ class MedicoConsultorioServiceTest {
         var organizacionAjena = organizacionConId(tenantAjeno);
         var consultorioAjeno = consultorioConId(UUID.randomUUID(), organizacionAjena, "Consultorio Ajeno");
         var medicoAjeno = medicoConId(medicoId, organizacionAjena, consultorioAjeno);
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medicoAjeno));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantDelToken)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> medicoConsultorioService.asignar(adminDe(tenantDelToken), medicoId,
                 UUID.randomUUID()))
@@ -314,7 +315,7 @@ class MedicoConsultorioServiceTest {
         var organizacion = organizacionConId(tenantId);
         var principal = consultorioConId(UUID.randomUUID(), organizacion, "Consultorio Principal");
         var medico = medicoConId(medicoId, organizacion, principal);
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(consultorioRepository.buscarPorIdYOrganizacion(consultorioId, tenantId))
                 .thenReturn(Optional.empty());
 
@@ -342,7 +343,7 @@ class MedicoConsultorioServiceTest {
         var medico = medicoConId(medicoId, organizacion, principal);
         var consultorio = consultorioConId(consultorioId, organizacion, "Consultorio Dos");
         var asignacion = new MedicoConsultorio(medico, consultorio, organizacion);
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(consultorioRepository.buscarPorIdYOrganizacion(consultorioId, tenantId))
                 .thenReturn(Optional.of(consultorio));
         when(medicoConsultorioRepository.buscarAsignacion(medicoId, consultorioId, tenantId))
@@ -365,7 +366,7 @@ class MedicoConsultorioServiceTest {
         var principal = consultorioConId(UUID.randomUUID(), organizacion, "Consultorio Principal");
         var medico = medicoConId(medicoId, organizacion, principal);
         var consultorio = consultorioConId(consultorioId, organizacion, "Consultorio Dos");
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(consultorioRepository.buscarPorIdYOrganizacion(consultorioId, tenantId))
                 .thenReturn(Optional.of(consultorio));
         when(medicoConsultorioRepository.buscarAsignacion(medicoId, consultorioId, tenantId))
@@ -383,7 +384,7 @@ class MedicoConsultorioServiceTest {
     void quitar_shouldThrowResourceNotFoundException_whenMedicoMissing() {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.empty());
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> medicoConsultorioService.quitar(adminDe(tenantId), medicoId, UUID.randomUUID()))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -401,7 +402,7 @@ class MedicoConsultorioServiceTest {
         var organizacion = organizacionConId(tenantId);
         var principal = consultorioConId(UUID.randomUUID(), organizacion, "Consultorio Principal");
         var medico = medicoConId(medicoId, organizacion, principal);
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(consultorioRepository.buscarPorIdYOrganizacion(consultorioId, tenantId))
                 .thenReturn(Optional.empty());
 
@@ -423,7 +424,7 @@ class MedicoConsultorioServiceTest {
         var principal = consultorioConId(UUID.randomUUID(), organizacion, "Consultorio Principal");
         var medico = medicoConId(medicoId, organizacion, principal);
         UUID principalId = principal.getId();
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(consultorioRepository.buscarPorIdYOrganizacion(principalId, tenantId))
                 .thenReturn(Optional.of(principal));
 
@@ -454,7 +455,7 @@ class MedicoConsultorioServiceTest {
         var bloques = List.of(
                 new HorarioMedico(medico, LUNES, NUEVE, TRECE, DURACION_TREINTA),
                 new HorarioMedico(medico, JUEVES, QUINCE, DIECINUEVE, DURACION_TREINTA));
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(consultorioRepository.buscarPorIdYOrganizacion(consultorioId, tenantId))
                 .thenReturn(Optional.of(consultorio));
         when(medicoConsultorioRepository.buscarAsignacion(medicoId, consultorioId, tenantId))
@@ -469,6 +470,20 @@ class MedicoConsultorioServiceTest {
                 .hasMessageContaining("jueves de 15:00 a 19:00");
         // La detección es previa: el error de integridad de la V6 no puede salir al cliente.
         verify(medicoConsultorioRepository, never()).delete(any(MedicoConsultorio.class));
+    }
+
+    @Test
+    @DisplayName("listar resuelve al médico con el tenant del token, sin comparar la organización")
+    void listar_shouldResolveTheMedicoWithTheTenantOfTheToken() {
+        var tenantId = UUID.randomUUID();
+        var medicoId = UUID.randomUUID();
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> medicoConsultorioService.listar(adminDe(tenantId), medicoId))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        verify(medicoRepository).buscarPorIdYOrganizacion(medicoId, tenantId);
+        verify(medicoRepository, never()).findById(any(UUID.class));
     }
 
     // ------------------------------------------------------------------

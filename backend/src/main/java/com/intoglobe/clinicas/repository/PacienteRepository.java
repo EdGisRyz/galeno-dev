@@ -112,4 +112,25 @@ public interface PacienteRepository extends JpaRepository<Paciente, UUID> {
     @Query("SELECT p FROM Paciente p WHERE p.organizacion.id = :orgId AND p.curp = :curp")
     Optional<Paciente> buscarPorOrganizacionYCurp(
             @Param("orgId") UUID organizacionId, @Param("curp") String curp);
+
+    /**
+     * Recupera un paciente solo si pertenece a la organización indicada.
+     *
+     * <p>Es la consulta de las cinco operaciones por id ({@code GET}, {@code PUT}, {@code DELETE} y
+     * las dos de estado): el filtro por organización viaja en el {@code WHERE}, así que un paciente
+     * de otra clínica no se carga nunca y la respuesta es el mismo {@code 404} que el de un
+     * identificador inexistente (R-SEG-04, D5.6). Es la forma que ya tenían
+     * {@link ConsultorioRepository#buscarPorIdYOrganizacion(UUID, UUID)} y
+     * {@link MedicoRepository#buscarPorIdYOrganizacion(UUID, UUID)}: comparar en memoria después de
+     * un {@code findById} también funcionaría, pero cargaría datos de otra organización para
+     * descartarlos.</p>
+     *
+     * @param id             identificador del paciente solicitado
+     * @param organizacionId organización dueña según el token de la petición
+     * @return el paciente si existe <em>y</em> pertenece a esa organización; vacío en cualquier otro
+     *         caso
+     */
+    @Query("SELECT p FROM Paciente p WHERE p.id = :id AND p.organizacion.id = :orgId")
+    Optional<Paciente> buscarPorIdYOrganizacion(
+            @Param("id") UUID id, @Param("orgId") UUID organizacionId);
 }

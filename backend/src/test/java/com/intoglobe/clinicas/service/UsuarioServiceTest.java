@@ -245,7 +245,7 @@ class UsuarioServiceTest {
         var cuenta = usuarioPersistido(organizacion, null, "propia@example.com", RolUsuario.ADMIN,
                 UUID.randomUUID());
         var otra = usuarioPersistido(organizacion, null, EMAIL, RolUsuario.PACIENTE, UUID.randomUUID());
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
         when(usuarioRepository.buscarPorOrganizacionYEmail(organizacionId, EMAIL))
                 .thenReturn(Optional.of(otra));
 
@@ -262,7 +262,7 @@ class UsuarioServiceTest {
         var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         var cuenta = usuarioPersistido(organizacion, null, EMAIL, RolUsuario.ADMIN, UUID.randomUUID());
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
         when(usuarioRepository.buscarPorOrganizacionYEmail(organizacionId, EMAIL))
                 .thenReturn(Optional.of(cuenta));
         when(usuarioRepository.save(any(Usuario.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
@@ -329,7 +329,7 @@ class UsuarioServiceTest {
         var organizacion = organizacionConId(organizacionId);
         var cuenta = usuarioPersistido(organizacion, null, EMAIL, RolUsuario.RECEPCIONISTA,
                 UUID.randomUUID());
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
         when(usuarioRepository.buscarPorOrganizacionYEmail(organizacionId, EMAIL))
                 .thenReturn(Optional.of(cuenta));
         when(usuarioRepository.save(any(Usuario.class)))
@@ -411,7 +411,7 @@ class UsuarioServiceTest {
         var organizacion = organizacionTransitoria();
         var medicoAjeno = medicoPersistido(organizacionConId(UUID.randomUUID()));
         when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.of(organizacion));
-        when(medicoRepository.findById(medicoAjeno.getId())).thenReturn(Optional.of(medicoAjeno));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoAjeno.getId(), organizacionId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> usuarioService.crear(organizacionId, organizacionId,
                 requestMedico(EMAIL, medicoAjeno.getId())))
@@ -428,7 +428,7 @@ class UsuarioServiceTest {
         var organizacion = organizacionTransitoria();
         var medicoId = UUID.randomUUID();
         when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.of(organizacion));
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.empty());
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, organizacionId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> usuarioService.crear(organizacionId, organizacionId,
                 requestMedico(EMAIL, medicoId)))
@@ -444,7 +444,7 @@ class UsuarioServiceTest {
         var organizacion = organizacionConId(organizacionId);
         var medico = medicoPersistido(organizacion);
         when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.of(organizacion));
-        when(medicoRepository.findById(medico.getId())).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medico.getId(), organizacionId)).thenReturn(Optional.of(medico));
         when(usuarioRepository.buscarPorOrganizacionYEmail(organizacionId, EMAIL))
                 .thenReturn(Optional.empty());
         when(usuarioRepository.save(any(Usuario.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
@@ -483,7 +483,7 @@ class UsuarioServiceTest {
         var organizacion = organizacionConId(organizacionId);
         var medico = medicoPersistido(organizacion);
         when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.of(organizacion));
-        when(medicoRepository.findById(medico.getId())).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medico.getId(), organizacionId)).thenReturn(Optional.of(medico));
         when(usuarioRepository.buscarPorOrganizacionYEmail(organizacionId, EMAIL))
                 .thenReturn(Optional.empty());
         when(usuarioRepository.save(any(Usuario.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
@@ -612,7 +612,7 @@ class UsuarioServiceTest {
                 .isNotNull();
         assertThat(identidad.version()).as("en local es un UUID v4 generado en el proceso").isEqualTo(4);
 
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
         when(usuarioRepository.buscarPorOrganizacionYEmail(organizacionId, "laura.nueva@example.com"))
                 .thenReturn(Optional.empty());
         servicioEnLocal.actualizar(actor(organizacionId), cuenta.getId(),
@@ -633,7 +633,7 @@ class UsuarioServiceTest {
         var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         var cuenta = usuarioPersistido(organizacion, null, EMAIL, RolUsuario.PACIENTE, UUID.randomUUID());
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
         when(usuarioRepository.save(any(Usuario.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
         usuarioService.desactivar(actor(organizacionId), cuenta.getId());
@@ -652,7 +652,7 @@ class UsuarioServiceTest {
         var organizacion = organizacionConId(organizacionId);
         var cuenta = usuarioPersistido(organizacion, null, EMAIL, RolUsuario.PACIENTE, UUID.randomUUID());
         cuenta.desactivar();
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
         when(usuarioRepository.save(any(Usuario.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
         usuarioService.activar(cuenta.getId(), organizacionId);
@@ -674,7 +674,7 @@ class UsuarioServiceTest {
         var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         var cuenta = usuarioPersistido(organizacion, null, EMAIL, RolUsuario.ADMIN, UUID.randomUUID());
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
         when(usuarioRepository.contarActivosPorOrganizacionYRol(organizacionId, RolUsuario.ADMIN))
                 .thenReturn(1L);
 
@@ -692,7 +692,7 @@ class UsuarioServiceTest {
         var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         var cuenta = usuarioPersistido(organizacion, null, EMAIL, RolUsuario.ADMIN, UUID.randomUUID());
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
         when(usuarioRepository.contarActivosPorOrganizacionYRol(organizacionId, RolUsuario.ADMIN))
                 .thenReturn(2L);
         when(usuarioRepository.save(any(Usuario.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
@@ -709,7 +709,7 @@ class UsuarioServiceTest {
         var organizacion = organizacionConId(organizacionId);
         var cuenta = usuarioPersistido(organizacion, null, EMAIL, RolUsuario.ADMIN, UUID.randomUUID());
         cuenta.desactivar();
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
         when(usuarioRepository.save(any(Usuario.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
         usuarioService.desactivar(actor(organizacionId), cuenta.getId());
@@ -725,7 +725,7 @@ class UsuarioServiceTest {
         var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         var cuenta = usuarioPersistido(organizacion, null, EMAIL, RolUsuario.ADMIN, UUID.randomUUID());
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
         when(usuarioRepository.buscarPorOrganizacionYEmail(organizacionId, EMAIL))
                 .thenReturn(Optional.of(cuenta));
         when(usuarioRepository.contarActivosPorOrganizacionYRol(organizacionId, RolUsuario.ADMIN))
@@ -747,7 +747,7 @@ class UsuarioServiceTest {
         var organizacion = organizacionConId(organizacionId);
         var medico = medicoTransitorio(organizacion);
         var cuenta = usuarioPersistido(organizacion, medico, EMAIL, RolUsuario.ADMIN, UUID.randomUUID());
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
         when(usuarioRepository.buscarPorOrganizacionYEmail(organizacionId, EMAIL))
                 .thenReturn(Optional.of(cuenta));
         when(usuarioRepository.contarActivosPorOrganizacionYRol(organizacionId, RolUsuario.ADMIN))
@@ -773,7 +773,7 @@ class UsuarioServiceTest {
         var organizacion = organizacionConId(UUID.randomUUID());
         var cuenta = usuarioPersistido(organizacion, null, EMAIL, RolUsuario.ADMIN, UUID.randomUUID());
         var otroTenant = UUID.randomUUID();
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), otroTenant)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> usuarioService.buscarPorId(cuenta.getId(), otroTenant))
                 .as("un 403 confirmaría que la cuenta existe en otra clínica")
@@ -787,7 +787,7 @@ class UsuarioServiceTest {
         var organizacion = organizacionConId(UUID.randomUUID());
         var cuenta = usuarioPersistido(organizacion, null, EMAIL, RolUsuario.ADMIN, UUID.randomUUID());
         var otroTenant = UUID.randomUUID();
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), otroTenant)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> usuarioService.desactivar(actor(otroTenant), cuenta.getId()))
                 .isInstanceOf(ResourceNotFoundException.class);
@@ -805,7 +805,7 @@ class UsuarioServiceTest {
         var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         var cuenta = usuarioPersistido(organizacion, null, EMAIL, RolUsuario.PACIENTE, UUID.randomUUID());
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
 
         assertThatThrownBy(() -> usuarioService.desactivar(actorDe(cuenta, organizacionId), cuenta.getId()))
                 .as("la baja tiene que hacerla otra cuenta con permisos")
@@ -821,7 +821,7 @@ class UsuarioServiceTest {
         var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         var cuenta = usuarioPersistido(organizacion, null, EMAIL, RolUsuario.ADMIN, UUID.randomUUID());
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
 
         assertThatThrownBy(() -> usuarioService.desactivar(actorDe(cuenta, organizacionId), cuenta.getId()))
                 .as("lo que desbloquea la operación es que la haga otra cuenta, no nombrar otra administradora")
@@ -839,7 +839,7 @@ class UsuarioServiceTest {
         var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         var cuenta = usuarioPersistido(organizacion, null, EMAIL, RolUsuario.ADMIN, UUID.randomUUID());
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
 
         assertThatThrownBy(() -> usuarioService.actualizar(actorDe(cuenta, organizacionId), cuenta.getId(),
                 new UsuarioRequest(EMAIL, RolUsuario.PACIENTE, null, NOMBRE, null)))
@@ -857,7 +857,7 @@ class UsuarioServiceTest {
         var organizacion = organizacionConId(organizacionId);
         var cuenta = usuarioPersistido(organizacion, null, "propia@example.com", RolUsuario.PACIENTE,
                 UUID.randomUUID());
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
         when(usuarioRepository.buscarPorOrganizacionYEmail(organizacionId, EMAIL))
                 .thenReturn(Optional.empty());
         when(usuarioRepository.save(any(Usuario.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
@@ -876,7 +876,7 @@ class UsuarioServiceTest {
         var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         var cuenta = usuarioPersistido(organizacion, null, "propia@example.com", RolUsuario.ADMIN, UUID.randomUUID());
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
         var actor = new AuthenticatedUser(cuenta.getAuthUserId(), "propia@example.com", "ADMIN", organizacionId, null);
         assertThatThrownBy(() -> usuarioService.desactivar(actor, cuenta.getId()))
                 .isInstanceOf(OperacionSobreLaPropiaCuentaException.class)
@@ -890,7 +890,7 @@ class UsuarioServiceTest {
         var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         var cuenta = usuarioPersistido(organizacion, null, "propia@example.com", RolUsuario.ADMIN, UUID.randomUUID());
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
         var actor = new AuthenticatedUser(cuenta.getAuthUserId(), "propia@example.com", "ADMIN", organizacionId, null);
 
         assertThatThrownBy(() -> usuarioService.actualizar(actor, cuenta.getId(),
@@ -943,7 +943,7 @@ class UsuarioServiceTest {
     void actualizar_shouldThrowResourceNotFound_whenTheAccountDoesNotExist() {
         var organizacionId = UUID.randomUUID();
         var cuentaId = UUID.randomUUID();
-        when(usuarioRepository.findById(cuentaId)).thenReturn(Optional.empty());
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuentaId, organizacionId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> usuarioService.actualizar(actor(organizacionId), cuentaId,
                 requestAdmin(EMAIL)))
@@ -959,7 +959,7 @@ class UsuarioServiceTest {
         var organizacion = organizacionConId(organizacionId);
         var medico = medicoPersistido(organizacion);
         var cuenta = usuarioPersistido(organizacion, medico, EMAIL, RolUsuario.MEDICO, UUID.randomUUID());
-        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuenta.getId(), organizacionId)).thenReturn(Optional.of(cuenta));
 
         var respuesta = usuarioService.buscarPorId(cuenta.getId(), organizacionId);
 
@@ -969,6 +969,21 @@ class UsuarioServiceTest {
         assertThat(respuesta.email()).isEqualTo(EMAIL);
         assertThat(respuesta.rol()).isEqualTo(RolUsuario.MEDICO);
         assertThat(respuesta.activo()).isTrue();
+    }
+
+    @Test
+    @DisplayName("buscarPorId consulta con el tenant del token y no filtra la organización en memoria")
+    void buscarPorId_shouldQueryTheRepositoryWithTheTenant() {
+        var organizacionId = UUID.randomUUID();
+        var cuentaId = UUID.randomUUID();
+        when(usuarioRepository.buscarPorIdYOrganizacion(cuentaId, organizacionId))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> usuarioService.buscarPorId(cuentaId, organizacionId))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        verify(usuarioRepository).buscarPorIdYOrganizacion(cuentaId, organizacionId);
+        verify(usuarioRepository, never()).findById(any(UUID.class));
     }
 
     // ─────────────────────────────────────────
@@ -1019,10 +1034,15 @@ class UsuarioServiceTest {
     /**
      * Organización con identidad simulada. Se usa un espía en vez de reflexión para respetar la
      * prohibición de poblar entidades por reflexión.
+     *
+     * <p>La simulación de {@code getId()} es {@code lenient} a propósito: el acotamiento por
+     * organización viaja en el {@code WHERE} de la consulta, así que las pruebas cuyo desenlace no
+     * depende del identificador de la organización no lo leen. Fallar por una simulación sin uso
+     * sería fallar por un motivo que la prueba no está midiendo.</p>
      */
     private static Organizacion organizacionConId(UUID id) {
         var organizacion = spy(organizacionTransitoria());
-        doReturn(id).when(organizacion).getId();
+        lenient().doReturn(id).when(organizacion).getId();
         return organizacion;
     }
 

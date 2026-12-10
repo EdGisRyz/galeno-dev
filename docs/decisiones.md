@@ -1029,3 +1029,110 @@ alcance test no viaja en el artefacto de producción ni puede usarse desde `main
   excepciones. Es deliberado, pero es trabajo que alguien tiene que hacer cuando llegue el arreglo.
 - (-) **ArchUnit no impide la duplicación ni el tamaño**: dice qué puede depender de qué, no si un
   servicio tiene 900 líneas. Eso queda para la revisión de código.
+
+---
+
+## ADR-021 · Una sola guarda de tenant y la organización en el WHERE
+
+**Estado:** Aceptado (10-dic-2026)
+
+**Contexto:** La revisión técnica (H10) señala dos duplicaciones en el aislamiento por tenant
+(R-SEG-04, D5). La primera: la regla «el `organizacionId` del path tiene que ser el `tenantId` del
+token» estaba escrita **cuatro veces** —una en `TenantAccessGuard` y tres copias privadas en
+`OrganizacionService`, `UsuarioService` y `PacienteService`—, idénticas hasta el texto del mensaje.
+La segunda: cuatro servicios resolvían sus recursos con `findById` y comparaban la organización
+**en memoria** después de cargar la fila, de modo que una petición a un recurso de otra clínica
+leía esa fila para descartarla. La forma correcta ya existía y estaba en uso en
+`ConsultorioRepository` y `MedicoRepository`: el filtro en el `WHERE` de la consulta.
+
+**Decisión:**
+
+**1. La regla de tenant tiene una sola definición, en `TenantAccessGuard`.** El nuevo
+`TenantAccessGuard.exigirMismoTenant(organizacionIdDeLaRuta, tenantId)` compara el valor del path
+con el del claim y devuelve el del claim. El método de instancia que usan los controladores
+—`exigirTenantDeLaRuta`, que toma el tenant del `SecurityContext`— **delega** en él, y los
+servicios lo llaman en su forma estática con el `tenantId` que ya recibieron como parámetro, sin
+depender del hilo de la petición. Se eligió la guarda existente y no una clase nueva porque ya es
+el punto que los siete controladores usan: la alternativa era un colaborador más en el grafo.
+Gana una sola cosa, que es la que importa: **cambiar el criterio, el código o el mensaje es un
+cambio en una línea**, y ninguna copia puede quedar desactualizada aceptando lo que otra rechaza.
+
+**2. El contrato de respuesta no cambia.** Organización del path distinta de la del token →
+`403` (`AccessDeniedException`, sin consultar la base: el path es una afirmación del cliente y
+desmentirla no confirma que la organización ajena exista). Recurso pedido por id, inexistente o de
+otra organización → `404` (`ResourceNotFoundException`): un `403` ahí confirmaría que el recurso
+existe en otra clínica.
+
+**3. La organización viaja al `WHERE`.** Las operaciones por id de paciente, cuenta de usuario y
+bloque de horario ganaron su consulta acotada, con la misma forma y el mismo nombre que las de
+consultorio y médico —`buscarPorIdYOrganizacion(id, orgId)`—, y los servicios que las usan dejaron
+de comparar en memoria:
+
+| Repositorio | Consulta acotada | Nota |
+|---|---|---|
+| `PacienteRepository` | `buscarPorIdYOrganizacion` | nueva; sirve a las cinco operaciones por id |
+| `UsuarioRepository` | `buscarPorIdYOrganizacion` | nueva; sirve a las cuatro operaciones por id |
+| `HorarioMedicoRepository` | `buscarPorIdYOrganizacion` | nueva; la tabla no tiene `organizacion_id`, así que el `WHERE` navega `h.medico.organizacion.id` |
+| `MedicoRepository` | `buscarPorIdYOrganizacion` | ya existía; ahora también resuelve el médico de `UsuarioService` y de `HorarioMedicoService`, que lo buscaban con `findById` |
+| `ConsultorioRepository` | `buscarPorIdYOrganizacion` | ya existía; sin cambios |
+| `OrganizacionRepository` | — | no le hace falta: en este módulo la organización **es** el tenant, y el `findById` de `OrganizacionService` corre después de que la guarda demostró que el id del path es el del claim, así que ya estaba acotado por construcción |
+
+**3 bis. Por qué llevar la organización al `WHERE` no mueve el 403 ni el 404.** Son dos
+decisiones distintas y no se tocan:
+
+- El **`403`** sigue viviendo **solo en la guarda única** y depende de dos valores que no salen de
+  la base: el `organizacionId` del path y el `tenantId` del claim. Si no coinciden, se niega antes
+  de consultar nada, así que el código no depende de que la organización ajena exista.
+- El **`404`** es el resultado de una **consulta vacía**: `buscarPorIdYOrganizacion(id, orgId)`
+  devuelve `Optional.empty()` cuando la fila no existe *o* cuando es de otra organización, y las
+  dos cosas producen el mismo `ResourceNotFoundException` con el mismo cuerpo de error. Antes el
+  vacío lo producía la comparación en memoria (`findById` + `filter`); ahora lo produce el
+  `WHERE`. El observable —código, mensaje, `ruta` y la imposibilidad de distinguir «no existe» de
+  «es de otra clínica»— es idéntico, y el recurso ajeno deja de cargarse.
+
+Lo que se pierde al eliminar la comparación en memoria es solo el detalle de implementación de
+dónde se descarta la fila; lo que no puede perderse es el contrato, y eso no se afirma: se prueba.
+`AislamientoYMatrizRbacTest` fija las dos caras con nombre propio
+(`elPathDeOtraOrganizacionResponde403EnPacientesYCuentas`,
+`elPacienteYLaCuentaDeOtraOrganizacionPedidosPorIdResponde404`, además de las pruebas que ya
+existían para consultorio, médico y cuenta), incluido que el cuerpo del `404` de un recurso ajeno
+es el mismo que el de un identificador inexistente. Y se comprobó que la suite **muerde**: en una
+copia fuera del árbol, invertir el path ajeno a `404` hace fallar cuatro pruebas con
+`Status expected:<403> but was:<404>`, e invertir el recurso ajeno a `403` hace fallar dos con
+`Status expected:<404> but was:<403>`.
+
+**4. Los patrones de formato dejan de poder desincronizarse en silencio.** Las reglas de forma
+siguen escritas dos veces —Java y TypeScript, no hay forma de compartir una expresión regular
+entre los dos sin un servicio—, pero `ParidadDePatronesDeFormatoTest` lee el espejo del frontend,
+lo lleva a una forma canónica documentada y lo compara con las constantes de
+`PatronesDeFormato`: una regla que solo se ajuste en un lado ahora rompe la suite.
+
+**Consecuencias:**
+
+- (+) Una fila de otra clínica **no se carga**: la consulta no la devuelve. Antes se cargaba para
+  descartarla en memoria, así que el coste de un intento ajeno era una lectura completa del
+  registro —en pacientes, con sus datos clínicos en el contexto de persistencia—.
+- (+) El aislamiento deja de depender de que el servicio se acuerde de comparar: el `WHERE` lo
+  aplica quien consulta, y la misma forma se repite en los cinco repositorios.
+- (+) La regla de tenant tiene un dueño. Las tres copias que había se borraron sin cambiar una
+  sola expectativa de comportamiento: las pruebas existentes siguen verdes y a
+  `AislamientoYMatrizRbacTest` solo se le agregaron dos pruebas del contrato de errores, sin
+  tocar ninguna de las suyas.
+- (+) El `403` y el `404` siguen distinguiéndose exactamente como fija D5, y hay pruebas que lo
+  afirman en los dos caminos de la guarda.
+- (+) El contrato de errores no se movió y ahora está probado por sí mismo: `403` para el path
+  ajeno, `404` —idéntico al de un id inexistente— para el recurso ajeno pedido por id. Invertir
+  cualquiera de los dos hace fallar la suite, no solo los casos felices.
+- (-) **El precio es una convención que hay que sostener: cada consulta nueva por id tiene que
+  nacer acotada o la prueba de aislamiento lo nota.** Si alguien escribe `findById` y compara
+  después, el aislamiento se mantiene —la comparación en memoria sigue siendo correcta— pero
+  vuelve el coste que este ADR quita, y no hay una regla de ArchUnit que lo impida: una regla
+  estática sobre *qué consulta usa cada servicio* exigiría analizar el grafo de llamadas, y hoy no
+  está. Se nota en la revisión y en la prueba de aislamiento, que ejerce las rutas por id contra
+  dos organizaciones reales.
+- (-) La guarda estática acopla `service → security` en cuatro servicios. Es la dirección que
+  ADR-020 ya permite (los servicios ya dependían de `security` por `AuthenticatedUser`), así que
+  no introduce una arista nueva; se deja escrito para que no sorprenda.
+- (-) `TEXTO_SIN_DIGITOS_OPCIONAL` no tiene pareja en el frontend (allí el patrón base ya acepta
+  la cadena vacía), así que la paridad cubre cinco expresiones y no seis. La prueba lo declara en
+  lugar de fingir que compara todo.

@@ -26,6 +26,7 @@ import com.intoglobe.clinicas.repository.MedicoRepository;
 import com.intoglobe.clinicas.repository.OrganizacionRepository;
 import com.intoglobe.clinicas.repository.UsuarioRepository;
 import com.intoglobe.clinicas.security.AuthenticatedUser;
+import com.intoglobe.clinicas.security.TenantAccessGuard;
 
 /**
  * Lógica de negocio de las cuentas de usuario.
@@ -38,10 +39,15 @@ import com.intoglobe.clinicas.security.AuthenticatedUser;
  * <ul>
  *   <li>Una <em>organización del path</em> que no es la del claim responde
  *       {@link AccessDeniedException}, es decir {@code 403}, <strong>sin consultar la base</strong>:
- *       el path es una afirmación del cliente y desmentirla no confirma la existencia de nada.</li>
+ *       el path es una afirmación del cliente y desmentirla no confirma la existencia de nada. La
+ *       comparación no se escribe aquí: la define
+ *       {@link TenantAccessGuard#exigirMismoTenant(UUID, UUID)}, que es su único sitio.
  *   <li>Una <em>cuenta pedida por id</em> que pertenece a otra organización responde
  *       {@link ResourceNotFoundException}, es decir {@code 404} igual que un identificador
- *       inexistente, porque un {@code 403} confirmaría que esa cuenta existe en otra clínica.</li>
+ *       inexistente, porque un {@code 403} confirmaría que esa cuenta existe en otra clínica. El
+ *       acotamiento viaja en el {@code WHERE} de
+ *       {@link UsuarioRepository#buscarPorIdYOrganizacion(UUID, UUID)}, así que la fila ajena no se
+ *       carga para descartarla.</li>
  * </ul>
  *
  * <p><strong>Orden de las comprobaciones al crear y actualizar.</strong> Primero la organización
@@ -114,7 +120,7 @@ public class UsuarioService {
      */
     @Transactional
     public UsuarioResponse crear(UUID organizacionId, UUID tenantId, UsuarioRequest request) {
-        exigirOrganizacionDelTenant(organizacionId, tenantId);
+        TenantAccessGuard.exigirMismoTenant(organizacionId, tenantId);
         var organizacion = organizacionRepository.findById(organizacionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Organizacion", organizacionId));
         var medico = resolverMedico(organizacionId, request);
@@ -196,7 +202,7 @@ public class UsuarioService {
      */
     @Transactional(readOnly = true)
     public List<UsuarioResponse> listarPorOrganizacion(UUID organizacionId, UUID tenantId) {
-        exigirOrganizacionDelTenant(organizacionId, tenantId);
+        TenantAccessGuard.exigirMismoTenant(organizacionId, tenantId);
         if (organizacionRepository.findById(organizacionId).isEmpty()) {
             throw new ResourceNotFoundException("Organizacion", organizacionId);
         }
@@ -293,30 +299,12 @@ public class UsuarioService {
     }
 
     /**
-     * Exige que la organización del path sea la del token.
-     *
-     * <p>La comparación es pura —sin repositorio, sin base de datos—, así que la denegación no
-     * revela si la organización ajena existe: es la misma regla que aplica {@code PacienteService}
-     * y la que fija D5.</p>
-     *
-     * @param organizacionId organización recibida por el path
-     * @param tenantId       organización del token de la petición
-     * @throws AccessDeniedException si no coinciden; el manejador global lo traduce a 403
-     */
-    private static void exigirOrganizacionDelTenant(UUID organizacionId, UUID tenantId) {
-        if (!Objects.equals(organizacionId, tenantId)) {
-            throw new AccessDeniedException(
-                    "El organizacionId de la ruta no corresponde al tenant del token");
-        }
-    }
-
-    /**
      * Recupera la cuenta indicada solo si pertenece a la organización del token.
      *
      * <p>Un id inexistente y un id de otra organización producen el mismo
      * {@link ResourceNotFoundException}, es decir el mismo 404, para no confirmar que la cuenta
-     * existe en otra clínica. Se resuelve con {@code findById} y la comparación en memoria, igual
-     * que el resto de los módulos.</p>
+     * existe en otra clínica. El acotamiento viaja en el {@code WHERE} de
+     * {@link UsuarioRepository#buscarPorIdYOrganizacion(UUID, UUID)}: la fila ajena no se carga.</p>
      *
      * @param id       identificador de la cuenta solicitada
      * @param tenantId organización del token de la petición
@@ -324,8 +312,7 @@ public class UsuarioService {
      * @throws ResourceNotFoundException si no existe o es de otra organización
      */
     private Usuario buscarDelTenant(UUID id, UUID tenantId) {
-        return usuarioRepository.findById(id)
-                .filter(usuario -> Objects.equals(usuario.getOrganizacion().getId(), tenantId))
+        return usuarioRepository.buscarPorIdYOrganizacion(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario", id));
     }
 
@@ -337,7 +324,9 @@ public class UsuarioService {
      * el CHECK de la base lo impediría de todos modos, pero como error de integridad. Con médico
      * indicado, la cuenta solo se asocia si el médico existe y es de la misma organización; en
      * cualquier otro caso responde 404, nunca 403, porque un 403 confirmaría que ese médico existe en
-     * otra clínica.</p>
+     * otra clínica. La consulta está acotada por organización
+     * ({@link MedicoRepository#buscarPorIdYOrganizacion(UUID, UUID)}), así que el médico de otra
+     * clínica no se carga.
      *
      * @param organizacionId organización de la cuenta
      * @param request        datos de entrada ya validados
@@ -353,8 +342,7 @@ public class UsuarioService {
             }
             return null;
         }
-        return medicoRepository.findById(medicoId)
-                .filter(medico -> Objects.equals(medico.getOrganizacion().getId(), organizacionId))
+        return medicoRepository.buscarPorIdYOrganizacion(medicoId, organizacionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Medico", medicoId));
     }
 

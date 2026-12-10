@@ -2,6 +2,7 @@ package com.intoglobe.clinicas.repository;
 
 import java.time.LocalTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -137,4 +138,28 @@ public interface HorarioMedicoRepository extends JpaRepository<HorarioMedico, UU
             + "AND h.consultorio.id = :consultorioId ORDER BY h.diaSemana, h.horaInicio")
     List<HorarioMedico> listarBloquesEnConsultorio(@Param("medicoId") UUID medicoId,
             @Param("consultorioId") UUID consultorioId);
+
+    /**
+     * Recupera un bloque solo si su médico pertenece a la organización indicada.
+     *
+     * <p>Es la consulta de las tres operaciones por id del bloque ({@code GET}, {@code PUT} y
+     * {@code DELETE}): la tabla no tiene {@code organizacion_id} propia, así que el filtro navega
+     * {@code h.medico.organizacion.id} y viaja en el {@code WHERE} como el de los hermanos de
+     * consultorio y de médico. Un bloque de otra clínica no se carga nunca y la respuesta es el
+     * mismo {@code 404} que el de un identificador inexistente (R-SEG-04, D5.6); comparar en
+     * memoria después de un {@code findById} cargaría la fila ajena para descartarla.</p>
+     *
+     * <p>No lleva {@code JOIN FETCH} del consultorio: el bloque se lee de uno en uno y el mapper
+     * toca el consultorio dentro de la misma transacción, así que el fetch no ahorra ninguna
+     * consulta aquí —donde sí importa es en el listado, que resolvería un proxy por fila—.</p>
+     *
+     * @param id             identificador del bloque solicitado
+     * @param organizacionId organización dueña según el token de la petición
+     * @return el bloque si existe <em>y</em> su médico es de esa organización; vacío en cualquier
+     *         otro caso
+     */
+    @Query("SELECT h FROM HorarioMedico h WHERE h.id = :id "
+            + "AND h.medico.organizacion.id = :organizacionId")
+    Optional<HorarioMedico> buscarPorIdYOrganizacion(
+            @Param("id") UUID id, @Param("organizacionId") UUID organizacionId);
 }

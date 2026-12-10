@@ -2,7 +2,6 @@ package com.intoglobe.clinicas.service;
 
 import java.time.LocalTime;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -398,10 +397,10 @@ public class HorarioMedicoService {
      * Recupera el médico indicado solo si pertenece a la organización del token.
      *
      * <p>Un id inexistente y un id de otra organización producen el mismo
-     * {@link ResourceNotFoundException}: el mensaje no confirma que el recurso exista. Se
-     * resuelve con {@code findById} —no se agregan consultas nuevas a
-     * {@code MedicoRepository}— y la comparación se hace en memoria porque el número de
-     * accesos es uno por petición.</p>
+     * {@link ResourceNotFoundException}: el mensaje no confirma que el recurso exista. El
+     * acotamiento viaja en el {@code WHERE} de
+     * {@link MedicoRepository#buscarPorIdYOrganizacion(UUID, UUID)}, así que el médico de otra
+     * clínica no se carga para descartarlo después.</p>
      *
      * @param actor    usuario autenticado de la petición
      * @param medicoId identificador del médico solicitado
@@ -409,13 +408,18 @@ public class HorarioMedicoService {
      * @throws ResourceNotFoundException si no existe o es de otra organización
      */
     private Medico medicoDelTenant(AuthenticatedUser actor, UUID medicoId) {
-        return medicoRepository.findById(medicoId)
-                .filter(medico -> Objects.equals(medico.getOrganizacion().getId(), actor.tenantId()))
+        return medicoRepository.buscarPorIdYOrganizacion(medicoId, actor.tenantId())
                 .orElseThrow(() -> new ResourceNotFoundException("Medico", medicoId));
     }
 
     /**
      * Recupera el bloque indicado solo si su médico pertenece a la organización del token.
+     *
+     * <p>Un id inexistente y un bloque de otra organización producen el mismo
+     * {@link ResourceNotFoundException}. La tabla no tiene {@code organizacion_id} propia, así que
+     * la consulta navega {@code h.medico.organizacion.id} en el {@code WHERE}
+     * ({@link HorarioMedicoRepository#buscarPorIdYOrganizacion(UUID, UUID)}): el bloque ajeno no se
+     * carga siquiera.</p>
      *
      * @param actor usuario autenticado de la petición
      * @param id    identificador del bloque solicitado
@@ -423,9 +427,7 @@ public class HorarioMedicoService {
      * @throws ResourceNotFoundException si no existe o su médico es de otra organización
      */
     private HorarioMedico buscarEnElTenant(AuthenticatedUser actor, UUID id) {
-        return horarioMedicoRepository.findById(id)
-                .filter(horario -> Objects.equals(
-                        horario.getMedico().getOrganizacion().getId(), actor.tenantId()))
+        return horarioMedicoRepository.buscarPorIdYOrganizacion(id, actor.tenantId())
                 .orElseThrow(() -> new ResourceNotFoundException("Horario", id));
     }
 

@@ -2,7 +2,6 @@ package com.intoglobe.clinicas.service;
 
 import java.time.LocalTime;
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.security.access.AccessDeniedException;
@@ -207,10 +206,12 @@ public class MedicoConsultorioService {
      * Recupera el médico indicado solo si pertenece a la organización del token.
      *
      * <p>Un id inexistente y un id de otra organización producen el mismo
-     * {@link ResourceNotFoundException}: el mensaje no confirma que el recurso exista. Se resuelve
-     * con {@code findById} y la comparación se hace en memoria, igual que en
-     * {@code HorarioMedicoService}, porque el número de accesos es uno por petición y el service
-     * necesita la entidad —con su consultorio principal y su organización— y no solo un booleano.</p>
+     * {@link ResourceNotFoundException}: el mensaje no confirma que el recurso exista. El
+     * acotamiento viaja en el {@code WHERE} de
+     * {@link MedicoRepository#buscarPorIdYOrganizacion(UUID, UUID)}, igual que el del consultorio
+     * en este mismo servicio: el médico de otra clínica no se carga para descartarlo después, y el
+     * service sigue recibiendo la entidad —con su consultorio principal y su organización— y no un
+     * booleano.</p>
      *
      * @param actor    usuario autenticado de la petición
      * @param medicoId identificador del médico solicitado
@@ -218,8 +219,7 @@ public class MedicoConsultorioService {
      * @throws ResourceNotFoundException si no existe o es de otra organización
      */
     private Medico medicoDelTenant(AuthenticatedUser actor, UUID medicoId) {
-        return medicoRepository.findById(medicoId)
-                .filter(medico -> Objects.equals(medico.getOrganizacion().getId(), actor.tenantId()))
+        return medicoRepository.buscarPorIdYOrganizacion(medicoId, actor.tenantId())
                 .orElseThrow(() -> new ResourceNotFoundException("Medico", medicoId));
     }
 

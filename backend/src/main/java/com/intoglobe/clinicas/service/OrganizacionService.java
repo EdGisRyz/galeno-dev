@@ -1,7 +1,6 @@
 package com.intoglobe.clinicas.service;
 
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.security.access.AccessDeniedException;
@@ -15,6 +14,7 @@ import com.intoglobe.clinicas.mapper.OrganizacionMapper;
 import com.intoglobe.clinicas.model.Organizacion;
 import com.intoglobe.clinicas.model.PlanTipo;
 import com.intoglobe.clinicas.repository.OrganizacionRepository;
+import com.intoglobe.clinicas.security.TenantAccessGuard;
 
 /**
  * Lógica de negocio de organizaciones.
@@ -29,10 +29,12 @@ import com.intoglobe.clinicas.repository.OrganizacionRepository;
  * <em>dos</em> identificadores: el del path y el tenant del claim. Antes de consultar el
  * repositorio se comparan, y una discrepancia responde {@link AccessDeniedException}, que el
  * handler traduce a {@code 403} con el contrato de error. La comparación es pura —sin repositorio,
- * sin base de datos— así que negar el path ajeno no revela si esa organización existe. Aplica a
+ * sin base de datos— así que negar el path ajeno no revela si esa organización existe; su única
+ * definición es {@link TenantAccessGuard#exigirMismoTenant(UUID, UUID)}. Aplica a
  * los tres roles que operan sobre organizaciones, {@code ADMIN} incluido: no existe un rol de
  * plataforma que administre varias. El identificador que llega a {@link #buscarOFallar(UUID)} es
- * el del path, pero solo después de haber demostrado que coincide con el claim.</p>
+ * el del path, pero solo después de haber demostrado que coincide con el claim —y como aquí la
+ * organización <em>es</em> el tenant, ese {@code findById} ya está acotado por construcción—.</p>
  */
 @Service
 public class OrganizacionService {
@@ -161,11 +163,11 @@ public class OrganizacionService {
     /**
      * Exige que el identificador del path sea el del tenant del token antes de consultar nada.
      *
-     * <p>Es la misma regla de {@code PacienteService.exigirOrganizacionDelTenant} y de
-     * {@code TenantAccessGuard}, pero vive aquí porque esta capa es la que garantiza el aislamiento
-     * de las operaciones por id: quien llame al service —desde el controlador o desde otro
-     * servicio— no puede saltarse la comprobación. El path es una afirmación del cliente y la
-     * comparación es pura, así que un {@code 403} no confirma si la organización ajena existe.</p>
+     * <p>La regla —y su mensaje— no se escriben aquí: viven en
+     * {@link TenantAccessGuard#exigirMismoTenant(UUID, UUID)}, que es su única definición desde que
+     * las tres copias que había en los servicios se unificaron. Se llama desde el servicio porque
+     * esta capa es la que garantiza el aislamiento de las operaciones por id: quien llame al service
+     * —desde el controlador o desde otro servicio— no puede saltarse la comprobación.</p>
      *
      * @param organizacionId organización recibida por el path
      * @param tenantId       organización del token de la petición
@@ -173,10 +175,7 @@ public class OrganizacionService {
      *                               {@code 403} con {@code ErrorResponse}
      */
     private static void exigirOrganizacionDelTenant(UUID organizacionId, UUID tenantId) {
-        if (!Objects.equals(organizacionId, tenantId)) {
-            throw new AccessDeniedException(
-                    "El organizacionId de la ruta no corresponde al tenant del token");
-        }
+        TenantAccessGuard.exigirMismoTenant(organizacionId, tenantId);
     }
 
     /**

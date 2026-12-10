@@ -78,4 +78,22 @@ public interface UsuarioRepository extends JpaRepository<Usuario, UUID> {
             + " AND u.activo = true")
     long contarActivosPorOrganizacionYRol(
             @Param("orgId") UUID organizacionId, @Param("rol") RolUsuario rol);
+
+    /**
+     * Recupera una cuenta solo si pertenece a la organización indicada.
+     *
+     * <p>Es la consulta de las cuatro operaciones por id ({@code GET}, {@code PUT}, {@code DELETE} y
+     * {@code POST /activar}): el filtro por organización viaja en el {@code WHERE}, así que una
+     * cuenta de otra clínica no se carga nunca y la respuesta es el mismo {@code 404} que el de un
+     * identificador inexistente (R-SEG-04, R10). Comparar en memoria después de un {@code findById}
+     * también funcionaría, pero cargaría datos de otra organización para descartarlos.</p>
+     *
+     * @param id             identificador de la cuenta solicitada
+     * @param organizacionId organización dueña según el token de la petición
+     * @return la cuenta si existe <em>y</em> pertenece a esa organización; vacío en cualquier otro
+     *         caso
+     */
+    @Query("SELECT u FROM Usuario u WHERE u.id = :id AND u.organizacion.id = :orgId")
+    Optional<Usuario> buscarPorIdYOrganizacion(
+            @Param("id") UUID id, @Param("orgId") UUID organizacionId);
 }

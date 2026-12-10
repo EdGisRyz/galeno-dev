@@ -31,6 +31,7 @@ import com.intoglobe.clinicas.paginacion.Pagina;
 import com.intoglobe.clinicas.paginacion.PeticionDePagina;
 import com.intoglobe.clinicas.repository.OrganizacionRepository;
 import com.intoglobe.clinicas.repository.PacienteRepository;
+import com.intoglobe.clinicas.security.TenantAccessGuard;
 
 /**
  * Lógica de negocio de pacientes.
@@ -54,15 +55,16 @@ import com.intoglobe.clinicas.repository.PacienteRepository;
  * al negarla. Un <em>paciente pedido por id</em> que pertenece a otra organización responde
  * {@link ResourceNotFoundException}, es decir {@code 404} igual que un identificador
  * inexistente: aquí un {@code 403} confirmaría que el recurso existe en otra clínica.
- * Las operaciones por id obtienen la fila con {@code findById} y comparan
- * {@code paciente.getOrganizacion().getId()} en memoria, el mismo mecanismo que usa
- * {@code HorarioMedicoService}. Las consultas propias del repositorio son cinco: los dos listados
+ * Las dos reglas viven fuera de este servicio: el path lo contrasta
+ * {@link TenantAccessGuard#exigirMismoTenant(UUID, UUID)}, que es la única definición de la
+ * regla, y las operaciones por id acotan por organización en el {@code WHERE} con
+ * {@link PacienteRepository#buscarPorIdYOrganizacion(UUID, UUID)}, así que la fila de otra
+ * clínica no se carga. Las consultas propias del repositorio son seis: los dos listados
  * ({@code listarActivosPorOrganizacion} y {@code listarPorOrganizacion}, este último para que la
  * pantalla pueda ofrecer la reactivación), sus dos versiones paginadas
  * ({@code paginarActivosPorOrganizacion} y {@code paginarPorOrganizacion}, que reciben la ventana y el
- * orden ya validados) y la búsqueda por CURP
- * ({@code buscarPorOrganizacionYCurp}) que sostiene la unicidad; el acotamiento por organización de
- * las operaciones por id vive en este servicio.
+ * orden ya validados), la búsqueda acotada por id ({@code buscarPorIdYOrganizacion}) y la búsqueda por
+ * CURP ({@code buscarPorOrganizacionYCurp}) que sostiene la unicidad.
  * En {@code crear} y {@code listarPorOrganizacion} el acotamiento se comprueba comparando
  * la organización del path con el tenant del token, antes de tocar la base.</p>
  *
@@ -150,7 +152,7 @@ public class PacienteService {
      */
     @Transactional
     public PacienteResponse crear(UUID organizacionId, ActorDeLaPeticion actor, PacienteRequest request) {
-        exigirOrganizacionDelTenant(organizacionId, actor.organizacionId());
+        TenantAccessGuard.exigirMismoTenant(organizacionId, actor.organizacionId());
         var organizacion = organizacionRepository.findById(organizacionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Organizacion", organizacionId));
         exigirCurpDisponible(organizacionId, request.curp(), null);
@@ -430,36 +432,15 @@ public class PacienteService {
     }
 
     /**
-     * Exige que la organización del path sea la del token.
-     *
-     * <p><strong>Por qué esta comprobación responde 403 y no 404.</strong> El
-     * {@code organizacionId} de la ruta es una afirmación del cliente, no un recurso: si no
-     * coincide con el claim, negarla no confirma la existencia de nada, porque para saberlo
-     * haría falta consultar la base y aquí no se consulta. Es la misma regla que aplica
-     * {@code TenantAccessGuard} en los módulos anteriores y la que fija D5: {@code 403} para
-     * el path que no es el del tenant, {@code 404} para el recurso pedido por id. La
-     * comparación es pura —sin repositorio, sin base de datos— así que la denegación no
-     * revela si la organización ajena existe.</p>
-     *
-     * @param organizacionId organización recibida por el path
-     * @param tenantId       organización del token de la petición
-     * @throws AccessDeniedException si {@code organizacionId} no es el del token; el
-     *                               manejador global lo traduce a {@code 403} con
-     *                               {@code ErrorResponse}
-     */
-    private static void exigirOrganizacionDelTenant(UUID organizacionId, UUID tenantId) {
-        if (!Objects.equals(organizacionId, tenantId)) {
-            throw new AccessDeniedException(
-                    "El organizacionId de la ruta no corresponde al tenant del token");
-        }
-    }
-
-    /**
      * Exige que la organización del path sea la del token y que exista.
      *
      * <p>El orden importa y es el mismo en los dos listados: primero la comparación pura —un id de
      * otra clínica responde {@code 403} sin leer la base— y después la existencia, para responder
      * {@code 404} en vez de una lista vacía que ocultaría el error del cliente.</p>
+     *
+     * <p>La comparación no se escribe aquí: se delega en
+     * {@link TenantAccessGuard#exigirMismoTenant(UUID, UUID)}, que es donde vive la regla y su
+     * mensaje desde que las tres copias que había en los servicios se unificaron.</p>
      *
      * @param organizacionId organización recibida por el path
      * @param tenantId       organización del token de la petición
@@ -467,7 +448,7 @@ public class PacienteService {
      * @throws ResourceNotFoundException si no existe una organización con ese id
      */
     private void exigirOrganizacionAccesible(UUID organizacionId, UUID tenantId) {
-        exigirOrganizacionDelTenant(organizacionId, tenantId);
+        TenantAccessGuard.exigirMismoTenant(organizacionId, tenantId);
         if (organizacionRepository.findById(organizacionId).isEmpty()) {
             throw new ResourceNotFoundException("Organizacion", organizacionId);
         }
@@ -479,10 +460,10 @@ public class PacienteService {
      * <p><strong>Por qué esto responde 404 y no 403.</strong> Aquí se pide un recurso
      * concreto por identificador: un {@code 403} confirmaría que ese paciente existe en otra
      * clínica, así que un id inexistente y un id de otra organización producen el mismo
-     * {@link ResourceNotFoundException}. Se resuelve con {@code findById} —no se agregan
-     * consultas a {@link PacienteRepository}— y la comparación se hace en memoria, igual
-     * que {@code HorarioMedicoService} acota sus recursos por tenant: una sola lectura por
-     * petición y el repositorio conserva únicamente su listado propio.</p>
+     * {@link ResourceNotFoundException}. El acotamiento viaja en el {@code WHERE} de
+     * {@link PacienteRepository#buscarPorIdYOrganizacion(UUID, UUID)}, la misma forma que usan
+     * los repositorios de consultorio y de médico: la fila de otra clínica no se carga para
+     * descartarla después.</p>
      *
      * @param id       identificador del paciente solicitado
      * @param tenantId organización del token de la petición
@@ -490,8 +471,7 @@ public class PacienteService {
      * @throws ResourceNotFoundException si no existe o es de otra organización
      */
     private Paciente buscarDelTenant(UUID id, UUID tenantId) {
-        return pacienteRepository.findById(id)
-                .filter(paciente -> Objects.equals(paciente.getOrganizacion().getId(), tenantId))
+        return pacienteRepository.buscarPorIdYOrganizacion(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Paciente", id));
     }
 }

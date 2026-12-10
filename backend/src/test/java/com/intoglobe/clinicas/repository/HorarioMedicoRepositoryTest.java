@@ -524,6 +524,40 @@ class HorarioMedicoRepositoryTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @Test
+    @DisplayName("buscarPorIdYOrganizacion solo devuelve el bloque cuyo médico es de la organización pedida")
+    void buscarPorIdYOrganizacion_shouldReturnOnlyTheScopedBlock() {
+        // Cada médico llega con su propia organización y su consultorio principal asignado.
+        var medicoPropio = persistirMedico("Dr. Propio");
+        var medicoAjeno = persistirMedico("Dr. Ajeno");
+        var bloquePropio = new HorarioMedico(medicoPropio, LUNES, LocalTime.of(9, 0), LocalTime.of(10, 0),
+                TREINTA_MINUTOS);
+        entityManager.persist(bloquePropio);
+        var bloqueAjeno = new HorarioMedico(medicoAjeno, LUNES, LocalTime.of(9, 0), LocalTime.of(10, 0),
+                TREINTA_MINUTOS);
+        entityManager.persist(bloqueAjeno);
+        entityManager.flush();
+        UUID propioId = bloquePropio.getId();
+        UUID ajenoId = bloqueAjeno.getId();
+        UUID propiaId = medicoPropio.getOrganizacion().getId();
+        UUID ajenaId = medicoAjeno.getOrganizacion().getId();
+        entityManager.clear();
+
+        var encontrado = horarioMedicoRepository.buscarPorIdYOrganizacion(propioId, propiaId);
+
+        assertThat(encontrado)
+                .as("el bloque de la propia organización debe encontrarse")
+                .isPresent();
+        assertThat(encontrado.orElseThrow().getId()).isEqualTo(propioId);
+        assertThat(horarioMedicoRepository.buscarPorIdYOrganizacion(ajenoId, propiaId))
+                .as("el bloque de un médico de otra organización no puede encontrarse (IDOR)")
+                .isEmpty();
+        assertThat(horarioMedicoRepository.buscarPorIdYOrganizacion(ajenoId, ajenaId)).isPresent();
+        assertThat(horarioMedicoRepository.buscarPorIdYOrganizacion(UUID.randomUUID(), propiaId))
+                .as("un identificador inexistente da el mismo vacío que el de otra organización")
+                .isEmpty();
+    }
+
     /**
      * Persiste y hace flush de un médico con su organización y consultorio, para que
      * tenga identidad antes de asociarle horarios.
