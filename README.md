@@ -90,10 +90,13 @@ no es una clave RSA. El mensaje de error nombra `auth.public.key` y
 - **Formato:** se aceptan las dos formas que circulan en el proyecto.
   - **PEM**, que es lo que entrega la plataforma: `-----BEGIN PUBLIC KEY-----`. Vale con saltos
     de línea reales o con `\n` literales (como llega por chat o por variable de entorno).
-  - **Base64 del DER `SubjectPublicKeyInfo` (SPKI)** en una sola línea (392 caracteres para RSA
-    2048), que es la forma que usaban las guías anteriores y la que trae el perfil `test`.
+  - **Base64 del DER `SubjectPublicKeyInfo` (SPKI)** en una sola línea, que es la forma que usaban
+    las guías anteriores y la que trae el perfil `test`.
   - No se acepta PKCS#1 (`BEGIN RSA PUBLIC KEY`), ni OpenSSH, ni un certificado, ni una clave
     privada: cada caso falla con su propio mensaje.
+- **El largo lo fija el módulo de la clave, no el formato.** La regla del artefacto es el módulo:
+  una RSA 2048 produce 392 caracteres en Base64 y la que entrega la plataforma, que es de 4096,
+  alrededor de 810 (unos 14 renglones en PEM). No hay un tamaño que debas cumplir a mano.
 - **De PEM a Base64 DER**, si hace falta convertir la clave que entrega la plataforma:
   `openssl rsa -pubin -in publica.pem -outform DER | base64 -w0`
 - **De la clave privada a la pública**, para el emisor de desarrollo:

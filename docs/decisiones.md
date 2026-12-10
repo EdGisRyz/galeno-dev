@@ -202,14 +202,19 @@ clave mal configurada debía impedir el arranque, no producir un servicio que ac
 todo en silencio.
 
 **Decisión:**
-- `AUTH_PUBLIC_KEY` transporta **la clave como texto**, no una ruta: Base64 del DER
-  `SubjectPublicKeyInfo` (SPKI) en **una sola línea** (392 caracteres para RSA 2048). No es PEM,
-  no es PKCS#1, no es OpenSSH ni un certificado.
+- `AUTH_PUBLIC_KEY` transporta **la clave como texto**, no una ruta. Se aceptan las dos formas que
+  circulan en el proyecto: **PEM** (`-----BEGIN PUBLIC KEY-----`, con saltos de línea reales o con
+  `\n` escapados), que es como la entrega la plataforma, y **Base64 del DER `SubjectPublicKeyInfo`
+  (SPKI)** en una sola línea, que es la forma de las guías anteriores. No se acepta PKCS#1, ni
+  OpenSSH, ni un certificado, ni una clave privada.
+- El largo del texto lo fija el **módulo de la clave**, no el formato: una RSA 2048 produce 392
+  caracteres en Base64 y la de staging, de 4096, alrededor de 810 (unos 14 renglones en PEM). No
+  hay un tamaño que cumplir a mano.
 - Se decodifica con `X509EncodedKeySpec` y se mantiene en memoria: no hay lectura de archivos ni
   llamada de red por petición.
 - El arranque **falla** con un mensaje que nombra `auth.public.key` y `AUTH_PUBLIC_KEY` si la
-  clave falta, está vacía, no es Base64 válido o no es una clave RSA. La comprobación corre en
-  **todos** los perfiles, incluido `test`.
+  clave falta, está vacía, no se puede decodificar en ninguna de las dos formas o no es una clave
+  RSA. La comprobación corre en **todos** los perfiles, incluido `test`.
 - La clave privada nunca entra al repositorio, al historial ni a un log. Vive en el Vault del
   IDE del desarrollador y en la custodia del emisor. Cada desarrollador tiene su propio par; los
   entornos compartidos usan un par propio y las pruebas generan el par **en memoria**.
@@ -222,6 +227,12 @@ todo en silencio.
 - (-) Rotar la clave exige cambiar la variable de entorno y reiniciar; no hay recarga en caliente.
 - (-) Una variable de entorno exportada en la shell tiene precedencia sobre la configuración del
   perfil y puede romper pruebas que no tienen relación con el cambio en curso.
+
+> **Corrección (11-dic-2026):** la redacción original exigía Base64 del DER en una línea y
+> rechazaba PEM. La plataforma entrega la clave **en PEM** y no publica JWKS (respuesta del
+> 3-nov-2026), así que exigir una conversión a mano ponía el fallo en el peor sitio: el arranque de
+> quien intentaba usar la clave tal como la recibió. `AuthPublicKey` acepta las dos formas y sigue
+> fallando cerrado con cualquier otra; el tamaño tampoco es una regla, es consecuencia del módulo.
 
 ---
 
