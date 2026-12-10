@@ -7,8 +7,8 @@ import com.intoglobe.clinicas.model.Organizacion;
 /**
  * Mapeo manual entre la entidad {@link Organizacion} y sus DTOs.
  *
- * <p>Clase utilitaria sin estado ni dependencias externas: agrupa la traducción
- * explícita para que el service no conozca los detalles del modelo.</p>
+ * <p>Sin librería de mapeo: la traducción es explícita para que el service no conozca los detalles del
+ * modelo.</p>
  */
 public final class OrganizacionMapper {
 
@@ -18,9 +18,9 @@ public final class OrganizacionMapper {
     /**
      * Construye una entidad nueva a partir del request.
      *
-     * <p>Usa el constructor de negocio de {@link Organizacion} y luego
-     * {@code actualizarDatos} para asignar también el {@code trialHasta} opcional.
-     * La organización resultante queda activa por defecto.</p>
+     * <p>Usa el constructor de negocio y luego {@code actualizarDatos} para asignar también el
+     * {@code trialHasta} opcional, que el constructor no recibe. La organización queda activa por
+     * defecto.</p>
      *
      * @param request datos de entrada validados
      * @return entidad transitoria activa con los campos editables asignados
@@ -51,10 +51,9 @@ public final class OrganizacionMapper {
     /**
      * Aplica los campos editables del request sobre una entidad existente.
      *
-     * <p>Delega en {@code actualizarDatos} del modelo, que solo modifica nombre,
-     * plan, {@code subscriptionId} y {@code trialHasta}. Un valor {@code null} en
-     * los opcionales borra el valor anterior y la organización inactiva nunca se
-     * reactiva.</p>
+     * <p>Delega en {@code actualizarDatos} del modelo, que solo modifica nombre, plan,
+     * {@code subscriptionId} y {@code trialHasta}: un {@code null} en los opcionales borra el valor
+     * anterior y la organización inactiva nunca se reactiva.</p>
      *
      * @param organizacion entidad a modificar
      * @param request      datos de entrada validados

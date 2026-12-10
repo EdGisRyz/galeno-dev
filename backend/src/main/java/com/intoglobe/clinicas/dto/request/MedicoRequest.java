@@ -16,58 +16,33 @@ import jakarta.validation.constraints.Size;
 /**
  * Cuerpo de entrada para crear y actualizar un médico.
  *
- * <p>Deliberadamente no incluye la organización. La pertenencia de un médico es
- * inmutable y estructural —es el límite de tenant—: llega por el path del
- * {@code POST} ({@code /api/v1/organizaciones/{organizacionId}/medicos}) y el
- * {@code PUT} no la recibe en absoluto. Como el cuerpo no puede expresar un cambio
- * de organización, no existe caso de discrepancia que rechazar y un único DTO sirve
- * para ambas operaciones, de modo que la validación no diverge entre crear y
- * actualizar.</p>
+ * <p>Deliberadamente no incluye la organización: la pertenencia de un médico es el límite de tenant, llega por el
+ * path del {@code POST} y el {@code PUT} no la recibe. Como el cuerpo no puede expresar un cambio de organización,
+ * no hay discrepancia que rechazar y un único DTO sirve para ambas operaciones, de modo que la validación no
+ * diverge entre crear y actualizar.</p>
  *
- * <p>El consultorio, en cambio, sí viaja en el cuerpo: es un atributo del médico,
- * no su dueño. Tiene que estar aquí porque en el alta es un dato obligatorio, y en
- * la actualización su presencia permite rechazar con 400 un cambio de consultorio
- * en vez de responder 200 sin aplicarlo (regla R13).</p>
+ * <p>El consultorio sí viaja en el cuerpo: es un atributo del médico, no su dueño. Es obligatorio en el alta, y en
+ * la actualización su presencia es lo que permite rechazar con 400 un cambio de consultorio en vez de responder
+ * 200 sin aplicarlo.</p>
  *
- * <p>{@code tarifaBase} sigue siendo opcional: {@code @Digits} y {@code @DecimalMin}
- * ignoran {@code null} por diseño, así que la ausencia de valor se acepta y solo se
- * valida el número cuando el cliente lo envía. {@code @Digits(integer = 8,
- * fraction = 2)} espeja la precisión declarada de la columna
- * {@code NUMERIC(10,2)} y convierte un desborde en un 400 en lugar de un error de
- * base de datos; {@code @DecimalMin("0.0")} es una regla de aplicación declarada,
- * no una restricción de V1.</p>
+ * <p>{@code tarifaBase} sigue siendo opcional: {@code @Digits} y {@code @DecimalMin} ignoran {@code null} por
+ * diseño, así que la ausencia de valor se acepta y solo se valida el número cuando el cliente lo envía.
+ * {@code @Digits(integer = 8, fraction = 2)} espeja la precisión declarada de la columna {@code NUMERIC(10,2)} y
+ * convierte un desborde en un 400 en lugar de un error de base de datos; {@code @DecimalMin("0.0")} es una regla
+ * de aplicación declarada, no una restricción de V1.</p>
  *
- * <p>Las validaciones Jakarta viven aquí, nunca en la entidad.</p>
- *
- * <p><strong>Reglas de formato (S1 a S4).</strong> El módulo solo validaba longitudes y por eso
- * la base aceptó un médico llamado {@code 52454255}, con cédula {@code ccwcwcc} y teléfono
- * {@code vvvvvuvu}. Estas reglas son de <em>borde</em>: corren en el controller, antes de que el
- * cuerpo llegue al service, así que un valor con formato inválido nunca alcanza el repositorio.</p>
- *
- * <ul>
- *   <li><strong>Nombre (S1):</strong> letras —incluidas las acentuadas y la eñe—, espacios,
- *       punto, guion y apóstrofo. Ningún dígito. La obligatoriedad y el máximo de 120 los siguen
- *       imponiendo {@code @NotBlank} y {@code @Size}.</li>
- *   <li><strong>Especialidad (S2):</strong> el mismo conjunto de caracteres, máximo 80.</li>
- *   <li><strong>Cédula (S3):</strong> solo dígitos, entre 5 y 10.</li>
- *   <li><strong>Teléfono (S4):</strong> dígitos con un {@code +} inicial opcional y espacios o
- *       guiones como separadores, entre 7 y 20 caracteres en total.</li>
- * </ul>
- *
- * <p>Los tres campos opcionales aceptan {@code null} —{@code @Pattern} se salta {@code null} por
- * diseño— y también la cadena vacía, que es lo que un formulario envía cuando el campo se deja en
- * blanco (la pantalla manda {@code null}, pero el contrato no obliga a ello). Por eso sus
- * expresiones incluyen la alternativa vacía. El nombre no la necesita: una cadena vacía ya la
- * rechazan {@code @NotBlank} y {@code @Size}.</p>
+ * <p><strong>Las reglas de formato corrigieron un hueco real:</strong> el módulo solo validaba longitudes y por eso
+ * la base aceptó un médico llamado {@code 52454255}, con cédula {@code ccwcwcc} y teléfono {@code vvvvvuvu}. Son
+ * reglas de <em>borde</em>: corren en el controller, antes de que el cuerpo llegue al service. Los tres campos
+ * opcionales aceptan {@code null} —{@code @Pattern} se salta {@code null} por diseño— y también la cadena vacía,
+ * que es lo que un formulario envía al dejar el campo en blanco, y por eso sus expresiones incluyen la alternativa
+ * vacía; el nombre no la necesita, porque {@code @NotBlank} y {@code @Size} ya rechazan el blanco.</p>
  *
  * <p>Los patrones aceptan a propósito los datos que ya están en la base —{@code Dra. Elena Ruiz},
- * {@code Medicina general}, cédula {@code 1234567}, teléfono {@code 9511111111}—: son las formas
- * reales del directorio y ninguna regla nueva puede impedir volver a guardarlas. Un patrón que
- * rechazara un acento o un punto rompería la edición de un médico existente.</p>
- *
- * <p>Las expresiones <strong>no se escriben aquí</strong>: son las de
- * {@link PatronesDeFormato}, compartidas con paciente y consultorio. Una copia por módulo
- * aceptaría en un formulario lo que otra rechaza.</p>
+ * {@code Medicina general}, cédula {@code 1234567}, teléfono {@code 9511111111}—: son las formas reales del
+ * directorio y ninguna regla nueva puede impedir volver a guardarlas. Las expresiones <strong>no se escriben
+ * aquí</strong>: son las de {@link PatronesDeFormato}, compartidas con paciente y consultorio, y su porqué está en
+ * ADR-023.</p>
  *
  * @param consultorioId consultorio donde atiende el médico (obligatorio)
  * @param nombre        nombre del médico (obligatorio, 1..120 caracteres, sin dígitos)

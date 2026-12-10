@@ -5,6 +5,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.hibernate.Hibernate;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -12,6 +13,8 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.ActiveProfiles;
 
+import com.intoglobe.clinicas.security.cifrado.CifradoDeApiKeys;
+import com.intoglobe.clinicas.security.cifrado.LlaveMaestraDePrueba;
 import com.intoglobe.clinicas.model.ConfiguracionTenant;
 import com.intoglobe.clinicas.model.Organizacion;
 import com.intoglobe.clinicas.model.PlanTipo;
@@ -44,6 +47,21 @@ class ConfiguracionTenantRepositoryTest {
     private static final String PAYMENT_API_KEY = "payment-clave-de-prueba";
     private static final String AUDIT_API_KEY = "audit-clave-de-prueba";
     private static final String WHATSAPP_NUMERO = "+5491155550000";
+
+    /**
+     * Siembra la llave maestra del proceso antes de que exista el contexto.
+     *
+     * <p>Esta rebanada no carga {@code CifradoStartupConfig} —las rebanadas {@code @DataJpaTest}
+     * solo traen piezas de JPA—, y Hibernate instancia el converter de las cuatro columnas por su
+     * cuenta: el converter obtiene la llave del proceso, no del {@code Environment}. Sin esta
+     * siembra la clase pasaba **solo si otra prueba de contexto completo había corrido antes en la
+     * misma JVM**, que es exactamente la dependencia de orden que hay que quitar: una prueba tiene
+     * que valer por sí misma y en cualquier orden.</p>
+     */
+    @BeforeAll
+    static void sembrarLaLlaveDelProceso() {
+        System.setProperty(CifradoDeApiKeys.PROPIEDAD, LlaveMaestraDePrueba.VALOR);
+    }
 
     @Autowired
     private ConfiguracionTenantRepository configuracionTenantRepository;

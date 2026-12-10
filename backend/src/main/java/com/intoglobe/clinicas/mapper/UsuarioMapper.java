@@ -11,13 +11,10 @@ import com.intoglobe.clinicas.model.Usuario;
 /**
  * Mapeo manual entre la entidad {@link Usuario} y sus DTOs.
  *
- * <p>Clase utilitaria sin estado, sin dependencias externas y sin librerías de mapeo: agrupa la
- * traducción explícita para que el service no conozca los detalles del modelo.</p>
- *
- * <p>El mapeo no decide nada de negocio. En particular no comprueba que un {@code MEDICO} traiga
- * médico ni que el médico sea de la organización: eso ocurre antes, en el service, porque
- * necesita la base y debe responder 400 o 404 con un cuerpo de error, no una excepción de
- * integridad.</p>
+ * <p>Sin librería de mapeo: la traducción es explícita para que el service no conozca los detalles del
+ * modelo. El mapeo no decide nada de negocio: que un {@code MEDICO} traiga médico y que el médico sea de
+ * la organización lo comprueba el service antes, porque necesita la base y debe responder 400 o 404 con
+ * un cuerpo de error, no una excepción de integridad.</p>
  */
 public final class UsuarioMapper {
 
@@ -27,16 +24,14 @@ public final class UsuarioMapper {
     /**
      * Construye una entidad nueva a partir de lo que resolvió el service.
      *
-     * <p>La organización no viaja en el cuerpo —llega por el path— y el médico tampoco llega
-     * como entidad: el service los resuelve y valida antes de mapear. {@code authUserId} es un
-     * parámetro explícito y no un valor derivado aquí, porque quién lo aporta es una decisión
-     * de negocio (UUID generado en local, {@code sub} del token contra la plataforma) que vive
-     * en el service.</p>
+     * <p>La organización no viaja en el cuerpo —llega por el path— y el médico tampoco llega como entidad:
+     * el service los resuelve y valida antes de mapear. {@code authUserId} es un parámetro explícito y no
+     * un valor derivado aquí, porque quién lo aporta es una decisión de negocio —UUID generado en local,
+     * {@code sub} del token contra la plataforma— que vive en el service.</p>
      *
-     * <p><strong>El nombre y el teléfono salen del request, y solo de ahí.</strong> Es el único
-     * camino de alta que existe: no hay una sobrecarga que los omita, de modo que ninguna cuenta
-     * nueva puede nacer sin nombre por olvido. El teléfono sí puede ser {@code null} porque es
-     * opcional.</p>
+     * <p><strong>El nombre y el teléfono salen del request y solo de ahí:</strong> no hay una sobrecarga
+     * que los omita, así que ninguna cuenta nueva puede nacer sin nombre por olvido. El teléfono sí puede
+     * ser {@code null}, porque es opcional.</p>
      *
      * @param organizacion organización dueña, ya resuelta y validada por el service
      * @param medico       médico asociado ya validado, o {@code null} si la cuenta no atiende
@@ -53,10 +48,10 @@ public final class UsuarioMapper {
     /**
      * Construye la representación de salida de una entidad.
      *
-     * <p>De las asociaciones se lee únicamente su identificador: Hibernate lo resuelve desde el
-     * proxy sin consultar la base, mientras que cualquier otro getter dispararía la carga
-     * perezosa y podría fallar fuera de la transacción. Por eso la respuesta es plana y el
-     * {@code medicoId} se traduce a {@code null} cuando la cuenta no tiene médico.</p>
+     * <p>De las asociaciones se lee únicamente su identificador: Hibernate lo resuelve desde el proxy sin
+     * consultar la base, mientras que cualquier otro getter dispararía la carga perezosa y podría fallar
+     * fuera de la transacción. Por eso la respuesta es plana, y {@code medicoId} se traduce a {@code null}
+     * cuando la cuenta no tiene médico.</p>
      *
      * @param usuario entidad de origen
      * @return DTO de respuesta con los nueve campos públicos del registro
@@ -78,14 +73,12 @@ public final class UsuarioMapper {
      * Aplica los campos editables del request sobre una cuenta existente.
      *
      * <p>Delega en {@code actualizarDatos} del modelo, que solo modifica correo, rol, médico, nombre y
-     * teléfono. Nunca toca {@code id}, {@code organizacion}, {@code authUserId}, {@code activo} ni
-     * {@code createdAt}: una cuenta dada de baja no se reactiva por actualizarla, la identidad
-     * de autenticación no cambia y la fecha de alta no se reescribe. Un {@code medico} nulo
-     * libera la asociación, que es lo que ocurre al cambiar de {@code MEDICO} a otro rol.</p>
-     *
-     * <p>El nombre llega siempre con valor por el DTO —es obligatorio también en la edición—, así que
-     * guardar una cuenta anterior a la V10 completa su nombre; el teléfono nulo lo borra, porque el
-     * {@code PUT} es un reemplazo.</p>
+     * teléfono: nunca {@code id}, {@code organizacion}, {@code authUserId}, {@code activo} ni
+     * {@code createdAt}. Una cuenta dada de baja no se reactiva por actualizarla, la identidad de
+     * autenticación no cambia y la fecha de alta no se reescribe. Un {@code medico} nulo libera la
+     * asociación, que es lo que ocurre al cambiar de {@code MEDICO} a otro rol. El nombre llega siempre con
+     * valor —es obligatorio también en la edición—, así que guardar una cuenta anterior a la V10 completa
+     * su nombre; el teléfono nulo lo borra, porque el {@code PUT} es un reemplazo.</p>
      *
      * @param usuario entidad a modificar
      * @param medico  médico asociado ya validado, o {@code null} para liberar la asociación

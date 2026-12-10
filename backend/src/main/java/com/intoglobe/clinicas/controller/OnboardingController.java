@@ -28,27 +28,21 @@ import jakarta.validation.Valid;
 /**
  * Punto de entrada público del onboarding: el alta de una clínica y el catálogo de planes.
  *
- * <p><strong>Las dos operaciones son públicas</strong>, sin token, y son las únicas de la API que
- * escriben y lo son. La celda {@code permitAll} vive en
- * {@code com.intoglobe.clinicas.security.SecurityConfig}, acotada a estos dos verbos y rutas
- * exactos: {@code POST /api/v1/onboarding/registro-clinica} y {@code GET /api/v1/onboarding/planes}.
- * La prueba de aislamiento {@code OnboardingRutasPublicasTest} demuestra que abrirlas no abre ninguna
- * otra escritura —ni {@code POST /organizaciones}, que sigue cerrado— y que un verbo no declarado
- * sobre la misma ruta, o un segmento de más, quedan cerrados.</p>
+ * <p><strong>Las dos operaciones son las únicas públicas de la API que escriben y leen sin token.</strong>
+ * La celda {@code permitAll} vive en {@code SecurityConfig}, acotada a estos dos verbos y rutas exactos;
+ * {@code OnboardingRutasPublicasTest} demuestra que abrirlas no abre ninguna otra escritura y que un
+ * verbo no declarado sobre la misma ruta, o un segmento de más, quedan cerrados.</p>
  *
- * <p><strong>La ruta la fija el cliente, no este servidor.</strong> El formulario de la landing ya
- * posteaba a {@code /onboarding/registro-clinica} y esperaba {@code { organizacionId, nombreClinica }}:
- * el contrato se implementa tal como estaba escrito (S1, S2).</p>
+ * <p><strong>La ruta la fija el cliente, no este servidor:</strong> el formulario de la landing ya
+ * posteaba a {@code /onboarding/registro-clinica} y esperaba {@code { organizacionId, nombreClinica }}; el
+ * contrato se implementa tal como estaba escrito.</p>
  *
- * <p>El controlador no tiene reglas de negocio: valida la forma con Bean Validation y delega en
- * {@link OnboardingService}. Todos los errores —validación, plan fuera del enum, JSON mal formado—
- * viajan por {@code GlobalExceptionHandler} con el {@code ErrorResponse} del resto de la API.</p>
+ * <p>No hay reglas de negocio: valida la forma y delega en {@link OnboardingService}, y todos los errores
+ * —validación, plan fuera del enum, JSON mal formado— viajan por {@code GlobalExceptionHandler}.</p>
  *
- * <p><strong>No hay cabecera {@code Location}.</strong> El recurso creado está detrás de la matriz de
- * autorización —leer la organización exige un token de su propio tenant, y quien se acaba de
- * registrar todavía no tiene sesión—, así que un {@code Location} apuntaría a una ruta que responde
- * {@code 401}. El contrato del cliente pide el identificador en el cuerpo y eso es lo que se
- * devuelve.</p>
+ * <p><strong>No hay cabecera {@code Location}</strong> porque apuntaría a una ruta que responde
+ * {@code 401}: quien se acaba de registrar todavía no tiene sesión, y leer su organización exige un token
+ * de su propio tenant (ADR-013).</p>
  */
 @RestController
 @RequestMapping("/api/v1/onboarding")
@@ -83,7 +77,7 @@ public class OnboardingController {
     /**
      * Publica los planes contratables con su etiqueta y sus límites.
      *
-     * @return {@code 200} con el catálogo de planes
+     * @return {@code 200} con el catálogo de planes, en el orden declarado en {@link PlanTipo}
      */
     @GetMapping("/planes")
     @Operation(summary = "Catálogo de planes",

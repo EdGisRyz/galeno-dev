@@ -34,29 +34,18 @@ import jakarta.validation.Valid;
 /**
  * Punto de entrada HTTP de consultorios.
  *
- * <p>El controller no contiene reglas de negocio: valida la forma del request
- * (Bean Validation) y delega en {@link ConsultorioService}. Los errores no se
- * construyen aquí, viajan siempre por {@code GlobalExceptionHandler} para que el
- * contrato de error sea único en todos los módulos. La existencia de la
- * organización la decide el service: si el padre no existe, responde 404 sin que
- * este controller lo compruebe.</p>
+ * <p>No contiene reglas de negocio: valida la forma del request con Bean Validation y delega en
+ * {@link ConsultorioService}. Los errores viajan siempre por {@code GlobalExceptionHandler}, para que
+ * el contrato de error sea único. Las operaciones de colección cuelgan de la organización y las de
+ * ítem son planas; el {@code Location} del alta apunta a la ruta plana y es relativo, para seguir siendo
+ * correcto detrás de cualquier proxy reverso.</p>
  *
- * <p>La ruta base es {@code /api/v1} porque el módulo expone dos formas: las
- * operaciones de colección cuelgan de la organización
- * ({@code /organizaciones/{organizacionId}/consultorios}) y las de ítem son planas
- * ({@code /consultorios/{id}}). La organización es inmutable y por eso no viaja en
- * el cuerpo: en la creación llega por el path y la actualización no la recibe. La
- * cabecera {@code Location} del alta apunta siempre a la ruta plana del ítem y se
- * emite como ruta relativa para que sea correcta detrás de cualquier proxy
- * reverso.</p>
- *
- * <p><strong>Tenant y rol (R-SEG-04 a R-SEG-06, ADR-013):</strong> la cadena de filtros
- * exige {@code ADMIN} para crear, actualizar, desactivar y reactivar, y admite {@code MEDICO} solo en
- * las lecturas. El {@code organizacionId} del path se acepta únicamente si coincide con el
- * {@code tenantId} del token —{@link TenantAccessGuard} responde {@code 403} en caso
- * contrario, sin exención de {@code ADMIN}— y es el tenant del claim el que se propaga al
- * service. En las rutas planas el tenant también sale del claim, y un consultorio de otra
- * organización responde {@code 404} para no revelar que existe.</p>
+ * <p><strong>Tenant y rol (ADR-013):</strong> {@code ADMIN} escribe —crear, actualizar, desactivar y
+ * reactivar— y las lecturas son de los tres roles de personal. El {@code organizacionId} del path solo
+ * se acepta si coincide con el {@code tenantId} del token —{@link TenantAccessGuard} responde
+ * {@code 403} en caso contrario, sin exención de {@code ADMIN}—; en las rutas planas el tenant también
+ * sale del claim y un consultorio de otra organización responde {@code 404} para no revelar que
+ * existe.</p>
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -75,10 +64,8 @@ public class ConsultorioController {
     /**
      * Registra un consultorio dentro de la organización indicada en el path.
      *
-     * <p>La organización no se recibe en el cuerpo: llega por la ruta porque un
-     * consultorio no puede cambiar de dueño. El path se valida contra el claim del token y,
-     * si coincide, el service resuelve el tenant del token contra la base; si no existe, la
-     * excepción de negocio se traduce en 404.</p>
+     * <p>La organización no viaja en el cuerpo porque un consultorio no puede cambiar de dueño. El path
+     * se valida contra el claim y, si coincide, el service resuelve el tenant contra la base.</p>
      *
      * @param organizacionId organización dueña tomada del path, validada contra el token
      * @param request        datos de entrada validados
@@ -104,13 +91,12 @@ public class ConsultorioController {
     }
 
     /**
-     * Lista los consultorios activos de una organización, ordenados por nombre.
+     * Lista los consultorios de una organización, ordenados por nombre.
      *
-     * <p>La existencia del padre es parte del contrato de la ruta anidada: un id
-     * inexistente responde 404 en vez de un {@code 200 []} que ocultaría el error
-     * del cliente. Esa comprobación vive en el service, no aquí. Por omisión el listado trae solo
-     * los activos; {@code incluirInactivos} agrega los dados de baja para que la pantalla pueda
-     * ofrecer la reactivación en la misma fila (S8).</p>
+     * <p>La existencia del padre es parte del contrato de la ruta anidada: un id inexistente responde
+     * 404 en vez de un {@code 200 []} que ocultaría el error del cliente, y esa comprobación vive en el
+     * service. Por omisión lista solo los activos; {@code incluirInactivos} agrega los dados de baja
+     * para que la pantalla ofrezca la reactivación en la misma fila.</p>
      *
      * @param organizacionId organización dueña de los consultorios, validada contra el token
      * @param incluirInactivos si se incluyen también los consultorios dados de baja
@@ -140,8 +126,8 @@ public class ConsultorioController {
     /**
      * Consulta un consultorio existente de la propia organización del token.
      *
-     * <p>Un consultorio de otra organización responde {@code 404}, igual que un
-     * identificador inexistente: el mensaje de error no confirma que el recurso exista.</p>
+     * <p>Un consultorio de otra organización responde {@code 404}, igual que un identificador
+     * inexistente: el mensaje de error no confirma que el recurso exista.</p>
      *
      * @param id identificador del consultorio
      * @return 200 con el consultorio encontrado
@@ -166,9 +152,8 @@ public class ConsultorioController {
     /**
      * Reemplaza los tres campos editables de un consultorio existente.
      *
-     * <p>La organización no se toca aunque la columna viaje en el {@code UPDATE}:
-     * el request no la contiene y el mapper no la reasigna, porque mover un
-     * consultorio dejaría huérfanos a sus médicos y citas.</p>
+     * <p>La organización no se toca: el request no la contiene y el mapper no la reasigna, porque mover
+     * un consultorio dejaría huérfanos a sus médicos y citas.</p>
      *
      * @param id      identificador del consultorio
      * @param request datos de entrada validados
@@ -194,9 +179,8 @@ public class ConsultorioController {
     }
 
     /**
-     * Aplica la baja lógica de un consultorio. Es idempotente: repetir la
-     * operación sobre un consultorio ya inactivo sigue devolviendo 204. No existe
-     * borrado físico porque las claves foráneas de médicos y citas lo impedirían.
+     * Aplica la baja lógica de un consultorio. Es idempotente y no hay borrado físico, porque las
+     * claves foráneas de médicos y citas lo impedirían.
      *
      * @param id identificador del consultorio
      * @return 204 sin cuerpo
@@ -220,11 +204,11 @@ public class ConsultorioController {
     }
 
     /**
-     * Reactiva un consultorio dado de baja lógica. Es idempotente: activar un consultorio que
-     * ya está activo sigue devolviendo 204 y no duplica la fila.
+     * Reactiva un consultorio dado de baja lógica. Es idempotente: activar uno que ya está activo sigue
+     * devolviendo 204 y no duplica la fila.
      *
-     * <p>El caso típico es el consultorio que se dio de baja por una refacción: vuelve el
-     * mismo registro, con sus médicos y su historial, en lugar de un alta nueva.</p>
+     * <p>El caso típico es el consultorio dado de baja por una refacción: vuelve el mismo registro, con
+     * sus médicos y su historial, en lugar de un alta nueva.</p>
      *
      * @param id identificador del consultorio
      * @return 204 sin cuerpo

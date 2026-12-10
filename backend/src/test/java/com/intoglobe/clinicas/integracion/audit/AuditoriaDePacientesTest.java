@@ -32,6 +32,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
@@ -114,7 +115,8 @@ class AuditoriaDePacientesTest {
     void laConsultaEmiteUnEventoDeConsulta() {
         var organizacion = organizacionConId();
         var paciente = pacientePersistido(organizacion, NOMBRE);
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), organizacion.getId()))
+                .thenReturn(Optional.of(paciente));
 
         pacienteService.buscarPorId(paciente.getId(), actorDe(organizacion.getId()));
 
@@ -131,7 +133,8 @@ class AuditoriaDePacientesTest {
     void laEdicionEmiteUnEventoDeEdicion() {
         var organizacion = organizacionConId();
         var paciente = pacientePersistido(organizacion, NOMBRE);
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), organizacion.getId()))
+                .thenReturn(Optional.of(paciente));
         when(pacienteRepository.save(any(Paciente.class))).thenReturn(paciente);
 
         pacienteService.actualizar(paciente.getId(), actorDe(organizacion.getId()), requestConFicha());
@@ -149,7 +152,8 @@ class AuditoriaDePacientesTest {
     void laBajaEmiteUnEventoDeBaja() {
         var organizacion = organizacionConId();
         var paciente = pacientePersistido(organizacion, NOMBRE);
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), organizacion.getId()))
+                .thenReturn(Optional.of(paciente));
         when(pacienteRepository.save(any(Paciente.class))).thenReturn(paciente);
 
         pacienteService.desactivar(paciente.getId(), actorDe(organizacion.getId()));
@@ -168,7 +172,8 @@ class AuditoriaDePacientesTest {
         var organizacion = organizacionConId();
         var paciente = pacientePersistido(organizacion, NOMBRE);
         paciente.desactivar();
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), organizacion.getId()))
+                .thenReturn(Optional.of(paciente));
         when(pacienteRepository.save(any(Paciente.class))).thenReturn(paciente);
 
         pacienteService.activar(paciente.getId(), actorDe(organizacion.getId()));
@@ -226,9 +231,11 @@ class AuditoriaDePacientesTest {
     void elPacienteDeOtraOrganizacionNoEmiteEvento() {
         var organizacionAjena = organizacionConId();
         var paciente = pacientePersistido(organizacionAjena, NOMBRE);
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        var tenantDelToken = UUID.randomUUID();
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), tenantDelToken))
+                .thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> pacienteService.buscarPorId(paciente.getId(), actorDe(UUID.randomUUID())))
+        assertThatThrownBy(() -> pacienteService.buscarPorId(paciente.getId(), actorDe(tenantDelToken)))
                 .isInstanceOf(ResourceNotFoundException.class);
 
         assertThat(auditoria.eventos())
@@ -381,11 +388,16 @@ class AuditoriaDePacientesTest {
     /**
      * Organización con identidad simulada, sin reflexión.
      *
+     * <p>La simulación de {@code getId()} es {@code lenient} a propósito: el acotamiento por
+     * organización viaja en el {@code WHERE} de la consulta, así que las pruebas cuyo desenlace no
+     * depende de ese identificador no lo leen. Fallar por una simulación sin uso sería fallar por un
+     * motivo que la prueba no está midiendo.</p>
+     *
      * @return la organización con un id nuevo
      */
     private static Organizacion organizacionConId() {
         var organizacion = spy(new Organizacion("Clínica Demo", PlanTipo.CLINICA, null));
-        doReturn(UUID.randomUUID()).when(organizacion).getId();
+        lenient().doReturn(UUID.randomUUID()).when(organizacion).getId();
         return organizacion;
     }
 

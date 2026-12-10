@@ -115,7 +115,7 @@ class HorarioMedicoServiceTest {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
         var medico = medicoEn(organizacionConId(tenantId), medicoId);
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         asignarElPrincipal(medico, tenantId);
         when(horarioMedicoRepository.contarSolapamientos(medicoId, tenantId, LUNES, NUEVE, DIEZ, NINGUN_ID))
                 .thenReturn(0L);
@@ -151,7 +151,7 @@ class HorarioMedicoServiceTest {
     void crear_shouldThrowResourceNotFoundExceptionAndNotSave_whenMedicoMissing() {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.empty());
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.empty());
         var request = request(LUNES, NUEVE, DIEZ, DURACION_TREINTA);
 
         assertThatThrownBy(() -> horarioMedicoService.crear(adminDe(tenantId), medicoId, request))
@@ -170,7 +170,7 @@ class HorarioMedicoServiceTest {
         var tenantAjeno = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
         var medicoFixture = medicoEn(organizacionConId(tenantAjeno));
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medicoFixture));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantDelToken)).thenReturn(Optional.empty());
         var request = request(LUNES, NUEVE, DIEZ, DURACION_TREINTA);
 
         assertThatThrownBy(() -> horarioMedicoService.crear(adminDe(tenantDelToken), medicoId, request))
@@ -187,7 +187,7 @@ class HorarioMedicoServiceTest {
     void crear_shouldThrowResourceNotFoundExceptionBeforeRangeRule_whenBothFail() {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.empty());
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.empty());
         var request = request(LUNES, DIEZ, NUEVE, DURACION_TREINTA);
 
         assertThatThrownBy(() -> horarioMedicoService.crear(adminDe(tenantId), medicoId, request))
@@ -202,7 +202,7 @@ class HorarioMedicoServiceTest {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
         var medicoFixture = medicoEn(organizacionConId(tenantId));
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medicoFixture));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medicoFixture));
         when(horarioMedicoRepository.contarSolapamientos(any(UUID.class), any(UUID.class), anyShort(),
                 any(LocalTime.class), any(LocalTime.class), any(UUID.class))).thenReturn(1L);
         var request = request(LUNES, NUEVE, DIEZ, DURACION_TREINTA);
@@ -227,7 +227,7 @@ class HorarioMedicoServiceTest {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
         var medicoFixture = medicoEn(organizacionConId(tenantId));
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medicoFixture));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medicoFixture));
         var request = request(LUNES, DIEZ, NUEVE, DURACION_TREINTA);
 
         assertThatThrownBy(() -> horarioMedicoService.crear(adminDe(tenantId), medicoId, request))
@@ -245,7 +245,7 @@ class HorarioMedicoServiceTest {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
         var medicoFixture = medicoEn(organizacionConId(tenantId));
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medicoFixture));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medicoFixture));
         var request = request(LUNES, NUEVE, NUEVE, DURACION_TREINTA);
 
         assertThatThrownBy(() -> horarioMedicoService.crear(adminDe(tenantId), medicoId, request))
@@ -260,7 +260,7 @@ class HorarioMedicoServiceTest {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
         var medicoFixture = medicoEn(organizacionConId(tenantId));
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medicoFixture));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medicoFixture));
         var request = request(LUNES, NUEVE, DIEZ, veinticinco);
 
         assertThatThrownBy(() -> horarioMedicoService.crear(adminDe(tenantId), medicoId, request))
@@ -278,7 +278,7 @@ class HorarioMedicoServiceTest {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
         var medicoFixture = medicoEn(organizacionConId(tenantId));
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medicoFixture));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medicoFixture));
         var request = request(LUNES, NUEVE, DIEZ, cero);
 
         assertThatThrownBy(() -> horarioMedicoService.crear(adminDe(tenantId), medicoId, request))
@@ -296,7 +296,7 @@ class HorarioMedicoServiceTest {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
         var medicoFixture = medicoEn(organizacionConId(tenantId));
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medicoFixture));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medicoFixture));
         var request = request(LUNES, DIEZ, NUEVE, veinticinco);
 
         assertThatThrownBy(() -> horarioMedicoService.crear(adminDe(tenantId), medicoId, request))
@@ -310,7 +310,7 @@ class HorarioMedicoServiceTest {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
         var medico = medicoEn(organizacionConId(tenantId), medicoId);
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         asignarElPrincipal(medico, tenantId);
         when(horarioMedicoRepository.contarSolapamientos(medicoId, tenantId, LUNES, DIEZ, ONCE, NINGUN_ID))
                 .thenReturn(0L);
@@ -330,7 +330,7 @@ class HorarioMedicoServiceTest {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
         var medico = medicoEn(organizacionConId(tenantId), medicoId);
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         asignarElPrincipal(medico, tenantId);
         when(horarioMedicoRepository.contarSolapamientos(medicoId, tenantId, LUNES, NUEVE, DIEZ, NINGUN_ID))
                 .thenReturn(0L);
@@ -351,7 +351,7 @@ class HorarioMedicoServiceTest {
         var medicoPropio = UUID.randomUUID();
         var medicoAjeno = UUID.randomUUID();
         var medicoFixture = medicoEn(organizacionConId(tenantId));
-        when(medicoRepository.findById(medicoAjeno)).thenReturn(Optional.of(medicoFixture));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoAjeno, tenantId)).thenReturn(Optional.of(medicoFixture));
         var request = request(LUNES, NUEVE, DIEZ, DURACION_TREINTA);
 
         assertThatThrownBy(() -> horarioMedicoService.crear(medicoDe(tenantId, medicoPropio), medicoAjeno, request))
@@ -369,7 +369,7 @@ class HorarioMedicoServiceTest {
         var medico = medicoEn(organizacionConId(tenantId), medicoId);
         var horario = horarioConId(medico, LUNES, NUEVE, DIEZ, DURACION_TREINTA);
         var id = horario.getId();
-        when(horarioMedicoRepository.findById(id)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.of(horario));
 
         var respuesta = horarioMedicoService.buscarPorId(adminDe(tenantId), id);
 
@@ -386,7 +386,7 @@ class HorarioMedicoServiceTest {
     void buscarPorId_shouldThrowResourceNotFoundException_whenHorarioMissing() {
         var tenantId = UUID.randomUUID();
         var id = UUID.randomUUID();
-        when(horarioMedicoRepository.findById(id)).thenReturn(Optional.empty());
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> horarioMedicoService.buscarPorId(adminDe(tenantId), id))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -402,7 +402,7 @@ class HorarioMedicoServiceTest {
         var horario = horarioConId(medicoEn(organizacionConId(tenantAjeno)), LUNES, NUEVE, DIEZ,
                 DURACION_TREINTA);
         var id = horario.getId();
-        when(horarioMedicoRepository.findById(id)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantDelToken)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> horarioMedicoService.buscarPorId(adminDe(tenantDelToken), id))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -418,7 +418,7 @@ class HorarioMedicoServiceTest {
         var horario = horarioConId(medicoEn(organizacionConId(tenantId), medicoId), LUNES, NUEVE, DIEZ,
                 DURACION_TREINTA);
         var id = horario.getId();
-        when(horarioMedicoRepository.findById(id)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.of(horario));
 
         var respuesta = horarioMedicoService.buscarPorId(medicoDe(tenantId, medicoId), id);
 
@@ -434,7 +434,7 @@ class HorarioMedicoServiceTest {
         var horario = horarioConId(medicoEn(organizacionConId(tenantId), UUID.randomUUID()), LUNES, NUEVE,
                 DIEZ, DURACION_TREINTA);
         var id = horario.getId();
-        when(horarioMedicoRepository.findById(id)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.of(horario));
 
         assertThatThrownBy(() -> horarioMedicoService.buscarPorId(medicoDe(tenantId, medicoPropio), id))
                 .isInstanceOf(AccessDeniedException.class);
@@ -447,7 +447,7 @@ class HorarioMedicoServiceTest {
         var horario = horarioConId(medicoEn(organizacionConId(tenantId), UUID.randomUUID()), LUNES, NUEVE,
                 DIEZ, DURACION_TREINTA);
         var id = horario.getId();
-        when(horarioMedicoRepository.findById(id)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.of(horario));
 
         assertThatThrownBy(() -> horarioMedicoService.buscarPorId(medicoDe(tenantId, null), id))
                 .isInstanceOf(AccessDeniedException.class);
@@ -461,7 +461,7 @@ class HorarioMedicoServiceTest {
         var medico = medicoEn(organizacionConId(tenantId), medicoId);
         var lunes = horarioConId(medico, LUNES, NUEVE, DIEZ, DURACION_TREINTA);
         var martes = horarioConId(medico, MARTES, ONCE, DOCE, DURACION_TREINTA);
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(horarioMedicoRepository.listarPorMedico(medicoId, tenantId)).thenReturn(List.of(lunes, martes));
 
         var respuestas = horarioMedicoService.listarPorMedico(adminDe(tenantId), medicoId);
@@ -479,7 +479,7 @@ class HorarioMedicoServiceTest {
     void listarPorMedico_shouldThrowResourceNotFoundExceptionAndNotQuery_whenMedicoMissing() {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.empty());
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> horarioMedicoService.listarPorMedico(adminDe(tenantId), medicoId))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -494,7 +494,7 @@ class HorarioMedicoServiceTest {
         var tenantDelToken = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
         var medicoFixture = medicoEn(organizacionConId(UUID.randomUUID()));
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medicoFixture));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantDelToken)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> horarioMedicoService.listarPorMedico(adminDe(tenantDelToken), medicoId))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -510,7 +510,7 @@ class HorarioMedicoServiceTest {
         var medicoPropio = UUID.randomUUID();
         var medicoAjeno = UUID.randomUUID();
         var medicoFixture = medicoEn(organizacionConId(tenantId));
-        when(medicoRepository.findById(medicoAjeno)).thenReturn(Optional.of(medicoFixture));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoAjeno, tenantId)).thenReturn(Optional.of(medicoFixture));
 
         assertThatThrownBy(() -> horarioMedicoService.listarPorMedico(medicoDe(tenantId, medicoPropio), medicoAjeno))
                 .isInstanceOf(AccessDeniedException.class);
@@ -523,7 +523,8 @@ class HorarioMedicoServiceTest {
         var tenantDelToken = UUID.randomUUID();
         var medicoAjeno = UUID.randomUUID();
         var medicoFixture = medicoEn(organizacionConId(UUID.randomUUID()));
-        when(medicoRepository.findById(medicoAjeno)).thenReturn(Optional.of(medicoFixture));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoAjeno, tenantDelToken))
+                .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> horarioMedicoService.listarPorMedico(
                 medicoDe(tenantDelToken, UUID.randomUUID()), medicoAjeno))
@@ -540,7 +541,7 @@ class HorarioMedicoServiceTest {
         var medico = medicoEn(organizacionConId(tenantId), medicoId);
         var horario = horarioConId(medico, LUNES, NUEVE, DIEZ, DURACION_TREINTA);
         var idOriginal = horario.getId();
-        when(horarioMedicoRepository.findById(idOriginal)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(idOriginal, tenantId)).thenReturn(Optional.of(horario));
         when(horarioMedicoRepository.contarSolapamientos(medicoId, tenantId, MARTES, ONCE, DOCE, idOriginal))
                 .thenReturn(0L);
         when(horarioMedicoRepository.save(any(HorarioMedico.class)))
@@ -571,7 +572,7 @@ class HorarioMedicoServiceTest {
         var medico = medicoEn(organizacionConId(tenantId), medicoId);
         var horario = horarioConId(medico, LUNES, NUEVE, DIEZ, DURACION_TREINTA);
         var idPropio = horario.getId();
-        when(horarioMedicoRepository.findById(idPropio)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(idPropio, tenantId)).thenReturn(Optional.of(horario));
         when(horarioMedicoRepository.contarSolapamientos(any(UUID.class), any(UUID.class), anyShort(),
                 any(LocalTime.class), any(LocalTime.class), any(UUID.class))).thenReturn(0L);
         when(horarioMedicoRepository.save(any(HorarioMedico.class)))
@@ -593,7 +594,7 @@ class HorarioMedicoServiceTest {
         var medico = medicoEn(organizacionConId(tenantId), medicoId);
         var horario = horarioConId(medico, LUNES, NUEVE, DIEZ, DURACION_TREINTA);
         var idPropio = horario.getId();
-        when(horarioMedicoRepository.findById(idPropio)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(idPropio, tenantId)).thenReturn(Optional.of(horario));
         when(horarioMedicoRepository.contarSolapamientos(any(UUID.class), any(UUID.class), anyShort(),
                 any(LocalTime.class), any(LocalTime.class), any(UUID.class))).thenReturn(0L);
         when(horarioMedicoRepository.save(any(HorarioMedico.class)))
@@ -612,7 +613,7 @@ class HorarioMedicoServiceTest {
     void actualizar_shouldThrowResourceNotFoundException_whenHorarioMissing() {
         var tenantId = UUID.randomUUID();
         var id = UUID.randomUUID();
-        when(horarioMedicoRepository.findById(id)).thenReturn(Optional.empty());
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.empty());
         var request = request(LUNES, NUEVE, DIEZ, DURACION_TREINTA);
 
         assertThatThrownBy(() -> horarioMedicoService.actualizar(adminDe(tenantId), id, request))
@@ -629,7 +630,7 @@ class HorarioMedicoServiceTest {
         var horario = horarioConId(medicoEn(organizacionConId(UUID.randomUUID())), LUNES, NUEVE, DIEZ,
                 DURACION_TREINTA);
         var id = horario.getId();
-        when(horarioMedicoRepository.findById(id)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantDelToken)).thenReturn(Optional.empty());
         var request = request(MARTES, ONCE, DOCE, DURACION_TREINTA);
 
         assertThatThrownBy(() -> horarioMedicoService.actualizar(adminDe(tenantDelToken), id, request))
@@ -647,7 +648,7 @@ class HorarioMedicoServiceTest {
         var horario = horarioConId(medicoEn(organizacionConId(tenantId), UUID.randomUUID()), LUNES, NUEVE, DIEZ,
                 DURACION_TREINTA);
         var id = horario.getId();
-        when(horarioMedicoRepository.findById(id)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.of(horario));
         var request = request(MARTES, ONCE, DOCE, DURACION_TREINTA);
 
         assertThatThrownBy(() -> horarioMedicoService.actualizar(medicoDe(tenantId, medicoPropio), id, request))
@@ -665,7 +666,7 @@ class HorarioMedicoServiceTest {
         var medico = medicoEn(organizacionConId(tenantId), medicoId);
         var horario = horarioConId(medico, LUNES, NUEVE, DIEZ, DURACION_TREINTA);
         var idOriginal = horario.getId();
-        when(horarioMedicoRepository.findById(idOriginal)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(idOriginal, tenantId)).thenReturn(Optional.of(horario));
         when(horarioMedicoRepository.contarSolapamientos(any(UUID.class), any(UUID.class), anyShort(),
                 any(LocalTime.class), any(LocalTime.class), any(UUID.class))).thenReturn(1L);
         var request = request(LUNES, NUEVE, ONCE, DURACION_TREINTA);
@@ -682,7 +683,7 @@ class HorarioMedicoServiceTest {
         var tenantId = UUID.randomUUID();
         var horario = horarioConId(medicoEn(organizacionConId(tenantId)), LUNES, NUEVE, DIEZ, DURACION_TREINTA);
         var idOriginal = horario.getId();
-        when(horarioMedicoRepository.findById(idOriginal)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(idOriginal, tenantId)).thenReturn(Optional.of(horario));
         var request = request(LUNES, NUEVE, ONCE, (short) 25);
 
         assertThatThrownBy(() -> horarioMedicoService.actualizar(adminDe(tenantId), idOriginal, request))
@@ -699,7 +700,7 @@ class HorarioMedicoServiceTest {
         var tenantId = UUID.randomUUID();
         var horario = horarioConId(medicoEn(organizacionConId(tenantId)), LUNES, NUEVE, DIEZ, DURACION_TREINTA);
         var id = horario.getId();
-        when(horarioMedicoRepository.findById(id)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.of(horario));
 
         horarioMedicoService.eliminar(adminDe(tenantId), id);
 
@@ -714,7 +715,7 @@ class HorarioMedicoServiceTest {
         var horario = horarioConId(medicoEn(organizacionConId(tenantId), medicoId), LUNES, NUEVE, DIEZ,
                 DURACION_TREINTA);
         var id = horario.getId();
-        when(horarioMedicoRepository.findById(id)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.of(horario));
 
         horarioMedicoService.eliminar(medicoDe(tenantId, medicoId), id);
 
@@ -726,7 +727,7 @@ class HorarioMedicoServiceTest {
     void eliminar_shouldThrowResourceNotFoundException_whenHorarioMissing() {
         var tenantId = UUID.randomUUID();
         var id = UUID.randomUUID();
-        when(horarioMedicoRepository.findById(id)).thenReturn(Optional.empty());
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> horarioMedicoService.eliminar(adminDe(tenantId), id))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -742,7 +743,7 @@ class HorarioMedicoServiceTest {
         var horario = horarioConId(medicoEn(organizacionConId(UUID.randomUUID())), LUNES, NUEVE, DIEZ,
                 DURACION_TREINTA);
         var id = horario.getId();
-        when(horarioMedicoRepository.findById(id)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantDelToken)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> horarioMedicoService.eliminar(adminDe(tenantDelToken), id))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -758,7 +759,7 @@ class HorarioMedicoServiceTest {
         var horario = horarioConId(medicoEn(organizacionConId(tenantId), UUID.randomUUID()), LUNES, NUEVE, DIEZ,
                 DURACION_TREINTA);
         var id = horario.getId();
-        when(horarioMedicoRepository.findById(id)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.of(horario));
 
         assertThatThrownBy(() -> horarioMedicoService.eliminar(medicoDe(tenantId, medicoPropio), id))
                 .isInstanceOf(AccessDeniedException.class);
@@ -774,7 +775,7 @@ class HorarioMedicoServiceTest {
         var solicitado = consultorioConId(medico.getOrganizacion(), "Consultorio Norte");
         var consultorioId = solicitado.getId();
         var asignacion = new MedicoConsultorio(medico, solicitado, medico.getOrganizacion());
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(consultorioRepository.buscarPorIdYOrganizacion(consultorioId, tenantId))
                 .thenReturn(Optional.of(solicitado));
         when(medicoConsultorioRepository.buscarAsignacion(medicoId, consultorioId, tenantId))
@@ -804,7 +805,7 @@ class HorarioMedicoServiceTest {
         var medico = medicoEn(organizacionConId(tenantId), medicoId);
         var noAsignado = consultorioConId(medico.getOrganizacion(), "Consultorio Norte");
         var consultorioId = noAsignado.getId();
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(consultorioRepository.buscarPorIdYOrganizacion(consultorioId, tenantId))
                 .thenReturn(Optional.of(noAsignado));
         when(medicoConsultorioRepository.buscarAsignacion(medicoId, consultorioId, tenantId))
@@ -828,7 +829,7 @@ class HorarioMedicoServiceTest {
         var medicoId = UUID.randomUUID();
         var medico = medicoEn(organizacionConId(tenantId), medicoId);
         var idDelPrincipal = medico.getConsultorio().getId();
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(medicoConsultorioRepository.buscarAsignacion(medicoId, idDelPrincipal, tenantId))
                 .thenReturn(Optional.empty());
         when(horarioMedicoRepository.contarSolapamientos(medicoId, tenantId, LUNES, NUEVE, DIEZ, NINGUN_ID))
@@ -850,7 +851,7 @@ class HorarioMedicoServiceTest {
         // fixture no necesita la identidad simulada.
         var medico = medicoEn(organizacionConId(tenantId));
         var consultorioId = UUID.randomUUID();
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(consultorioRepository.buscarPorIdYOrganizacion(consultorioId, tenantId))
                 .thenReturn(Optional.empty());
         when(horarioMedicoRepository.contarSolapamientos(medicoId, tenantId, LUNES, NUEVE, DIEZ, NINGUN_ID))
@@ -873,7 +874,7 @@ class HorarioMedicoServiceTest {
         var secundario = consultorioConId(medico.getOrganizacion(), "Consultorio Norte");
         var horario = horarioConId(medico, secundario, LUNES, NUEVE, DIEZ, DURACION_TREINTA);
         var idOriginal = horario.getId();
-        when(horarioMedicoRepository.findById(idOriginal)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(idOriginal, tenantId)).thenReturn(Optional.of(horario));
         when(horarioMedicoRepository.contarSolapamientos(any(UUID.class), any(UUID.class), anyShort(),
                 any(LocalTime.class), any(LocalTime.class), any(UUID.class))).thenReturn(0L);
         when(horarioMedicoRepository.save(any(HorarioMedico.class)))
@@ -900,7 +901,7 @@ class HorarioMedicoServiceTest {
         var horario = horarioConId(medico, principal, LUNES, NUEVE, DIEZ, DURACION_TREINTA);
         var idOriginal = horario.getId();
         var asignacion = new MedicoConsultorio(medico, secundario, medico.getOrganizacion());
-        when(horarioMedicoRepository.findById(idOriginal)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(idOriginal, tenantId)).thenReturn(Optional.of(horario));
         when(consultorioRepository.buscarPorIdYOrganizacion(consultorioId, tenantId))
                 .thenReturn(Optional.of(secundario));
         when(medicoConsultorioRepository.buscarAsignacion(medicoId, consultorioId, tenantId))
@@ -930,7 +931,7 @@ class HorarioMedicoServiceTest {
         var consultorioId = noAsignado.getId();
         var horario = horarioConId(medico, principal, LUNES, NUEVE, DIEZ, DURACION_TREINTA);
         var idOriginal = horario.getId();
-        when(horarioMedicoRepository.findById(idOriginal)).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(idOriginal, tenantId)).thenReturn(Optional.of(horario));
         when(consultorioRepository.buscarPorIdYOrganizacion(consultorioId, tenantId))
                 .thenReturn(Optional.of(noAsignado));
         when(medicoConsultorioRepository.buscarAsignacion(medicoId, consultorioId, tenantId))
@@ -953,7 +954,7 @@ class HorarioMedicoServiceTest {
         var medicoId = UUID.randomUUID();
         var medico = medicoEn(organizacionConId(tenantId));
         medico.desactivar();
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         var request = request(LUNES, NUEVE, DIEZ, DURACION_TREINTA);
 
         assertThatThrownBy(() -> horarioMedicoService.crear(adminDe(tenantId), medicoId, request))
@@ -971,7 +972,7 @@ class HorarioMedicoServiceTest {
         var medicoId = UUID.randomUUID();
         var medico = medicoEn(organizacionConId(tenantId));
         medico.getConsultorio().desactivar();
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(horarioMedicoRepository.contarSolapamientos(any(UUID.class), any(UUID.class), anyShort(),
                 any(LocalTime.class), any(LocalTime.class), any(UUID.class))).thenReturn(0L);
         var request = request(LUNES, NUEVE, DIEZ, DURACION_TREINTA);
@@ -989,7 +990,7 @@ class HorarioMedicoServiceTest {
         var medicoId = UUID.randomUUID();
         var medico = medicoEn(organizacionConId(tenantId), medicoId);
         var norte = consultorioConId(medico.getOrganizacion(), "Consultorio Norte");
-        when(medicoRepository.findById(medicoId)).thenReturn(Optional.of(medico));
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
         when(consultorioRepository.buscarPorIdYOrganizacion(norte.getId(), tenantId))
                 .thenReturn(Optional.of(norte));
         var asignacionAlNorte = new MedicoConsultorio(medico, norte, medico.getOrganizacion());
@@ -1015,7 +1016,7 @@ class HorarioMedicoServiceTest {
         var medico = medicoEn(organizacionConId(tenantId), UUID.randomUUID());
         var horario = horarioConId(medico, LUNES, NUEVE, DIEZ, DURACION_TREINTA);
         medico.desactivar();
-        when(horarioMedicoRepository.findById(horario.getId())).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(horario.getId(), tenantId)).thenReturn(Optional.of(horario));
         var request = request(LUNES, NUEVE, ONCE, DURACION_TREINTA);
 
         assertThatThrownBy(() -> horarioMedicoService.actualizar(adminDe(tenantId), horario.getId(), request))
@@ -1035,7 +1036,7 @@ class HorarioMedicoServiceTest {
         var norte = consultorioConId(medico.getOrganizacion(), "Consultorio Norte");
         norte.desactivar();
         var horario = horarioConId(medico, LUNES, NUEVE, DIEZ, DURACION_TREINTA);
-        when(horarioMedicoRepository.findById(horario.getId())).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(horario.getId(), tenantId)).thenReturn(Optional.of(horario));
         when(consultorioRepository.buscarPorIdYOrganizacion(norte.getId(), tenantId))
                 .thenReturn(Optional.of(norte));
         when(horarioMedicoRepository.contarSolapamientos(any(UUID.class), any(UUID.class), anyShort(),
@@ -1058,11 +1059,39 @@ class HorarioMedicoServiceTest {
         var medico = medicoEn(organizacionConId(tenantId), UUID.randomUUID());
         var horario = horarioConId(medico, LUNES, NUEVE, DIEZ, DURACION_TREINTA);
         medico.desactivar();
-        when(horarioMedicoRepository.findById(horario.getId())).thenReturn(Optional.of(horario));
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(horario.getId(), tenantId)).thenReturn(Optional.of(horario));
 
         horarioMedicoService.eliminar(adminDe(tenantId), horario.getId());
 
         verify(horarioMedicoRepository).delete(horario);
+    }
+
+    @Test
+    @DisplayName("buscarPorId resuelve el bloque con el tenant del token, sin comparar la organización")
+    void buscarPorId_shouldResolveTheBlockWithTheTenantOfTheToken() {
+        var tenantId = UUID.randomUUID();
+        var id = UUID.randomUUID();
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> horarioMedicoService.buscarPorId(adminDe(tenantId), id))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        verify(horarioMedicoRepository).buscarPorIdYOrganizacion(id, tenantId);
+        verify(horarioMedicoRepository, never()).findById(any(UUID.class));
+    }
+
+    @Test
+    @DisplayName("listarPorMedico resuelve al médico con el tenant del token, sin comparar la organización")
+    void listarPorMedico_shouldResolveTheMedicoWithTheTenantOfTheToken() {
+        var tenantId = UUID.randomUUID();
+        var medicoId = UUID.randomUUID();
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> horarioMedicoService.listarPorMedico(adminDe(tenantId), medicoId))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        verify(medicoRepository).buscarPorIdYOrganizacion(medicoId, tenantId);
+        verify(medicoRepository, never()).findById(any(UUID.class));
     }
 
     /**
@@ -1123,12 +1152,18 @@ class HorarioMedicoServiceTest {
      * Organización con identidad simulada mediante un espía: es el tenant contra el que el
      * servicio compara la organización del médico.
      *
+     * <p>La simulación de {@code getId()} es {@code lenient} a propósito: el servicio ya no lee
+     * la organización de la fila para compararla con el tenant —el filtro viaja en el
+     * {@code WHERE} de la consulta—, así que en las pruebas cuyo desenlace no depende de ese
+     * identificador la simulación queda sin uso. Fallar por eso sería fallar por un motivo que
+     * la prueba no está midiendo.</p>
+     *
      * @param organizacionId identificador que devolverá {@code getId()}
      * @return la organización espía
      */
     private static Organizacion organizacionConId(UUID organizacionId) {
         var organizacion = spy(new Organizacion("Clínica Demo", PlanTipo.CLINICA, null));
-        doReturn(organizacionId).when(organizacion).getId();
+        lenient().doReturn(organizacionId).when(organizacion).getId();
         return organizacion;
     }
 

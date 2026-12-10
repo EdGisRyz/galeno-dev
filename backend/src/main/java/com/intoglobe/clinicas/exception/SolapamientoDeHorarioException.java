@@ -5,21 +5,14 @@ import java.time.LocalTime;
 import com.intoglobe.clinicas.model.DiasDeLaSemana;
 
 /**
- * Excepción de negocio para un bloque de disponibilidad que se solapa con otro del mismo
- * médico y día.
+ * Excepción de negocio para un bloque de disponibilidad que se solapa con otro del mismo médico y día.
  *
- * <p>Materializa una <b>regla de negocio</b> que depende del estado de la base —compara
- * el bloque enviado con los ya agendados—, así que no es expresable con anotaciones del
- * DTO. El schema de V1 <em>no</em> declara ninguna restricción de exclusión sobre
- * {@code horario_medico}, de modo que la comprobación es de aplicación y la hace el
- * service consultando {@code HorarioMedicoRepository#contarSolapamientos} antes de
- * guardar, con intervalo semiabierto: dos bloques contiguos (09:00-10:00 y 10:00-11:00)
- * <em>no</em> se solapan y son válidos.</p>
- *
- * <p>La excepción representa la regla, no el protocolo: el service la lanza sin saber
- * nada de HTTP, y el {@code GlobalExceptionHandler} la traduce a un 400. El mensaje es en
- * español y solo repite el día —con la convención {@code 0=Domingo .. 6=Sábado}— y las
- * horas enviadas por el cliente; nunca expone qué bloque existente produjo el conflicto.</p>
+ * <p>La regla depende del estado de la base —compara el bloque enviado con los ya agendados—, así que no es
+ * expresable con anotaciones del DTO. El esquema no declara ninguna restricción de exclusión sobre
+ * {@code horario_medico} —la V5 la deja pendiente porque H2 no soporta {@code EXCLUDE USING gist}—, de modo que la
+ * comprobación la hace el service antes de guardar, con intervalo semiabierto: dos bloques contiguos (09:00-10:00 y
+ * 10:00-11:00) <em>no</em> se solapan y son válidos. El mensaje nunca expone qué bloque existente produjo el
+ * conflicto.</p>
  */
 public class SolapamientoDeHorarioException extends RuntimeException {
 

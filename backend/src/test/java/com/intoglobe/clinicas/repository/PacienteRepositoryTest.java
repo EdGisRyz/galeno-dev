@@ -359,6 +359,37 @@ class PacienteRepositoryTest {
                 .isFalse();
     }
 
+    @Test
+    @DisplayName("buscarPorIdYOrganizacion solo devuelve el paciente de la organización pedida")
+    void buscarPorIdYOrganizacion_shouldReturnOnlyTheScopedPaciente() {
+        var propia = persistirOrganizacion("Clínica Propia");
+        var ajena = persistirOrganizacion("Clínica Ajena");
+        var pacientePropio = new Paciente(propia, "Paciente Propio", null, null, null, null, null);
+        entityManager.persist(pacientePropio);
+        var pacienteAjeno = new Paciente(ajena, "Paciente Ajeno", null, null, null, null, null);
+        entityManager.persist(pacienteAjeno);
+        entityManager.flush();
+        UUID propioId = pacientePropio.getId();
+        UUID ajenoId = pacienteAjeno.getId();
+        UUID propiaId = propia.getId();
+        UUID ajenaId = ajena.getId();
+        entityManager.clear();
+
+        var encontrado = pacienteRepository.buscarPorIdYOrganizacion(propioId, propiaId);
+
+        assertThat(encontrado)
+                .as("el paciente de la propia organización debe encontrarse")
+                .isPresent();
+        assertThat(encontrado.orElseThrow().getId()).isEqualTo(propioId);
+        assertThat(pacienteRepository.buscarPorIdYOrganizacion(ajenoId, propiaId))
+                .as("un paciente de otra organización no puede encontrarse desde este tenant (IDOR)")
+                .isEmpty();
+        assertThat(pacienteRepository.buscarPorIdYOrganizacion(ajenoId, ajenaId)).isPresent();
+        assertThat(pacienteRepository.buscarPorIdYOrganizacion(UUID.randomUUID(), propiaId))
+                .as("un identificador inexistente da el mismo vacío que el de otra organización")
+                .isEmpty();
+    }
+
     /**
      * Persiste y hace flush de una organización para que tenga identidad antes de
      * asociarle pacientes.

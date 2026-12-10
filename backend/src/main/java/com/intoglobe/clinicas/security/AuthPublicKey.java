@@ -12,38 +12,25 @@ import org.springframework.core.env.Environment;
 import org.springframework.util.StringUtils;
 
 /**
- * Carga la clave pública RSA con la que se validan los tokens del AuthService de
- * InToGlobe (R8.2: el backend solo valida, nunca firma).
+ * Carga la clave pública RSA con la que se validan los tokens del AuthService: el backend solo
+ * valida, nunca firma (ADR-008).
  *
- * <p><strong>Dos formas del mismo valor (H14).</strong> La plataforma entrega la clave en
- * <em>PEM</em> ({@code -----BEGIN PUBLIC KEY----- ... -----END PUBLIC KEY-----}), mientras que el
- * formato documentado hasta ahora era el <em>Base64 del DER SubjectPublicKeyInfo (SPKI)</em> en una
- * sola línea. Las dos se aceptan y producen la misma clave:</p>
- * <ul>
- *   <li><strong>PEM</strong>, con saltos de línea reales, con los saltos escapados como {@code \n}
- *       —la forma en que llega por chat o por una variable de entorno— o con espacios e
- *       indentación. El cuerpo se decodifica a DER SPKI, que es justo lo que va entre las dos
- *       líneas de un PEM de clave pública.</li>
- *   <li><strong>Base64 DER (SPKI)</strong> en una línea, con o sin saltos de línea intercalados.</li>
- * </ul>
+ * <p><strong>Dos formas del mismo valor.</strong> La plataforma entrega la clave en <em>PEM</em> y el
+ * formato documentado antes era el Base64 del DER SubjectPublicKeyInfo en una línea; las dos se
+ * aceptan porque las dos producen la misma clave, sin obligar al operador a convertirla (ADR-009).
+ * <strong>Nunca PKCS#1, OpenSSH ni un certificado</strong>: no son Base64 DER SPKI y se rechazan con
+ * el mensaje de configuración inválida en vez de adivinar el formato. <strong>Una clave privada tiene
+ * mensaje propio</strong>, porque el archivo que se genera primero es el privado y pegarlo por error
+ * es el accidente probable: el arranque fallido tiene que decir qué pasó.</p>
  *
- * <p><strong>Nunca PKCS#1, OpenSSH ni un certificado.</strong> Un PEM con
- * {@code -----BEGIN RSA PUBLIC KEY-----} o un {@code -----BEGIN CERTIFICATE-----} no son Base64 DER
- * SPKI y se rechazan con el mensaje de configuración inválida, en vez de intentar adivinar el
- * formato. <strong>Una clave privada se rechaza con un mensaje propio</strong>: el archivo que se
- * genera primero es el privado, así que pegarlo por error es el accidente probable, y el arranque
- * fallido tiene que decir qué pasó en vez de «formato inválido».</p>
- *
- * <p>Si el decodificador cambia de fuente —por ejemplo si el AuthService publica un
- * JWKS—, se reemplaza esta clase y no la validación ni el mapeo de claims (supuesto de
- * trabajo de sección 5.6).</p>
+ * <p>Si la fuente cambia —por ejemplo un JWKS del AuthService—, se reemplaza esta clase y no la
+ * validación ni el mapeo de claims (ADR-016).</p>
  */
 public final class AuthPublicKey {
 
     /**
-     * Mensaje único de configuración inválida: nombra la propiedad y la variable de
-     * entorno para que el arranque fallido diga exactamente qué falta, y enumera las dos
-     * formas admitidas para que el error sea accionable.
+     * Mensaje único de configuración inválida: nombra la propiedad y la variable de entorno, y
+     * enumera las dos formas admitidas para que el arranque fallido sea accionable.
      */
     static final String MENSAJE_CLAVE_INVALIDA =
             "Configuración de seguridad inválida: se requiere la clave pública RSA del AuthService en la "
@@ -52,8 +39,8 @@ public final class AuthPublicKey {
             + "sola línea";
 
     /**
-     * Mensaje propio de una clave privada: no es un formato que se pueda corregir recortando
-     * texto, es el archivo equivocado, y el backend nunca guarda ni usa la mitad privada.
+     * Mensaje propio de una clave privada: no es un formato que se corrija recortando texto, es el
+     * archivo equivocado, y el backend nunca guarda ni usa la mitad privada.
      */
     static final String MENSAJE_CLAVE_PRIVADA =
             "Configuración de seguridad inválida: auth.public.key (AUTH_PUBLIC_KEY) contiene una clave "
@@ -89,12 +76,12 @@ public final class AuthPublicKey {
     }
 
     /**
-     * Lee una propiedad de configuración tratando como ausente cualquier valor que no se
-     * pueda resolver.
+     * Lee una propiedad tratando como ausente cualquier valor que no se pueda resolver: un
+     * placeholder sin sustituir no debe llegar al decodificador de Base64.
      *
      * @param entorno   entorno de la aplicación
      * @param propiedad nombre de la propiedad
-     * @return el valor configurado o {@code null} si falta o tiene un placeholder sin resolver
+     * @return el valor configurado o {@code null} si falta o no se puede resolver
      */
     static String valorConfigurado(Environment entorno, String propiedad) {
         try {
@@ -109,21 +96,17 @@ public final class AuthPublicKey {
      *
      * @param entorno entorno de la aplicación
      * @return clave pública RSA lista para verificar firmas
-     * @throws IllegalStateException si la propiedad falta, está en blanco, contiene una clave
-     *                               privada o no es una clave pública RSA en PEM ni en Base64 DER
-     *                               (SPKI)
+     * @throws IllegalStateException si la propiedad falta, está en blanco, contiene una clave privada
+     *                               o no es una clave pública RSA en PEM ni en Base64 DER (SPKI)
      */
     public static RSAPublicKey desdeEntorno(Environment entorno) {
         return desdeBase64(valorConfigurado(entorno, PROPIEDAD));
     }
 
     /**
-     * Convierte el valor configurado —tal como se pega— en la clave pública RSA.
-     *
-     * <p>El nombre conserva a su llamador original ({@code JwtAuthenticationFilter} y las pruebas de
-     * seguridad) y el valor que recibe ya no es solo Base64 DER: es el contenido completo de
-     * {@code auth.public.key}, en PEM o en Base64 DER. Por eso aquí se normaliza antes de decodificar
-     * en vez de exigir una sola forma al operador.</p>
+     * Convierte el valor configurado —tal como se pega— en la clave pública RSA. El nombre conserva
+     * a su llamador original, aunque el valor ya no sea solo Base64 DER: por eso se normaliza aquí
+     * en vez de exigir una sola forma al operador.
      *
      * @param valor contenido de {@code auth.public.key}: PEM o Base64 DER (SPKI) en una línea
      * @return clave pública RSA
@@ -152,12 +135,9 @@ public final class AuthPublicKey {
     }
 
     /**
-     * Deshace los escapes que arrastra un valor copiado de un chat o de un archivo de entorno.
-     *
-     * <p>Solo se sustituyen los escapes {@code \r\n}, {@code \n} y {@code \r}: el alfabeto Base64 y
-     * las cabeceras PEM no contienen la barra invertida, así que la sustitución no puede romper un
-     * valor válido. Los espacios y las tabulaciones no se tocan aquí; los quita
-     * {@link #cuerpoBase64(String)}.</p>
+     * Deshace los escapes que arrastra un valor copiado de un chat o de un archivo de entorno. Solo
+     * {@code \r\n}, {@code \n} y {@code \r}: el alfabeto Base64 y las cabeceras PEM no contienen
+     * la barra invertida, así que la sustitución no puede romper un valor válido.
      *
      * @param valor valor configurado, posiblemente con saltos escapados o {@code null}
      * @return el valor con saltos de línea reales, o {@code null} si llegó {@code null}
@@ -173,11 +153,9 @@ public final class AuthPublicKey {
     }
 
     /**
-     * Indica si el valor es una clave privada en PEM.
-     *
-     * <p>Se mira el texto, no el contenido decodificado, a propósito: así el rechazo funciona
-     * incluso con un cuerpo corrupto o truncado, y el mensaje delata el error real —el archivo
-     * equivocado— en lugar de un fallo de decodificación.</p>
+     * Indica si el valor es una clave privada en PEM. Se mira el texto y no el contenido decodificado
+     * a propósito: así el rechazo funciona incluso con un cuerpo truncado, y el mensaje delata el
+     * error real en lugar de un fallo de decodificación.
      *
      * @param valor valor ya normalizado
      * @return {@code true} si trae una cabecera de clave privada
@@ -193,13 +171,9 @@ public final class AuthPublicKey {
     }
 
     /**
-     * Extrae el cuerpo Base64 del valor, quitando las líneas PEM y todos los espacios.
-     *
-     * <p>Si el valor trae la cabecera {@code -----BEGIN PUBLIC KEY-----} se toma solo lo que hay
-     * entre ella y su línea de cierre, y la falta de cierre es un error: un PEM truncado no se
-     * completa adivinando. Si no hay cabecera, el valor entero es el cuerpo. En los dos casos se
-     * eliminan los espacios, las tabulaciones y los saltos de línea, de modo que el indentado de un
-     * pegado y el Base64 partido en líneas funcionan igual.</p>
+     * Extrae el cuerpo Base64 del valor, quitando las líneas PEM y todos los espacios. Un PEM sin su
+     * línea de cierre es un error: no se completa adivinando. Si no hay cabecera, el valor entero es
+     * el cuerpo.
      *
      * @param valor valor ya normalizado y no en blanco
      * @return el cuerpo Base64 sin espacios

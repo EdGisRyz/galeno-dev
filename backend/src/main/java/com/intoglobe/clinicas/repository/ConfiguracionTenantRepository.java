@@ -12,11 +12,9 @@ import com.intoglobe.clinicas.model.ConfiguracionTenant;
 /**
  * Acceso a datos de {@link ConfiguracionTenant}.
  *
- * <p>Toda consulta propia se declara con nombre en español y {@code @Query} JPQL
- * explícito; está prohibido depender de la derivación de nombres de Spring Data.
- * Los métodos heredados de {@link JpaRepository} ({@code findById}, {@code save},
- * {@code saveAndFlush}, ...) siguen siendo válidos y son el camino que usa la
- * administración de la configuración.</p>
+ * <p>Toda consulta propia se declara con nombre en español y {@code @Query} JPQL explícito; está prohibido
+ * depender de la derivación de nombres de Spring Data. Los métodos heredados de {@link JpaRepository} siguen
+ * siendo válidos y son el camino que usa la administración de la configuración.</p>
  */
 public interface ConfiguracionTenantRepository extends JpaRepository<ConfiguracionTenant, UUID> {
 

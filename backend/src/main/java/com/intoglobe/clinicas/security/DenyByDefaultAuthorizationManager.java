@@ -17,23 +17,20 @@ import org.springframework.web.servlet.resource.ResourceHttpRequestHandler;
 import jakarta.servlet.http.HttpServletRequest;
 
 /**
- * Fallback de la cadena de filtros: <strong>deny-by-default</strong> (R-SEG-09).
+ * Fallback de la cadena de filtros: <strong>deny-by-default</strong> (ADR-013).
  *
- * <p>Antes de T5 la cadena terminaba en {@code anyRequest().authenticated()}. Eso dejaba
- * abierta a <em>cualquier</em> rol autenticado toda ruta que no estuviera en la matriz: el
- * agujero <em>deny-by-omission</em>. El día que alguien agregue un controlador y olvide su
- * regla de autorización, cualquier token válido —de cualquier organización y de cualquier
- * rol— lo alcanza. Este manager invierte la carga de la prueba: lo que no está declarado
- * está cerrado, y abrirlo exige una regla explícita en {@link SecurityConfig}.</p>
+ * <p>Antes la cadena terminaba en {@code anyRequest().authenticated()}, que dejaba abierta a
+ * <em>cualquier</em> rol autenticado toda ruta fuera de la matriz: el agujero <em>deny-by-omission</em>.
+ * Este manager invierte la carga de la prueba: lo que no está declarado está cerrado, y abrirlo exige
+ * una regla explícita en {@link SecurityConfig}.</p>
  *
  * <h2>Por qué no basta {@code denyAll()} a secas</h2>
  *
- * <p>{@code denyAll()} niega también las rutas que <em>no existen</em>, y ahí la respuesta
- * correcta no es {@code 403}. La autorización corre antes del enrutado, así que la cadena no
- * sabe si la ruta tiene controlador. Con {@code denyAll()} puro: una ruta inexistente
- * respondería {@code 403} a un cliente autenticado —afirmando que existe algo que se le
- * niega— y el {@code 404} honesto del framework nunca se produciría. Este manager aporta la
- * única pieza que falta: pregunta a los mapeos de MVC si la petición tiene controlador.</p>
+ * <p>{@code denyAll()} niega también las rutas que <em>no existen</em>, y ahí la respuesta correcta no
+ * es {@code 403}: la autorización corre antes del enrutado, así que con {@code denyAll()} puro una
+ * ruta inexistente respondería {@code 403} a un cliente autenticado —afirmando que existe algo que se
+ * le niega— y el {@code 404} honesto del framework nunca se produciría. Este manager pregunta a los
+ * mapeos de MVC si la petición tiene controlador.</p>
  *
  * <table>
  *   <caption>Conducta resultante</caption>
@@ -42,35 +39,25 @@ import jakarta.servlet.http.HttpServletRequest;
  *   <tr><td>Ruta sin controlador</td><td>{@code 401}</td><td>{@code 404} del framework</td></tr>
  * </table>
  *
- * <p>El {@code 401} del anónimo en la ruta inexistente conserva la conducta que ya tenía la
- * API —un anónimo no puede distinguir qué rutas existen— y sale del mismísimo
- * {@link AuthenticatedAuthorizationManager} de Spring Security, no de una copia local de esa
- * regla. El {@code 404} del autenticado exige, además, que el despacho de {@code ERROR}
- * esté permitido en la cadena: el contenedor reenvía el {@code 404} a {@code /error} y ese
- * reenvío vuelve a pasar por los filtros.</p>
+ * <p>El {@code 401} del anónimo sale del {@link AuthenticatedAuthorizationManager} de Spring Security,
+ * no de una copia local. El {@code 404} del autenticado exige, además, que el despacho de
+ * {@code ERROR} esté permitido en la cadena: el contenedor reenvía el {@code 404} a {@code /error} y
+ * ese reenvío vuelve a pasar por los filtros.</p>
  *
  * <h2>Cómo se decide si la ruta tiene controlador</h2>
  *
- * <p>Se consultan los {@link HandlerMapping} del contexto en su orden, igual que hace el
+ * <p>Se consultan los {@link HandlerMapping} del contexto en su orden, como hace el
  * {@code DispatcherServlet}, y se toma el primero que devuelve una cadena. Solo se considera
- * «controlador» un manejador que no sea el de recursos estáticos
- * ({@link ResourceHttpRequestHandler}): ese mapeo atiende {@code /**} y devuelve manejador
- * hasta para una ruta que no existe, así que tratarlo como controlador convertiría cualquier
- * ruta inventada en un {@code 403}. Un manejador que no sea de recursos —un
- * {@code HandlerMethod}, un endpoint funcional, lo que venga— cuenta como ruta declarada y
- * queda cerrado: ante la duda, se deniega.</p>
+ * «controlador» un manejador que no sea el de recursos estáticos ({@link ResourceHttpRequestHandler}):
+ * ese mapeo atiende {@code /**} y devuelve manejador hasta para una ruta que no existe. Ante la duda,
+ * se deniega: un manejador que no sea de recursos cuenta como ruta declarada, y una petición que MVC
+ * reconoce pero no puede resolver (un método no admitido, por ejemplo) lanza al buscar el manejador y
+ * también se trata como declarada, porque nunca se convierte una excepción en un permiso.</p>
  *
- * <p>Los mapeos se resuelven de forma perezosa con {@link ObjectProvider} la primera vez que
- * llega una petición al fallback. Inyectarlos directamente en la configuración de seguridad
- * forzaría su creación durante el refresco del contexto, antes de que los
- * {@code WebMvcConfigurer} de la aplicación estén completos; resolverlos al primer uso evita
- * ese acoplamiento de orden de arranque. Si el contexto no tiene ningún mapeo —un contexto
- * sin MVC— se deniega: sin información de enrutado, el fallo seguro es cerrar.</p>
- *
- * <p>Una petición que MVC reconoce pero no puede resolver (por ejemplo un método no admitido
- * en una ruta existente) lanza al buscar el manejador y se trata como ruta declarada:
- * {@code 403}. Es la dirección conservadora; nunca se convierte una excepción en un
- * permiso.</p>
+ * <p>Los mapeos se resuelven de forma perezosa con {@link ObjectProvider} en la primera petición:
+ * inyectarlos en la configuración forzaría su creación durante el refresco del contexto, antes de que
+ * los {@code WebMvcConfigurer} estén completos. Si el contexto no tiene ninguno —un contexto sin
+ * MVC— se deniega: sin información de enrutado, el fallo seguro es cerrar.</p>
  */
 final class DenyByDefaultAuthorizationManager implements AuthorizationManager<RequestAuthorizationContext> {
 
@@ -123,8 +110,8 @@ final class DenyByDefaultAuthorizationManager implements AuthorizationManager<Re
             try {
                 cadena = mapeo.getHandler(peticion);
             } catch (Exception excepcion) {
-                // Ruta reconocida pero no resoluble (405, tipo de contenido, etc.): se trata
-                // como declarada para fallar cerrado.
+                // Ruta reconocida pero no resoluble (405, tipo de contenido): ruta declarada, para
+                // fallar cerrado.
                 return true;
             }
             if (cadena != null) {

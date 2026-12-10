@@ -7,6 +7,9 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,77 +26,57 @@ import com.intoglobe.clinicas.integracion.audit.RecursoAuditado;
 import com.intoglobe.clinicas.integracion.audit.RegistroDeAuditoria;
 import com.intoglobe.clinicas.mapper.PacienteMapper;
 import com.intoglobe.clinicas.model.Paciente;
+import com.intoglobe.clinicas.paginacion.CatalogoDeOrden;
+import com.intoglobe.clinicas.paginacion.Pagina;
+import com.intoglobe.clinicas.paginacion.PeticionDePagina;
 import com.intoglobe.clinicas.repository.OrganizacionRepository;
 import com.intoglobe.clinicas.repository.PacienteRepository;
+import com.intoglobe.clinicas.security.TenantAccessGuard;
 
 /**
  * Lógica de negocio de pacientes.
  *
- * <p>Orquesta los dos repositorios y el {@link PacienteMapper}. Las lecturas son
- * transacciones de solo lectura; las escrituras usan una transacción de lectura y
- * escritura. Un recurso inexistente se traduce a
- * {@link ResourceNotFoundException}, que el handler convierte en 404.</p>
+ * <p><strong>Aislamiento por tenant (ADR-013, ADR-021).</strong> El {@code tenantId} sale del token,
+ * nunca de un dato del path sin validar. Un <em>path</em> ajeno responde
+ * {@link AccessDeniedException} → {@code 403}: es una afirmación del cliente y desmentirla no cuesta
+ * ninguna lectura. Un <em>paciente</em> de otra organización pedido por id responde
+ * {@link ResourceNotFoundException} → {@code 404} igual que un id inexistente, porque un {@code 403}
+ * ahí confirmaría que existe. La primera regla vive en
+ * {@link TenantAccessGuard#exigirMismoTenant(UUID, UUID)}; la segunda, en el {@code WHERE} de
+ * {@link PacienteRepository#buscarPorIdYOrganizacion(UUID, UUID)}. La organización del path se resuelve
+ * contra {@link OrganizacionRepository}: sin eso, crear bajo una inexistente haría fallar la clave
+ * foránea y listar devolvería un {@code 200 []} que oculta el error del cliente.</p>
  *
- * <p>La organización que llega por el path se resuelve siempre contra
- * {@link OrganizacionRepository}. Sin esa comprobación, crear o listar
- * bajo una organización inexistente haría fallar la clave foránea —o devolvería un
- * {@code 200 []} que ocultaría el error del cliente—; en {@code crear} la resolución no
- * es una consulta extra, porque aporta la entidad que el mapper necesita.</p>
+ * <p><strong>CURP.</strong> Es opcional —urgencia, menor, extranjero— y única dentro de la
+ * organización: dos clínicas pueden tener al mismo paciente. El intento responde
+ * {@link CurpDuplicadaEnOrganizacionException} → {@code 409}. Se comprueba aquí, por el mensaje
+ * preciso, y en la base ({@code paciente_organizacion_id_curp_key}), que es la última palabra si dos
+ * altas coinciden.</p>
  *
- * <p><strong>Aislamiento por tenant (R-SEG-04, D5):</strong> todas las operaciones reciben
- * el {@code tenantId} del token —nunca un dato del path sin validar— y hay dos respuestas
- * distintas, a propósito. Un <em>path</em> cuya organización no es la del claim responde
- * {@link AccessDeniedException}, que el handler traduce a {@code 403}: el path es una
- * afirmación del cliente y desmentirla no cuesta ninguna lectura, así que nada se filtra
- * al negarla. Un <em>paciente pedido por id</em> que pertenece a otra organización responde
- * {@link ResourceNotFoundException}, es decir {@code 404} igual que un identificador
- * inexistente: aquí un {@code 403} confirmaría que el recurso existe en otra clínica.
- * Las operaciones por id obtienen la fila con {@code findById} y comparan
- * {@code paciente.getOrganizacion().getId()} en memoria, el mismo mecanismo que usa
- * {@code HorarioMedicoService}. Las consultas propias del repositorio son tres: los dos listados
- * ({@code listarActivosPorOrganizacion} y {@code listarPorOrganizacion}, este último para que la
- * pantalla pueda ofrecer la reactivación) y la búsqueda por CURP
- * ({@code buscarPorOrganizacionYCurp}) que sostiene la unicidad; el acotamiento por organización de
- * las operaciones por id vive en este servicio.
- * En {@code crear} y {@code listarPorOrganizacion} el acotamiento se comprueba comparando
- * la organización del path con el tenant del token, antes de tocar la base.</p>
+ * <p><strong>Baja lógica.</strong> {@code cita.paciente_id} y {@code adjunto.paciente_id} son
+ * {@code NO ACTION} en V1 —la base bloquearía el borrado— y, si no lo hiciera, se perdería el historial
+ * clínico.</p>
  *
- * <p><strong>Unicidad de la CURP (S2 y S5).</strong> La CURP es opcional: un paciente sin CURP
- * —urgencia, menor, extranjero— se registra sin problema. Cuando viene, no puede repetirse dentro
- * de la organización y el intento responde
- * {@link CurpDuplicadaEnOrganizacionException}, que el handler traduce a 409. Se comprueba en dos
- * capas a propósito: aquí, antes de guardar, para que el mensaje sea preciso y determinista; y en la
- * base ({@code paciente_organizacion_id_curp_key}), para que dos altas simultáneas no puedan colar
- * el duplicado. La comparación es dentro de la organización y nunca entre organizaciones: dos
- * clínicas distintas pueden tener al mismo paciente.</p>
- *
- * <p>La baja es lógica mediante {@link Paciente#desactivar()}. El borrado físico está
- * descartado porque {@code cita.paciente_id} y {@code adjunto.paciente_id} son
- * {@code NO ACTION} en V1 —la base lo bloquearía— y, si no lo hiciera, se perdería el
- * historial clínico.</p>
- *
- * <p><strong>Auditoría de accesos (ADR-014, H2 y H3).</strong> Alta, consulta por id, edición,
- * baja y listado dejan un {@link EventoDeAuditoria} con quién, sobre qué tenant, qué acción,
- * sobre qué registro y a qué hora. El evento se emite <em>después</em> de que la operación tuvo
- * éxito y solo entonces: un rechazo por organización del path ajena ({@code 403}) o por paciente
- * de otra organización ({@code 404}) no es un acceso concedido y no produce evento, porque
- * registrar un acceso que no ocurrió corrompe la única pregunta que la auditoría responde. El
- * listado registra <strong>cuántos</strong> registros devolvió —nunca cuáles—: el conteo dice
- * cuánto se expuso y no crece con el tamaño de la clínica.
- * Ninguna operación audita el contenido del paciente; el evento no tiene un campo donde quepa
- * (ver {@link EventoDeAuditoria}).</p>
- *
- * <p>El registro es <em>fire-and-forget</em> (S5): si el
- * {@link RegistroDeAuditoria} lanza una excepción, la operación ya hecha responde igual y queda
- * un aviso en el log de esta clase. Por eso el evento se emite dentro de la transacción, después
- * de que la operación devolvió, y no espera al {@code commit}: esperar convertiría al servicio de
- * auditoría en un punto de fallo de la consulta clínica. La contrapartida —un evento registrado
- * para una transacción que luego no confirma— se acepta y se documenta en ADR-014.</p>
+ * <p><strong>Auditoría (ADR-014).</strong> Cada operación con éxito deja un {@link EventoDeAuditoria};
+ * un {@code 403} o un {@code 404} no es un acceso concedido y no produce evento. El listado registra
+ * <strong>cuántos</strong> registros devolvió, nunca cuáles. El registro es <em>fire-and-forget</em>:
+ * si el puerto lanza, la operación ya hecha responde igual y queda un aviso en el log; se emite dentro
+ * de la transacción y no espera al {@code commit}, porque esperar haría de la auditoría un punto de
+ * fallo de la consulta clínica. Un evento de una transacción que luego no confirma se acepta en
+ * ADR-014.</p>
  */
 @Service
 public class PacienteService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PacienteService.class);
+
+    /**
+     * Campos y orden por omisión del listado (ADR-019): columnas de la propia tabla, porque ordenar por
+     * una asociación perezosa obligaría a un {@code JOIN} por fila. El {@code id} cierra el desempate
+     * para que dos pacientes homónimos no se dupliquen ni se pierdan entre páginas.
+     */
+    public static final CatalogoDeOrden ORDEN_DE_PACIENTES = CatalogoDeOrden.de(
+            Sort.Direction.ASC, "nombre", "nombre", "curp", "id", "createdAt");
 
     private final PacienteRepository pacienteRepository;
     private final OrganizacionRepository organizacionRepository;
@@ -108,30 +91,20 @@ public class PacienteService {
     }
 
     /**
-     * Crea un paciente dentro de la organización indicada.
+     * El orden es contractual: primero el path contra el claim, después la existencia de la organización
+     * y al final la CURP, que no se puede comprobar sin haberla resuelto.
      *
-     * <p>El orden de las comprobaciones es contractual: primero se exige que la
-     * organización del path sea la del token —un id de otra clínica responde 403 sin
-     * consultar nada—, después que la organización exista, para responder 404 en vez
-     * de dejar que la clave foránea produzca un 500, y recién entonces que la CURP
-     * —si viene— esté libre dentro de la organización, porque la unicidad es del
-     * espacio de la organización y no se puede comprobar sin resolverla antes.</p>
-     *
-     * @param organizacionId organización dueña tomada del path; se contrasta con el tenant del
-     *                       actor antes de tocar la base
-     * @param actor          usuario autenticado y su organización —el tenant del token—, que es
-     *                       la atribución del evento de auditoría
+     * @param organizacionId organización dueña tomada del path
+     * @param actor          usuario y organización del token, atribución del evento
      * @param request        datos de entrada validados
      * @return representación del paciente persistido
-     * @throws AccessDeniedException     si la organización del path no es la del token; el
-     *                                   handler lo traduce a 403 sin consultar la base
+     * @throws AccessDeniedException     si la organización del path no es la del token ({@code 403})
      * @throws ResourceNotFoundException si no existe una organización con ese id
-     * @throws CurpDuplicadaEnOrganizacionException si la CURP indicada ya existe en la
-     *                                   organización; el handler lo traduce a 409
+     * @throws CurpDuplicadaEnOrganizacionException si la CURP ya existe en la organización ({@code 409})
      */
     @Transactional
     public PacienteResponse crear(UUID organizacionId, ActorDeLaPeticion actor, PacienteRequest request) {
-        exigirOrganizacionDelTenant(organizacionId, actor.organizacionId());
+        TenantAccessGuard.exigirMismoTenant(organizacionId, actor.organizacionId());
         var organizacion = organizacionRepository.findById(organizacionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Organizacion", organizacionId));
         exigirCurpDisponible(organizacionId, request.curp(), null);
@@ -144,11 +117,10 @@ public class PacienteService {
      * Busca un paciente por su identificador dentro del tenant indicado.
      *
      * @param id    identificador del paciente
-     * @param actor usuario autenticado y su organización —el tenant del token—
+     * @param actor usuario y organización del token
      * @return representación del paciente encontrado
-     * @throws ResourceNotFoundException si no existe un paciente con ese id <em>en ese
-     *                                   tenant</em>; un paciente de otra organización cae
-     *                                   aquí a propósito, para no revelar que existe
+     * @throws ResourceNotFoundException si no existe en ese tenant; un paciente de otra organización
+     *                                   cae aquí a propósito, para no revelar que existe
      */
     @Transactional(readOnly = true)
     public PacienteResponse buscarPorId(UUID id, ActorDeLaPeticion actor) {
@@ -159,19 +131,12 @@ public class PacienteService {
     }
 
     /**
-     * Lista los pacientes activos de una organización, ordenados por nombre.
-     *
-     * <p>Antes de listar se comprueba que la organización del path sea la del token y que
-     * exista. Un id de otra organización responde 403 sin llegar a consultar el listado, y
-     * un id inexistente responde 404 en vez de una lista vacía que ocultaría el error del
-     * cliente. El orden lo fija la consulta del repositorio y es parte del contrato.</p>
+     * Un id de otra organización responde 403 sin consultar el listado y uno inexistente 404 en vez de
+     * una lista vacía; el orden —nombre ascendente— lo fija la consulta y es parte del contrato.
      *
      * @param organizacionId organización dueña de los pacientes
-     * @param actor          usuario autenticado y su organización —el tenant del token—
-     * @return pacientes activos de esa organización en su representación de salida
-     * @throws AccessDeniedException     si la organización del path no es la del token; el
-     *                                   handler lo traduce a 403 sin consultar la base
-     * @throws ResourceNotFoundException si no existe una organización con ese id
+     * @param actor          usuario y organización del token
+     * @return pacientes activos en su representación de salida
      */
     @Transactional(readOnly = true)
     public List<PacienteResponse> listarPorOrganizacion(UUID organizacionId, ActorDeLaPeticion actor) {
@@ -179,27 +144,15 @@ public class PacienteService {
     }
 
     /**
-     * Lista los pacientes de una organización.
-     *
-     * <p>Por omisión devuelve solo los activos, que es el contrato declarado del listado. Con
-     * {@code incluirInactivos} devuelve también los dados de baja, para que la pantalla pueda
-     * ofrecer la reactivación en lugar de obligar a un alta nueva: la baja es lógica y el historial
-     * se conserva, así que volver a registrar duplicaría a la persona.</p>
-     *
-     * <p>Las comprobaciones de acceso son las mismas en los dos casos y no dependen del parámetro:
-     * primero la organización del path contra el claim, después la existencia.</p>
-     *
-     * <p><strong>El evento del listado lleva el conteo, no los identificadores.</strong> Es una
-     * consulta masiva: lo que la auditoría tiene que poder responder es cuántos expedientes se
-     * expusieron en esa pantalla, y ese número no depende de cuántos pacientes tenga la clínica.</p>
+     * Con {@code incluirInactivos} devuelve también los dados de baja, para que la pantalla ofrezca la
+     * reactivación en vez de obligar a un alta nueva: la baja es lógica y volver a registrar duplicaría a
+     * la persona. El evento lleva el conteo y no los identificadores, porque es una consulta masiva y lo
+     * que la auditoría debe responder es cuánto se expuso.
      */
     @Transactional(readOnly = true)
     public List<PacienteResponse> listarPorOrganizacion(UUID organizacionId, ActorDeLaPeticion actor,
             boolean incluirInactivos) {
-        exigirOrganizacionDelTenant(organizacionId, actor.organizacionId());
-        if (organizacionRepository.findById(organizacionId).isEmpty()) {
-            throw new ResourceNotFoundException("Organizacion", organizacionId);
-        }
+        exigirOrganizacionAccesible(organizacionId, actor.organizacionId());
         var pacientes = incluirInactivos
                 ? pacienteRepository.listarPorOrganizacion(organizacionId)
                 : pacienteRepository.listarActivosPorOrganizacion(organizacionId);
@@ -212,24 +165,49 @@ public class PacienteService {
     }
 
     /**
-     * Reemplaza los seis campos editables de un paciente existente y su ficha administrativa.
+     * Sin {@code page}, {@code size} ni {@code sort} delega en el listado histórico y el cuerpo no cambia
+     * (ADR-019). Con ventana, la base resuelve límite, desplazamiento y orden dentro del {@code SQL} y el
+     * total viaja en las cabeceras. Las comprobaciones de acceso son las mismas en los dos caminos y
+     * ocurren antes de consultar; la auditoría cuenta la ventana servida, porque el total del filtro no es
+     * lo que se expuso.
      *
-     * <p>La organización nunca cambia: el request no la contiene y el mapper no toca la
-     * asociación, porque mover a un paciente de organización dejaría su historial clínico
-     * en otra clínica. {@code id}, {@code activo} y {@code createdAt} tampoco se tocan:
-     * actualizar un paciente inactivo no lo reactiva y la fecha de alta no se reescribe.</p>
-     *
-     * <p>Si el request trae una CURP, se comprueba que no la use <em>otro</em> paciente de la
-     * organización: reenviar la propia CURP al editar el resto de los datos no es un duplicado.
-     * La comprobación va antes de escribir y el esquema sigue siendo la última palabra.</p>
+     * @param organizacionId   organización dueña de los pacientes
+     * @param actor            usuario y organización del token
+     * @param incluirInactivos {@code true} para incluir a los pacientes dados de baja
+     * @param peticion         ventana y orden ya validados
+     * @return la ventana de pacientes y el total que cumple el filtro
+     */
+    @Transactional(readOnly = true)
+    public Pagina<PacienteResponse> listarPorOrganizacion(UUID organizacionId, ActorDeLaPeticion actor,
+            boolean incluirInactivos, PeticionDePagina peticion) {
+        if (peticion.sinPaginar()) {
+            return Pagina.completa(listarPorOrganizacion(organizacionId, actor, incluirInactivos));
+        }
+        // La ventana y el orden se validan antes de tocar la base: un sort no permitido responde 400.
+        Pageable pageable = peticion.aPageable(ORDEN_DE_PACIENTES);
+        exigirOrganizacionAccesible(organizacionId, actor.organizacionId());
+        Page<Paciente> pagina = incluirInactivos
+                ? pacienteRepository.paginarPorOrganizacion(organizacionId, pageable)
+                : pacienteRepository.paginarActivosPorOrganizacion(organizacionId, pageable);
+        var respuestas = pagina.getContent().stream()
+                .map(PacienteMapper::aResponse)
+                .toList();
+        auditar(actor, AccionAuditada.LISTADO_DE_PACIENTES,
+                new ObjetoAuditado.ConjuntoDeRegistros(respuestas.size()));
+        return Pagina.desde(pagina, respuestas);
+    }
+
+    /**
+     * La organización nunca cambia: el request no la contiene y mover al paciente dejaría su historial en
+     * otra clínica. {@code id}, {@code activo} y {@code createdAt} tampoco, y la CURP se comprueba contra
+     * los <em>otros</em> pacientes de la organización.
      *
      * @param id      identificador del paciente a actualizar
-     * @param actor   usuario autenticado y su organización —el tenant del token—
+     * @param actor   usuario y organización del token
      * @param request datos de entrada validados
      * @return representación del paciente actualizado
-     * @throws ResourceNotFoundException si no existe un paciente con ese id en ese tenant
-     * @throws CurpDuplicadaEnOrganizacionException si la CURP indicada ya la usa otro paciente de
-     *                                   la organización; el handler lo traduce a 409
+     * @throws ResourceNotFoundException si no existe en ese tenant
+     * @throws CurpDuplicadaEnOrganizacionException si la CURP ya la usa otro paciente ({@code 409})
      */
     @Transactional
     public PacienteResponse actualizar(UUID id, ActorDeLaPeticion actor, PacienteRequest request) {
@@ -242,16 +220,11 @@ public class PacienteService {
     }
 
     /**
-     * Aplica la baja lógica de un paciente. Es idempotente: desactivar un paciente ya
-     * inactivo no produce error. Solo cambia {@code activo}.
+     * La baja es idempotente y solo cambia {@code activo}; el borrado físico lo bloquean las claves
+     * foráneas de {@code cita} y {@code adjunto} y, aunque no lo hicieran, se perdería el historial.
      *
-     * <p>El borrado físico está descartado: las claves foráneas de {@code cita} y
-     * {@code adjunto} lo bloquean y, aunque no lo hicieran, se perdería el historial
-     * clínico.</p>
-     *
-     * @param id    identificador del paciente a desactivar
-     * @param actor usuario autenticado y su organización —el tenant del token—
-     * @throws ResourceNotFoundException si no existe un paciente con ese id en ese tenant
+     * @param id    identificador del paciente
+     * @param actor usuario y organización del token
      */
     @Transactional
     public void desactivar(UUID id, ActorDeLaPeticion actor) {
@@ -262,24 +235,13 @@ public class PacienteService {
     }
 
     /**
-     * Reactiva un paciente dado de baja lógica. Es idempotente: activar uno que ya está
-     * activo no produce error ni duplica la fila. Solo cambia {@code activo}.
+     * La reactivación existe porque un paciente que vuelve debe seguir siendo el mismo registro: crearlo
+     * otra vez partiría su historial entre dos identificadores y dejaría colgadas sus citas y adjuntos.
+     * Emite evento con la misma atribución que la baja, para no dejar un hueco en la bitácora justo en la
+     * operación que vuelve a exponer los datos.
      *
-     * <p><strong>Por qué existe:</strong> un paciente que vuelve a la clínica después de
-     * meses debe seguir siendo el mismo registro. Sin esta operación, la única forma de
-     * recibirlo de nuevo sería crearlo otra vez, y eso partiría su historial clínico entre
-     * dos identificadores: las citas y los adjuntos anteriores quedarían colgados del
-     * viejo.</p>
-     *
-     * <p><strong>También emite evento, y con la misma atribución que la baja.</strong> Reactivar
-     * devuelve un expediente a circulación: es una escritura con la misma forma que
-     * {@link #desactivar} y el par baja/reactivación sin el segundo lado dejaría un hueco en la
-     * bitácora justo en la operación que vuelve a exponer los datos. Por eso recibe el actor y no
-     * el {@code tenantId} suelto.</p>
-     *
-     * @param id       identificador del paciente a reactivar
-     * @param actor    usuario autenticado y su organización —el tenant del token—
-     * @throws ResourceNotFoundException si no existe un paciente con ese id en ese tenant
+     * @param id    identificador del paciente
+     * @param actor usuario y organización del token
      */
     @Transactional
     public void activar(UUID id, ActorDeLaPeticion actor) {
@@ -291,33 +253,15 @@ public class PacienteService {
     }
 
     /**
-     * Emite el evento de auditoría de un acceso concedido, sin poder romper la operación.
+     * <strong>Fire-and-forget.</strong> Toda excepción de ejecución del registrador —destino caído,
+     * timeout, evento no serializable— se queda aquí: la operación ya se hizo y responde igual, y queda un
+     * {@code WARN} con la acción y el recurso, datos del catálogo, más el tipo y el mensaje. Un
+     * {@link Error} de la JVM sí se propaga: enmascararlo mentiría sobre el estado del proceso.
      *
-     * <p><strong>Fire-and-forget (S5).</strong> El evento se arma y se entrega al puerto dentro de
-     * este método, envuelto en un {@code try}. Cualquier excepción de ejecución del registrador
-     * —un destino remoto caído, un timeout, un evento que no se pudo serializar— se queda aquí:
-     * la operación ya se hizo y responde igual, y queda un {@code WARN} con la acción y el
-     * recurso, que son datos del catálogo, más el tipo y el mensaje de la excepción en línea. El
-     * aviso no lleva ningún dato del paciente ni del actor, y no registra la traza. Un
-     * {@link Error} de la JVM sí se propaga: enmascararlo sería mentir sobre el estado del
-     * proceso.</p>
-     *
-     * <p><strong>Por qué no se registra la traza.</strong> El mensaje de la excepción puede venir
-     * de un cliente HTTP el día que exista el adaptador de plataforma, y esas excepciones suelen
-     * arrastrar parte del cuerpo de la petición —la URL, un fragmento del evento serializado o el
-     * payload del paciente que se intentaba auditar—. Para diagnosticar basta el tipo y el
-     * mensaje; la traza no añade nada que no esté ahí y sí puede convertir el log de la
-     * aplicación clínica en una copia de lo que la auditoría debía proteger. Por eso al logger se
-     * le pasan cuatro argumentos de texto y nunca el {@link Throwable}: pasarlo como último
-     * argumento es justamente lo que hace que logback imprima la traza completa.</p>
-     *
-     * <p>Se captura {@link RuntimeException} y no {@link Exception} porque
-     * {@link RegistroDeAuditoria#registrar(EventoDeAuditoria)} no declara excepciones
-     * comprobadas por contrato.</p>
-     *
-     * @param actor   usuario y organización de la petición
-     * @param accion  acción que se concedió
-     * @param objeto  registro auditado o conjunto contado
+     * <p><strong>Por qué no la traza.</strong> El mensaje puede venir de un cliente HTTP el día que exista
+     * el adaptador de plataforma y arrastra parte del cuerpo de la petición. Basta el tipo y el mensaje: al
+     * logger se le pasan cuatro textos y nunca el {@link Throwable}, que es lo que hace que logback
+     * imprima la traza.</p>
      */
     private void auditar(ActorDeLaPeticion actor, AccionAuditada accion, ObjetoAuditado objeto) {
         try {
@@ -331,24 +275,10 @@ public class PacienteService {
     }
 
     /**
-     * Exige que la CURP esté libre dentro de la organización (S2 y S5).
-     *
-     * <p>Sin CURP no hay nada que comprobar: el registro sin CURP es válido y no compite por ningún
-     * hueco. La CURP se busca canónica —recortada y en mayúsculas, la misma definición que usa la
-     * entidad al guardar—, de modo que {@code sasc850101mdfrrn01} y {@code SASC850101MDFRRN01}
-     * compiten por el mismo lugar. La consulta está acotada a la organización: la misma CURP en otra
-     * clínica es otro registro y no un duplicado.</p>
-     *
-     * <p>La comprobación previa da un 409 entendible; la restricción
-     * {@code paciente_organizacion_id_curp_key} de la base sigue siendo la última palabra si dos
-     * peticiones llegan a la vez.</p>
-     *
-     * @param organizacionId organización en cuyo espacio de CURP se comprueba
-     * @param curp           CURP tal como llegó en el cuerpo, o {@code null}
-     * @param pacienteActual paciente que se está actualizando —su propia CURP no es un duplicado— o
-     *                       {@code null} al crear
-     * @throws CurpDuplicadaEnOrganizacionException si la CURP ya la usa otro paciente de la
-     *                                              organización
+     * La CURP se busca canónica —recortada y en mayúsculas, la misma definición de la entidad— para que
+     * {@code sasc850101mdfrrn01} y {@code SASC850101MDFRRN01} compitan por el mismo lugar, y acotada a la
+     * organización, porque la misma CURP en otra clínica es otro registro. La restricción de la base sigue
+     * siendo la última palabra si dos peticiones llegan a la vez.
      */
     private void exigirCurpDisponible(UUID organizacionId, String curp, Paciente pacienteActual) {
         var canonica = Paciente.normalizarCurp(curp);
@@ -365,49 +295,25 @@ public class PacienteService {
     }
 
     /**
-     * Exige que la organización del path sea la del token.
-     *
-     * <p><strong>Por qué esta comprobación responde 403 y no 404.</strong> El
-     * {@code organizacionId} de la ruta es una afirmación del cliente, no un recurso: si no
-     * coincide con el claim, negarla no confirma la existencia de nada, porque para saberlo
-     * haría falta consultar la base y aquí no se consulta. Es la misma regla que aplica
-     * {@code TenantAccessGuard} en los módulos anteriores y la que fija D5: {@code 403} para
-     * el path que no es el del tenant, {@code 404} para el recurso pedido por id. La
-     * comparación es pura —sin repositorio, sin base de datos— así que la denegación no
-     * revela si la organización ajena existe.</p>
-     *
-     * @param organizacionId organización recibida por el path
-     * @param tenantId       organización del token de la petición
-     * @throws AccessDeniedException si {@code organizacionId} no es el del token; el
-     *                               manejador global lo traduce a {@code 403} con
-     *                               {@code ErrorResponse}
+     * El orden importa: primero la comparación pura —un id ajeno responde {@code 403} sin leer la base— y
+     * después la existencia, para responder {@code 404} en vez de una lista vacía. La comparación se
+     * delega en {@link TenantAccessGuard#exigirMismoTenant(UUID, UUID)}.
      */
-    private static void exigirOrganizacionDelTenant(UUID organizacionId, UUID tenantId) {
-        if (!Objects.equals(organizacionId, tenantId)) {
-            throw new AccessDeniedException(
-                    "El organizacionId de la ruta no corresponde al tenant del token");
+    private void exigirOrganizacionAccesible(UUID organizacionId, UUID tenantId) {
+        TenantAccessGuard.exigirMismoTenant(organizacionId, tenantId);
+        if (organizacionRepository.findById(organizacionId).isEmpty()) {
+            throw new ResourceNotFoundException("Organizacion", organizacionId);
         }
     }
 
     /**
-     * Recupera el paciente indicado solo si pertenece a la organización del token.
-     *
-     * <p><strong>Por qué esto responde 404 y no 403.</strong> Aquí se pide un recurso
-     * concreto por identificador: un {@code 403} confirmaría que ese paciente existe en otra
-     * clínica, así que un id inexistente y un id de otra organización producen el mismo
-     * {@link ResourceNotFoundException}. Se resuelve con {@code findById} —no se agregan
-     * consultas a {@link PacienteRepository}— y la comparación se hace en memoria, igual
-     * que {@code HorarioMedicoService} acota sus recursos por tenant: una sola lectura por
-     * petición y el repositorio conserva únicamente su listado propio.</p>
-     *
-     * @param id       identificador del paciente solicitado
-     * @param tenantId organización del token de la petición
-     * @return el paciente, si existe y pertenece a la organización del token
-     * @throws ResourceNotFoundException si no existe o es de otra organización
+     * <strong>Por qué 404 y no 403.</strong> Se pide un recurso concreto por identificador, y un
+     * {@code 403} confirmaría que existe en otra clínica: un id inexistente y uno ajeno producen el mismo
+     * {@link ResourceNotFoundException}. El acotamiento viaja en el {@code WHERE} de
+     * {@link PacienteRepository#buscarPorIdYOrganizacion(UUID, UUID)}, así que la fila ajena no se carga.
      */
     private Paciente buscarDelTenant(UUID id, UUID tenantId) {
-        return pacienteRepository.findById(id)
-                .filter(paciente -> Objects.equals(paciente.getOrganizacion().getId(), tenantId))
+        return pacienteRepository.buscarPorIdYOrganizacion(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Paciente", id));
     }
 }

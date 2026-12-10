@@ -19,6 +19,8 @@ import com.intoglobe.clinicas.dto.request.PacienteRequest;
 import com.intoglobe.clinicas.dto.response.ErrorResponse;
 import com.intoglobe.clinicas.dto.response.PacienteResponse;
 import com.intoglobe.clinicas.integracion.audit.ActorDeLaPeticion;
+import com.intoglobe.clinicas.paginacion.Pagina;
+import com.intoglobe.clinicas.paginacion.PeticionDePagina;
 import com.intoglobe.clinicas.security.TenantAccessGuard;
 import com.intoglobe.clinicas.service.PacienteService;
 
@@ -33,50 +35,19 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 
 /**
- * Punto de entrada HTTP de pacientes.
+ * Punto de entrada HTTP de pacientes: valida la forma con Bean Validation y delega en
+ * {@link PacienteService}. Ningún error se construye aquí —los traduce
+ * {@code GlobalExceptionHandler}—, así que los {@code 404} que decide el service se propagan. La
+ * colección cuelga del dueño y el ítem es plano (ADR-005); el dueño no viaja en el cuerpo para que el
+ * alta y la actualización compartan {@link PacienteRequest}. La {@code Location} del alta es relativa
+ * para seguir siendo correcta detrás de un proxy.
  *
- * <p>El controller no contiene reglas de negocio: valida la forma del request con Bean
- * Validation y delega en {@link PacienteService}. Ningún error se construye aquí, viajan
- * todos por {@code GlobalExceptionHandler} para que el contrato de error sea el mismo que el
- * del resto de los módulos. Eso incluye los {@code 404} que <em>no</em> produce este
- * archivo: la organización del path inexistente o distinta del tenant del token, y el
- * paciente inexistente o de otra organización, los decide el service contra el estado de la
- * base. Aquí solo se propagan.</p>
- *
- * <p>La ruta base es {@code /api/v1} porque el módulo repite la convención de los módulos
- * 02 a 04: las operaciones de colección cuelgan del dueño inmediato
- * ({@code /organizaciones/{organizacionId}/pacientes}) y las de ítem son planas
- * ({@code /pacientes/{id}}). El dueño inmediato de un paciente es la organización y por eso
- * no viaja en el cuerpo: en el alta llega por el path y la actualización no la recibe en
- * absoluto, así que el {@link PacienteRequest} es el mismo en ambas operaciones y el cuerpo
- * no puede expresar un cambio de dueño. La cabecera {@code Location} del alta apunta a la
- * ruta plana del ítem y se emite como ruta relativa, para que siga siendo correcta detrás
- * de cualquier proxy reverso.</p>
- *
- * <p><strong>Tenant y rol (R-SEG-04 a R-SEG-06, ADR-013).</strong> La autorización tiene
- * tres capas y este controller no decide ninguna. La primera es la cadena de filtros, en
- * {@code SecurityConfig}: exige {@code ADMIN} para crear, actualizar, dar de baja y
- * reactivar, y admite {@code MEDICO} solo en las dos lecturas; {@code PACIENTE} queda
- * cerrado. La segunda y la tercera son del service contra el {@code tenantId} del token:
- * que la organización del path sea la del claim y que el paciente pertenezca a esa
- * organización. Lo único que hace este archivo es construir el actor de la petición —el
- * usuario del claim {@code sub} y la organización del claim— con una sola lectura del
- * principal ya autenticado, y entregarlo junto con el {@code organizacionId} de la ruta,
- * porque el service documenta el orden de esas comprobaciones como parte de su contrato. Ni
- * el path ni el cuerpo participan en la atribución: el usuario sale del token y la
- * organización del claim es la que el service contrasta con el path. Un paciente de otra
- * clínica responde {@code 404}, igual que un identificador inexistente: un {@code 403}
- * confirmaría que el recurso existe en otra organización.</p>
- *
- * <p><strong>Actor de la petición (ADR-014).</strong> La auditoría de accesos necesita saber
- * quién consultó, y ese dato solo existe aquí, en el principal autenticado: el token. Por eso
- * cada operación construye un {@link ActorDeLaPeticion} con el usuario del {@code sub} y la
- * organización del claim, tomados del principal en una sola lectura de
- * {@link TenantAccessGuard#usuarioActual()}, y lo pasa al service junto con el
- * {@code organizacionId} del path. Es un registro
- * y no dos {@code UUID} sueltos para que no se puedan intercambiar el usuario y el tenant, que
- * son dos identificadores del mismo tipo; y el id del usuario sale del token, nunca del cuerpo ni
- * del path, que el cliente controla.</p>
+ * <p><strong>Tenant y rol (ADR-013, ADR-021).</strong> Aquí no se decide ninguna capa de
+ * autorización: los roles los concede {@code SecurityConfig} —{@code ADMIN} y {@code RECEPCIONISTA}
+ * escriben, {@code MEDICO} solo lee, {@code PACIENTE} está cerrado—, el path lo contrasta
+ * {@link TenantAccessGuard#exigirMismoTenant(UUID, UUID)} y el paciente viaja en el {@code WHERE}.
+ * Solo se construye el actor de la petición para la auditoría (ADR-014): el usuario sale del claim
+ * {@code sub}, nunca del cuerpo ni del path, que el cliente controla.</p>
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -92,14 +63,8 @@ public class PacienteController {
     }
 
     /**
-     * Registra un paciente dentro de la organización indicada en el path.
-     *
-     * <p>La organización no se recibe en el cuerpo: llega por la ruta porque un paciente no
-     * puede cambiar de dueño. El service resuelve la organización contra la base y la
-     * compara con el tenant del claim antes de nada, así que una organización distinta de la
-     * del token responde {@code 403} (el path es una afirmación del cliente y desmentirla no
-     * cuesta ninguna lectura); una inexistente responde {@code 404} en vez de dejar que la
-     * clave foránea produzca un {@code 500}.</p>
+     * El orden de las comprobaciones es contractual y lo fija el service: {@code 403} si la organización
+     * del path no es la del token, {@code 404} si no existe, {@code 409} si la CURP ya está ocupada.
      *
      * @param organizacionId organización dueña tomada del path
      * @param request        datos de entrada validados
@@ -127,25 +92,31 @@ public class PacienteController {
     }
 
     /**
-     * Lista los pacientes activos de una organización, ordenados por nombre.
+     * El orden por omisión —nombre ascendente— es parte del contrato y evita que cada cliente reordene
+     * por su cuenta; un id inexistente responde 404 en vez de un {@code 200 []}.
      *
-     * <p>La existencia del padre es parte del contrato de la ruta anidada: un id inexistente
-     * responde 404 en vez de un {@code 200 []} que ocultaría el error del cliente, y un id de
-     * otra organización responde {@code 403} sin llegar a consultar el listado. Las dos
-     * comprobaciones viven en el service. Los pacientes dados de baja lógica quedan fuera del
-     * listado, y el orden lo fija la consulta del repositorio: es parte del contrato y evita
-     * que cada cliente reordene por su cuenta.</p>
+     * <p><strong>Paginación aditiva (ADR-019).</strong> Sin {@code page}, {@code size} ni {@code sort}
+     * el cuerpo es el arreglo de siempre. Con ellos el cuerpo <em>sigue siendo un arreglo</em> y cambia
+     * solo la ventana; las cabeceras {@code X-Total-Count}, {@code X-Page}, {@code X-Page-Size} y
+     * {@code X-Page-Count} viajan siempre. Un {@code sort} fuera de la lista blanca responde {@code 400}
+     * antes de llegar aquí: el {@link PeticionDePagina} ya viene validado.</p>
      *
-     * @param organizacionId organización dueña de los pacientes
-     * @return 200 con el arreglo de pacientes activos
+     * @param organizacionId   organización dueña de los pacientes
+     * @param incluirInactivos {@code true} para incluir a los pacientes dados de baja
+     * @param paginacion       ventana y orden validados; sin parámetros, la colección completa
+     * @return 200 con el arreglo de pacientes y las cabeceras de paginación
      */
     @GetMapping("/organizaciones/{organizacionId}/pacientes")
-    @Operation(summary = "Listar pacientes activos de una organización",
-            description = "Devuelve los pacientes activos de la organización indicada, ordenados alfabéticamente por nombre.")
+    @Operation(summary = "Listar pacientes de una organización",
+            description = "Devuelve los pacientes activos de la organización indicada, ordenados alfabéticamente "
+                    + "por nombre. Acepta los parámetros opcionales page (desde 0), size (1..máximo configurado) y "
+                    + "sort (repetible, con la forma campo o campo,asc|desc). El cuerpo es siempre un arreglo; el "
+                    + "total de registros del filtro y la posición de la ventana viajan en las cabeceras X-Total-Count, "
+                    + "X-Page, X-Page-Size y X-Page-Count.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Listado de pacientes activos",
                     content = @Content(array = @ArraySchema(schema = @Schema(implementation = PacienteResponse.class)))),
-            @ApiResponse(responseCode = "400", description = "Identificador de la organización con formato inválido",
+            @ApiResponse(responseCode = "400", description = "Identificador de la organización, de la página, del tamaño o del orden con formato inválido",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
             @ApiResponse(responseCode = "403", description = "Organización del path distinta de la organización del token",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
@@ -156,18 +127,19 @@ public class PacienteController {
             @Parameter(description = "Identificador UUID de la organización cuyos pacientes se listan.", example = "3f1c2b7a-8d4e-4a9b-9c1f-2e6d5a7b8c90")
             @PathVariable UUID organizacionId,
             @Parameter(description = "Incluye también los pacientes dados de baja, para poder reactivarlos.")
-            @RequestParam(name = "incluirInactivos", defaultValue = "false") boolean incluirInactivos) {
-        return ResponseEntity.ok(
-                pacienteService.listarPorOrganizacion(organizacionId, actorDeLaPeticion(),
-                        incluirInactivos));
+            @RequestParam(name = "incluirInactivos", defaultValue = "false") boolean incluirInactivos,
+            @Parameter(hidden = true) PeticionDePagina paginacion) {
+        Pagina<PacienteResponse> pagina = pacienteService.listarPorOrganizacion(organizacionId,
+                actorDeLaPeticion(), incluirInactivos, paginacion);
+        return ResponseEntity.ok()
+                .headers(pagina.cabeceras())
+                .body(pagina.contenido());
     }
 
     /**
-     * Consulta un paciente existente de la propia organización del token.
-     *
-     * <p>Un paciente de otra organización responde {@code 404}, igual que un identificador
-     * inexistente: el mensaje de error no confirma que el recurso exista. La comparación la
-     * hace el service con la organización del paciente y el tenant del claim.</p>
+     * Un paciente de otra organización responde {@code 404}, igual que un identificador inexistente: el
+     * mensaje de error no confirma que el recurso exista. La organización viaja en el {@code WHERE}, así
+     * que la fila ajena no se carga (ADR-021).
      *
      * @param id identificador del paciente
      * @return 200 con el paciente encontrado
@@ -190,13 +162,9 @@ public class PacienteController {
     }
 
     /**
-     * Reemplaza los seis campos editables de un paciente existente.
-     *
-     * <p>La organización nunca cambia porque el request no la contiene y el mapper no toca la
-     * asociación. {@code id}, {@code activo} y {@code createdAt} tampoco: actualizar un
-     * paciente inactivo no lo reactiva —para eso está {@code activar}— y la fecha de alta no
-     * se reescribe. Un valor {@code null} en los campos opcionales borra el valor anterior,
-     * que es el mismo criterio que el resto de los módulos.</p>
+     * La organización nunca cambia porque el request no la contiene y el mapper no toca la asociación;
+     * {@code id}, {@code activo} y {@code createdAt} tampoco, así que actualizar a un inactivo no lo
+     * reactiva. Un {@code null} en los opcionales borra el valor anterior.
      *
      * @param id      identificador del paciente
      * @param request datos de entrada validados
@@ -222,10 +190,9 @@ public class PacienteController {
     }
 
     /**
-     * Aplica la baja lógica de un paciente. Es idempotente: repetir la operación sobre un
-     * paciente ya inactivo sigue devolviendo 204. No existe borrado físico porque
-     * {@code cita.paciente_id} y {@code adjunto.paciente_id} son {@code NO ACTION} en V1
-     * —la base lo bloquearía— y, si no lo hiciera, se perdería el historial clínico.
+     * La baja es idempotente: repetirla sobre un paciente ya inactivo sigue devolviendo 204. No existe
+     * borrado físico porque {@code cita.paciente_id} y {@code adjunto.paciente_id} son {@code NO ACTION}
+     * en V1 —la base lo bloquearía— y, si no lo hiciera, se perdería el historial clínico.
      *
      * @param id identificador del paciente
      * @return 204 sin cuerpo
@@ -249,13 +216,9 @@ public class PacienteController {
     }
 
     /**
-     * Reactiva un paciente dado de baja lógica. Es idempotente: activar un paciente que ya
-     * está activo sigue devolviendo 204 y no duplica la fila.
-     *
-     * <p>Es una operación propia, no un efecto de {@code PUT}: un paciente que vuelve a la
-     * clínica después de meses debe seguir siendo el mismo registro. Sin ella, la única forma
-     * de recibirlo de nuevo sería crearlo otra vez, y eso partiría su historial clínico entre
-     * dos identificadores. Por eso la actualización no reactiva y esta ruta existe.</p>
+     * Reactivar es una operación propia y no un efecto de {@code PUT}: un paciente que vuelve debe seguir
+     * siendo el mismo registro, porque crearlo otra vez partiría su historial entre dos identificadores.
+     * Es idempotente y no duplica la fila.
      *
      * @param id identificador del paciente
      * @return 204 sin cuerpo
@@ -279,17 +242,13 @@ public class PacienteController {
     }
 
     /**
-     * Actor de la petición: el usuario del token y su organización.
-     *
-     * <p>Los dos valores salen del mismo principal, en una sola lectura de
-     * {@link TenantAccessGuard#usuarioActual()}: dos llamadas separadas —una para el tenant y
-     * otra para el usuario— podrían, en teoría, leer dos estados distintos del contexto, y nada
-     * garantiza que el actor y el tenant que se auditan sean de la misma petición. El usuario es
-     * el claim {@code sub} del token; el cuerpo y el path no participan.</p>
+     * Los dos valores salen del mismo principal en una sola lectura de
+     * {@link TenantAccessGuard#usuarioActual()}: dos lecturas separadas podrían devolver estados
+     * distintos del contexto. El usuario es el claim {@code sub}, no un dato del cuerpo ni del path.
      *
      * @return el actor de la petición autenticada
-     * @throws org.springframework.security.access.AccessDeniedException si no hay principal, que
-     *         es el mismo fallo cerrado que ya aplica el guardia
+     * @throws org.springframework.security.access.AccessDeniedException si no hay principal, el mismo
+     *         fallo cerrado que ya aplica el guardia
      */
     private ActorDeLaPeticion actorDeLaPeticion() {
         var usuario = tenantAccessGuard.usuarioActual();

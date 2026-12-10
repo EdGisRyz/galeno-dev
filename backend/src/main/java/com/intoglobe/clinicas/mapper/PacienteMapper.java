@@ -8,9 +8,8 @@ import com.intoglobe.clinicas.model.Paciente;
 /**
  * Mapeo manual entre la entidad {@link Paciente} y sus DTOs.
  *
- * <p>Clase utilitaria sin estado, sin dependencias externas y sin librerías de
- * mapeo: agrupa la traducción explícita para que el service no conozca los detalles
- * del modelo.</p>
+ * <p>Clase utilitaria sin estado y sin librerías de mapeo: agrupa la traducción explícita para que el
+ * service no conozca los detalles del modelo.</p>
  */
 public final class PacienteMapper {
 
@@ -18,20 +17,10 @@ public final class PacienteMapper {
     }
 
     /**
-     * Construye una entidad nueva a partir de la organización y el request.
-     *
-     * <p>La organización no viaja en el cuerpo —llega por el path— y llega aquí ya
-     * resuelta por el service, porque sin ella la clave foránea fallaría y el cliente
-     * recibiría un 500 en lugar de un 404. Delega en el constructor de negocio de
-     * {@link Paciente}, que fija la asociación y deja al paciente activo; ni
-     * {@code activo} ni {@code createdAt} son parámetros, porque el cliente no los
-     * fija.</p>
-     *
-     * <p>La ficha administrativa se aplica después del constructor con
-     * {@link Paciente#registrarFicha(String, String, String, String, String, String)}: el
-     * constructor conserva su firma y la ficha es un dato que puede faltar. La CURP se normaliza
-     * aquí también —es idempotente— para que la entidad reciba siempre la forma canónica aunque
-     * la petición no haya pasado por el DTO.</p>
+     * La organización llega ya resuelta por el service: sin ella la clave foránea fallaría y el cliente
+     * recibiría un 500 en lugar de un 404. El constructor de negocio de {@link Paciente} deja al paciente
+     * activo y fija {@code createdAt}, ninguno de los dos parámetro porque el cliente no los fija; la CURP
+     * se normaliza aquí también —es idempotente— para que la entidad reciba la forma canónica.
      *
      * @param organizacion organización dueña, ya resuelta por el service
      * @param request      datos de entrada validados
@@ -45,13 +34,9 @@ public final class PacienteMapper {
     }
 
     /**
-     * Construye la representación de salida de una entidad.
-     *
-     * <p>De la asociación {@code organizacion} se lee únicamente su identificador:
-     * Hibernate lo resuelve desde el proxy sin consultar la base, mientras que
-     * cualquier otro getter ({@code getNombre()}, {@code toString()}, etc.) dispararía
-     * la carga perezosa y podría fallar fuera de la transacción. Por eso la respuesta
-     * es plana.</p>
+     * De la organización se lee únicamente su identificador: Hibernate lo resuelve desde el proxy sin
+     * consultar la base, mientras que cualquier otro getter dispararía la carga perezosa y podría fallar
+     * fuera de la transacción. Por eso la respuesta es plana.
      *
      * @param paciente entidad de origen
      * @return DTO de respuesta con los dieciséis campos del registro
@@ -77,14 +62,9 @@ public final class PacienteMapper {
     }
 
     /**
-     * Aplica los campos editables del request sobre una entidad existente.
-     *
-     * <p>Delega en {@code actualizarDatos} del modelo, que solo modifica nombre,
-     * teléfono, fecha de nacimiento, sexo, correo y notas, y en
-     * {@code registrarFicha} para los seis campos de la ficha. Nunca toca {@code id},
-     * {@code activo}, {@code createdAt} ni {@code organizacion}: un valor {@code null}
-     * en los opcionales borra el valor anterior, un paciente inactivo no se reactiva
-     * y la fecha de alta no se reescribe.</p>
+     * Delega en {@code actualizarDatos} y en {@code registrarFicha} del modelo y nunca toca {@code id},
+     * {@code activo}, {@code createdAt} ni {@code organizacion}: un {@code null} en los opcionales borra el
+     * valor anterior, un paciente inactivo no se reactiva y la fecha de alta no se reescribe.
      *
      * @param paciente entidad a modificar
      * @param request  datos de entrada validados
@@ -96,10 +76,8 @@ public final class PacienteMapper {
     }
 
     /**
-     * Vuelca la ficha del request sobre el paciente, con la CURP ya canónica.
-     *
-     * <p>Es el único punto donde las dos operaciones —alta y actualización— traducen la ficha, para
-     * que la lista de campos no se duplique y no pueda divergir entre ellas.</p>
+     * Es el único punto donde el alta y la actualización traducen la ficha, para que la lista de campos no
+     * se duplique ni pueda divergir.
      *
      * @param paciente entidad a modificar
      * @param request  datos de entrada validados

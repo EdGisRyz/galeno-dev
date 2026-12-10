@@ -5,12 +5,12 @@ import com.intoglobe.clinicas.model.PlanTipo;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
- * Un plan del catálogo público del onboarding, con sus límites de producto (S2 ter).
+ * Un plan del catálogo público del onboarding, con sus límites de producto.
  *
- * <p>Los valores salen de {@link PlanTipo}, que es el único lugar donde están declarados: el
- * formulario los pinta en solo lectura al elegir el plan y no los envía al registrarse. Un límite
- * {@code null} significa «sin tope» —es el caso de {@code ENTERPRISE}— y se publica así a propósito,
- * para que un número enorme no se confunda con un límite real.</p>
+ * <p>Los valores salen de {@link PlanTipo}, único lugar donde están declarados: el formulario los pinta en solo
+ * lectura al elegir el plan y no los envía al registrarse. Un límite {@code null} significa «sin tope» —es el caso
+ * de {@code ENTERPRISE}— y se publica así a propósito, para que un número enorme no se confunda con un límite
+ * real.</p>
  *
  * @param plan            plan del conjunto cerrado del esquema
  * @param etiqueta        nombre del plan para la interfaz

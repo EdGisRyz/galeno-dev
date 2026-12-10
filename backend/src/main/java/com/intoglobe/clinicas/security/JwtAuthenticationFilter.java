@@ -32,70 +32,57 @@ import jakarta.servlet.http.HttpServletResponse;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Valida el token Bearer RS256 emitido por el AuthService de InToGlobe y publica la
- * identidad en el {@code SecurityContext} (R-SEG-01 y R-SEG-02).
+ * Valida el token Bearer RS256 emitido por el AuthService de InToGlobe y publica la identidad en el
+ * {@code SecurityContext} (ADR-008, ADR-010).
  *
  * <p>Reglas de comportamiento:</p>
  * <ul>
- *   <li>Sin cabecera {@code Authorization} la cadena continúa y no se autentica a nadie:
- *       quien decide es la cadena de filtros, que responde {@code 401} con
- *       {@link RestAuthenticationEntryPoint} salvo en las rutas públicas de documentación.
- *       El filtro no responde por su cuenta en ese caso para no adelantarse a la
- *       autorización.</li>
- *   <li>Con cabecera pero sin el formato {@code Bearer <token>}, o con un token cuya
- *       firma no verifica contra la clave pública, expirado, mal formado o con un
- *       algoritmo distinto de RS256, la respuesta es {@code 401} con el contrato de error
- *       único de la API ({@link ErrorResponse}), construido con
- *       {@link SecurityErrorResponder} igual que el {@code 401} del entry point. Un token HS256 firmado con los bytes de
- *       la clave pública se rechaza igual: la clave es RSA y el algoritmo se comprueba de
- *       forma explícita. Un token RS384, RS512 o PS256 firmado con la <em>misma</em> clave
- *       privada también se rechaza: jjwt verifica esas firmas correctamente y lo que las
- *       descarta es la comprobación explícita de {@code alg=RS256}. Esa es la prueba real
- *       del pin; el caso HS256 no, porque jjwt ya lo rechaza antes.</li>
- *   <li>Los claims {@code sub}, {@code role}, {@code tenantId} y {@code exp} son
- *       obligatorios y {@code role} debe pertenecer a {@code ADMIN}, {@code MEDICO},
- *       {@code PACIENTE} o {@code RECEPCIONISTA}; {@code email} y {@code medicoId} son
- *       opcionales. Cualquier claim obligatorio ausente o de tipo inválido también produce
- *       {@code 401}. Un rol fuera de ese conjunto —{@code SUPERADMIN}, por ejemplo— se rechaza
- *       igual: el contrato admite un rol más, no deja de validar.</li>
- *   <li>{@code exp} es obligatorio: un token sin {@code exp} no caduca nunca y
- *       contradiría el TTL de 30 minutos (D7) y la ventana de inactividad HIPAA, así que
- *       se rechaza aquí aunque jjwt lo acepte.</li>
- *   <li>{@code sub} y {@code medicoId} deben ser UUID bien formados: se convierten a
- *       {@link UUID} en el límite porque las columnas contra las que se comparan son UUID y
- *       un texto arbitrario saldría como {@code 500} en vez de {@code 401}.</li>
- *   <li><strong>Excepción declarada: {@code tenantId} también admite el slug de la
- *       organización.</strong> El emisor de la plataforma identifica la organización por su
- *       slug ({@code "acme"}) y el de desarrollo por su UUID (S3, S11), así que el claim
- *       tiene dos formas válidas: un UUID se usa directo, sin consultar nada; un texto se
- *       resuelve <em>una sola vez</em> contra {@code organizacion.slug} al final de la
- *       validación. El resto de los claims se valida primero, de modo que un claim ausente o
- *       de un tipo imposible sigue respondiendo {@code 401} aunque el tenant venga como
- *       texto.</li>
+ *   <li>Sin cabecera {@code Authorization} la cadena continúa y no se autentica a nadie: quien decide
+ *       es la cadena de filtros, que responde {@code 401} con {@link RestAuthenticationEntryPoint}
+ *       salvo en las rutas públicas. El filtro no responde por su cuenta en ese caso para no
+ *       adelantarse a la autorización.</li>
+ *   <li>Con cabecera pero sin el formato {@code Bearer <token>}, o con un token cuya firma no
+ *       verifica contra la clave pública, expirado, mal formado o con un algoritmo distinto de RS256,
+ *       la respuesta es {@code 401} con el contrato de error único ({@link ErrorResponse}),
+ *       construido con {@link SecurityErrorResponder} igual que el del entry point. Un token HS256
+ *       firmado con los bytes de la clave pública se rechaza igual: el algoritmo se comprueba de
+ *       forma explícita. Un RS384, RS512 o PS256 firmado con la <em>misma</em> clave privada también:
+ *       jjwt verifica esas firmas correctamente y lo que las descarta es el pin de {@code alg=RS256}.
+ *       Ese es el caso que la prueba real cubre; el de HS256 no, porque jjwt ya lo rechaza antes.</li>
+ *   <li>Los claims {@code sub}, {@code role}, {@code tenantId} y {@code exp} son obligatorios y
+ *       {@code role} debe ser {@code ADMIN}, {@code MEDICO}, {@code PACIENTE} o {@code RECEPCIONISTA};
+ *       {@code email} y {@code medicoId} son opcionales. Cualquier claim obligatorio ausente o de tipo
+ *       inválido produce {@code 401}, y un rol fuera de ese conjunto —{@code SUPERADMIN}, por
+ *       ejemplo— también, aunque el token verifique.</li>
+ *   <li>{@code exp} es obligatorio: un token sin caducidad contradiría al TTL que fija el emisor y el
+ *       filtro no tendría ventana que respetar, así que se rechaza aquí aunque jjwt lo acepte
+ *       (ADR-012).</li>
+ *   <li>{@code sub} y {@code medicoId} deben ser UUID bien formados: las columnas contra las que se
+ *       comparan son UUID y un texto arbitrario saldría como {@code 500} en vez de {@code 401}.</li>
+ *   <li><strong>Excepción declarada: {@code tenantId} también admite el slug de la organización.</strong>
+ *       El emisor de la plataforma identifica la organización por su slug ({@code "acme"}) y el de
+ *       desarrollo por su UUID, así que un UUID se usa directo y un texto se resuelve <em>una sola
+ *       vez</em> contra {@code organizacion.slug} al final de la validación. Los demás claims se
+ *       validan primero, de modo que un claim ausente o imposible sigue respondiendo {@code 401}
+ *       aunque el tenant venga como texto.</li>
  * </ul>
  *
- * <p><strong>Un slug que no resuelve responde {@code 403} antes de la cadena de
- * autorización</strong> (nunca llega al controlador), con el mismo {@code ErrorResponse} de
- * acceso denegado que usa el resto de la seguridad: un token legítimo de una organización
- * desconocida no es un token inválido, y la respuesta no revela si el slug existe. Si el
- * resolutor no está disponible —contextos sin JPA— el filtro falla cerrado y rechaza igual
- * cualquier claim con forma de slug. Un <strong>fallo del resolutor</strong> (la base de datos
- * caída, por ejemplo) se trata exactamente igual: sin tenant verificado no se autentica a
- * nadie, y la puerta de entrada responde {@code 403} en lugar de convertir el fallo en un
- * {@code 500}.</p>
+ * <p><strong>Un slug que no resuelve responde {@code 403} antes de la cadena de autorización</strong>
+ * (nunca llega al controlador), con el mismo {@code ErrorResponse} de acceso denegado: un token
+ * legítimo de una organización desconocida no es un token inválido, y la respuesta no revela si el
+ * slug existe. Si el resolutor no está disponible —contextos sin JPA— el filtro falla cerrado y
+ * rechaza igual cualquier claim con forma de slug, y un <strong>fallo del resolutor</strong> (la base
+ * caída, por ejemplo) se trata exactamente igual: sin tenant verificado no se autentica a nadie, y la
+ * puerta de entrada responde {@code 403} en lugar de convertir el fallo en un {@code 500}.</p>
  *
- * <p>El filtro falla cerrado: si no hay clave pública válida disponible rechaza cualquier
- * petición con credenciales en lugar de dejarla pasar. En un arranque real esa situación
- * no ocurre porque {@link AuthKeyStartupConfig} impide levantar la aplicación.</p>
+ * <p>El filtro falla cerrado: si no hay clave pública válida disponible rechaza cualquier petición con
+ * credenciales en lugar de dejarla pasar. En un arranque real no ocurre, porque
+ * {@link AuthKeyStartupConfig} impide levantar la aplicación. Nunca se registra el token ni su
+ * contenido: los rechazos llevan la ruta, el método y el tipo de excepción (ADR-014).</p>
  *
- * <p>Nunca se registra el token ni su contenido: los rechazos se registran con la ruta, el
- * método y el tipo de excepción (R-SEG-10).</p>
- *
- * <p><strong>Supuesto de desarrollo declarado (sección 5.6):</strong> {@code auth.issuer} y
- * {@code auth.audience} son opcionales en la configuración y, si están en blanco, la
- * validación de ese claim se omite. En producción ambos deben estar definidos; no es una
- * decisión del Product Owner, sino un supuesto de trabajo con fecha, sujeto a la
- * respuesta del emisor real de tokens.</p>
+ * <p><strong>Supuesto declarado:</strong> {@code auth.issuer} y {@code auth.audience} son opcionales y,
+ * si están en blanco, la validación de ese claim se omite; en producción ambos deben estar definidos
+ * (ADR-016).</p>
  */
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
@@ -110,7 +97,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final String CLAIM_INQUILINO = "tenantId";
     private static final String CLAIM_MEDICO = "medicoId";
 
-    /** Roles admitidos por el contrato de claims de R-SEG-02. */
+    /** Roles admitidos por el contrato de claims (ADR-010). */
     private static final Set<String> ROLES_PERMITIDOS = Set.of("ADMIN", "MEDICO", "PACIENTE", "RECEPCIONISTA");
 
     /**
@@ -137,7 +124,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     /**
      * Crea el filtro a partir de la configuración de la aplicación.
      *
-     * @param clavePublicaBase64 {@code auth.public.key}: Base64 DER (SPKI) de la clave pública
+     * @param clavePublicaBase64 {@code auth.public.key}: PEM o Base64 DER (SPKI) de la clave pública
      * @param issuer             {@code auth.issuer}: emisor exigido; si está en blanco se omite
      * @param audience           {@code auth.audience}: audiencia exigida; si está en blanco se omite
      * @param jsonMapper         serializador con el que se escribe el {@link ErrorResponse} del 401
@@ -277,9 +264,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
      * {@link TenantNoResueltoException}, que el filtro traduce a {@code 403}.</p>
      *
      * <p>Un fallo al resolver —desde una excepción de acceso a datos hasta cualquier error no
-     * comprobado del resolutor— también termina en {@link TenantNoResueltoException}: la
-     * puerta de entrada no puede convertir una base caída en un {@code 500} ni, mucho menos,
-     * dejar pasar la petición sin tenant verificado.</p>
+     * comprobado del resolutor— también termina en {@link TenantNoResueltoException}: la puerta de
+     * entrada no puede convertir una base caída en un {@code 500} ni, mucho menos, dejar pasar la
+     * petición sin tenant verificado.</p>
      *
      * @param valor claim {@code tenantId} ya validado como texto no vacío
      * @return el UUID de la organización de la sesión
@@ -300,7 +287,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             resuelto = resolutorDeTenant.porSlug(valor);
         } catch (RuntimeException excepcion) {
             // Falla cerrado: sin tenant verificado no se autentica a nadie. Se registra solo el
-            // tipo de la excepción, nunca el token ni el slug (R-SEG-10).
+            // tipo de la excepción, nunca el token ni el slug (ADR-014).
             REGISTRO.warn("Fallo al resolver el tenant del token ({}): se rechaza la petición",
                     excepcion.getClass().getSimpleName());
             throw new TenantNoResueltoException();

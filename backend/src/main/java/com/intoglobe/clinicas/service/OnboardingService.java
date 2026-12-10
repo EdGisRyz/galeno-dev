@@ -14,27 +14,20 @@ import com.intoglobe.clinicas.model.PlanTipo;
 /**
  * Caso de uso público del onboarding: registrar una clínica y publicar el catálogo de planes.
  *
- * <p><strong>El alta es una sola transacción</strong> (S1). La organización y su primer
- * administrador se crean dentro de este método, y las dos escrituras se confirman o se deshacen
- * juntas: una clínica sin administración es un registro que nadie puede usar, y un administrador sin
- * organización apuntaría a un tenant inexistente. El {@code @Transactional} va aquí, en el caso de
- * uso, y no en cada servicio de dominio: cada uno de esos métodos abre su propia transacción cuando
- * se le llama por su cuenta, y al venir de aquí se suman a la de este método (propagación
+ * <p><strong>El alta es una sola transacción:</strong> la organización y su primer administrador se
+ * confirman o se deshacen juntos, porque una clínica sin administración es un registro que nadie puede
+ * usar. El {@code @Transactional} va aquí, en el caso de uso: los servicios de dominio abren su propia
+ * transacción cuando se les llama por su cuenta, y al venir de aquí se suman a esta (propagación
  * {@code REQUIRED}), que es la que decide el desenlace.</p>
  *
- * <p><strong>No reimplementa nada.</strong> La organización la crea {@link OrganizacionService} —con
- * su plan y su slug único— y la cuenta la crea {@link UsuarioService#crearAdministrador}, que es el
- * mismo camino que el alta de cuentas. Este servicio solo ordena las dos escrituras y traduce al
- * contrato de salida.</p>
+ * <p><strong>No reimplementa nada:</strong> la organización la crea {@link OrganizacionService} —con su
+ * plan y su slug único— y la cuenta {@link UsuarioService#crearAdministrador}, el mismo camino que el alta
+ * administrativa de cuentas. La identidad del administrador la aporta el puerto de alta de identidad, así
+ * que este caso de uso no cambia cuando ese puerto apunte a la plataforma
+ * ({@code docs/limitacion-alta-de-cuentas-auth.md}).</p>
  *
- * <p><strong>La identidad del administrador no se decide aquí (H1).</strong> Sale del puerto de alta
- * de identidad que usa {@link UsuarioService#crearAdministrador}, igual que en el alta administrativa
- * de cuentas. En desarrollo ese puerto genera un sustituto local; contra la plataforma devolverá el
- * {@code sub} de Auth, y este caso de uso no cambia. El estado de esa integración está en
- * {@code docs/limitacion-alta-de-cuentas-auth.md}.</p>
- *
- * <p>El catálogo de planes se publica desde {@link PlanTipo}, que es el único lugar donde viven las
- * etiquetas y los límites: el formulario los pinta en solo lectura y el registro no los recibe.</p>
+ * <p>El catálogo de planes se publica desde {@link PlanTipo}, único lugar donde viven las etiquetas y los
+ * límites.</p>
  */
 @Service
 public class OnboardingService {

@@ -19,25 +19,20 @@ import com.intoglobe.clinicas.repository.OrganizacionRepository;
 /**
  * Lógica de negocio de consultorios.
  *
- * <p>Orquesta los dos repositorios y el {@link ConsultorioMapper}. Las lecturas son
- * transacciones de solo lectura; las escrituras usan una transacción de lectura y
- * escritura. Un recurso inexistente se traduce a
- * {@link ResourceNotFoundException}, que el handler convierte en 404.</p>
+ * <p>Orquesta los repositorios y el {@link ConsultorioMapper}. Las lecturas son transacciones de solo
+ * lectura y un recurso inexistente se traduce a {@link ResourceNotFoundException}, que el handler
+ * convierte en 404.</p>
  *
- * <p>La organización que llega por el path se resuelve siempre contra
- * {@link OrganizacionRepository}. Sin esa comprobación, crear un consultorio bajo
- * una organización inexistente haría fallar la clave foránea y el cliente recibiría
- * un 500 en lugar de un 404; en {@code crear} la resolución no es una consulta
- * extra, porque aporta la entidad que el mapper necesita. En el listado anidado la
- * existencia del padre es parte del contrato: un id inexistente responde 404 y no
- * un {@code 200 []} que ocultaría el error del cliente.</p>
+ * <p>La organización del path se resuelve siempre contra {@link OrganizacionRepository}: sin esa
+ * comprobación, crear bajo una organización inexistente haría fallar la clave foránea y el cliente
+ * recibiría un 500 en vez de un 404. En el listado anidado la existencia del padre es parte del contrato:
+ * un id inexistente responde 404 y no un {@code 200 []} que ocultaría el error del cliente.</p>
  *
- * <p><strong>Aislamiento por tenant (R-SEG-04, D5.6):</strong> las cuatro operaciones por id
- * —buscar, actualizar, dar de baja y reactivar— reciben el {@code tenantId} del token y consultan
- * con {@link ConsultorioRepository#buscarPorIdYOrganizacion}. Un consultorio de otra
- * organización responde {@code 404}, igual que un identificador inexistente, para no
- * revelar que existe. El tenant lo aporta el llamador desde el claim del token —nunca desde
- * el path sin validar— porque el controlador ya lo obtuvo de {@code TenantAccessGuard}.</p>
+ * <p><strong>Aislamiento por tenant (ADR-021):</strong> las cuatro operaciones por id —buscar, actualizar,
+ * dar de baja y reactivar— reciben el {@code tenantId} del token y consultan con
+ * {@link ConsultorioRepository#buscarPorIdYOrganizacion}, así que un consultorio de otra organización
+ * responde {@code 404} igual que un identificador inexistente. El tenant lo aporta el llamador desde el
+ * claim, nunca desde el path sin validar.</p>
  */
 @Service
 public class ConsultorioService {
@@ -90,8 +85,8 @@ public class ConsultorioService {
     /**
      * Lista los consultorios activos de una organización, ordenados por nombre.
      *
-     * <p>Antes de listar comprueba que la organización exista: si el id del padre
-     * está mal escrito, el cliente debe recibir 404 en vez de una lista vacía.</p>
+     * <p>Antes de listar comprueba que la organización exista: si el id del padre está mal escrito, el
+     * cliente debe recibir 404 en vez de una lista vacía.</p>
      *
      * @param organizacionId organización dueña de los consultorios
      * @return consultorios activos de esa organización en su representación de salida
@@ -105,13 +100,12 @@ public class ConsultorioService {
     /**
      * Lista los consultorios de una organización.
      *
-     * <p>Por omisión devuelve solo los activos, que es el contrato declarado del listado. Con
-     * {@code incluirInactivos} devuelve también los dados de baja, para que la pantalla pueda
-     * ofrecer la reactivación en la misma fila (S8): el consultorio dado de baja por una
-     * refacción no puede desaparecer de la tabla cuando hay que volver a activarlo.</p>
+     * <p>Por omisión devuelve solo los activos. Con {@code incluirInactivos} devuelve también los dados de
+     * baja, para que la pantalla pueda ofrecer la reactivación en la misma fila: el consultorio dado de
+     * baja por una refacción no puede desaparecer de la tabla cuando hay que volver a activarlo.</p>
      *
-     * <p>Las comprobaciones de acceso no dependen del parámetro: la organización del path ya la
-     * contrastó el controlador contra el claim y aquí se comprueba que exista.</p>
+     * <p>Las comprobaciones de acceso no dependen del parámetro: la organización del path ya la contrastó
+     * el controlador contra el claim y aquí se comprueba que exista.</p>
      *
      * @param organizacionId organización dueña de los consultorios
      * @param incluirInactivos si se incluyen también los consultorios dados de baja
@@ -153,16 +147,13 @@ public class ConsultorioService {
     }
 
     /**
-     * Aplica la baja lógica de un consultorio. Es idempotente: desactivar un
-     * consultorio ya inactivo no produce error.
+     * Aplica la baja lógica de un consultorio. Es idempotente: desactivar uno ya inactivo no produce error.
      *
-     * <p><strong>No se da de baja el consultorio principal de un médico activo (S6).</strong>
-     * Ese consultorio es la referencia por defecto de la agenda del médico, y su baja dejaría a
-     * un médico «activo» con la agenda apuntando a una sala cerrada. Se responde
-     * {@link ConsultorioPrincipalConMedicoActivoException} —{@code 409}— con el camino para
-     * desbloquear la operación: dar de baja primero al médico. Si el único médico que lo tiene
-     * como principal está inactivo, la baja se permite; es la mitad de la invariante que deja
-     * sitio a la reactivación del médico (S7).</p>
+     * <p><strong>No se da de baja el consultorio principal de un médico activo.</strong> Es la referencia
+     * por defecto de la agenda, y su baja dejaría a un médico «activo» con la agenda apuntando a una sala
+     * cerrada; se responde {@code 409} con el camino para desbloquear —dar de baja primero al médico—. Si el
+     * único médico que lo tiene como principal está inactivo, la baja se permite: es la mitad de la
+     * invariante que deja sitio a la reactivación del médico.</p>
      *
      * @param id       identificador del consultorio a desactivar
      * @param tenantId organización del token de la petición
@@ -182,13 +173,11 @@ public class ConsultorioService {
     }
 
     /**
-     * Reactiva un consultorio dado de baja lógica. Es idempotente: activar uno que ya está
-     * activo no produce error ni duplica la fila. Solo cambia {@code activo}.
+     * Reactiva un consultorio dado de baja lógica. Es idempotente y solo cambia {@code activo}.
      *
-     * <p><strong>Por qué existe:</strong> el caso típico es el consultorio que se dio de baja
-     * por una refacción. Sin esta operación, la única forma de volver a usarlo era crear otro,
-     * y los médicos y las citas que lo referencian quedaban colgados del viejo. La baja es
-     * lógica precisamente para poder deshacerla.</p>
+     * <p>El caso típico es el consultorio que se dio de baja por una refacción: sin esta operación, la única
+     * forma de volver a usarlo era crear otro, y los médicos y las citas que lo referencian quedaban
+     * colgados del viejo.</p>
      *
      * @param id       identificador del consultorio a reactivar
      * @param tenantId organización del token de la petición

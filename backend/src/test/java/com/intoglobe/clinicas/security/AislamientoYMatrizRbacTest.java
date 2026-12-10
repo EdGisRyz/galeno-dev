@@ -94,7 +94,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *       {@link #familiaDenegadaDeRecepcionResponde403}).</li>
  *   <li><strong>IDOR por id</strong>: token de A contra recursos de B en las operaciones por id de
  *       consultorio y médico, más las cuentas de usuario → {@code 404} sin revelar el recurso ni su
- *       organización ({@link #recursoDeOtroTenantResponde404SinRevelarlo()}).</li>
+ *       organización ({@link #recursoDeOtroTenantResponde404SinRevelarlo()}), y las dos caras del
+ *       contrato de errores en pacientes y cuentas, que es donde el acotamiento por organización se
+ *       resolvió en el {@code WHERE} de la consulta
+ *       ({@link #elPathDeOtraOrganizacionResponde403EnPacientesYCuentas()} y
+ *       {@link #elPacienteYLaCuentaDeOtraOrganizacionPedidosPorIdResponde404()}).</li>
  *   <li><strong>R8.3(a)</strong>: {@code GET /organizaciones} devuelve solo la organización
  *       del token ({@link #listarOrganizacionesDevuelveSoloLaDelToken()}).</li>
  * </ul>
@@ -1575,6 +1579,81 @@ class AislamientoYMatrizRbacTest {
                 .isEmpty();
     }
 
+    // ------------------------------------------------------------------
+    // El contrato de errores de T8b: el path ajeno responde 403 y el recurso ajeno 404
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("El path de otra organización responde 403 en pacientes y cuentas: no es un 404")
+    void elPathDeOtraOrganizacionResponde403EnPacientesYCuentas() throws Exception {
+        String rutaPacientesB = "/api/v1/organizaciones/" + organizacionB.getId() + "/pacientes";
+        String rutaUsuariosB = "/api/v1/organizaciones/" + organizacionB.getId() + "/usuarios";
+
+        // Las cuatro rutas con organización del path: el listado y el alta de cada módulo. Un 404
+        // aquí confirmaría que la organización ajena no existe, que es justo lo que no se sabe.
+        afirmar403(ejecutar(get(rutaPacientesB), tokenAdminA), rutaPacientesB);
+        afirmar403(ejecutar(post(rutaPacientesB)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_PACIENTE_NUEVO), tokenAdminA), rutaPacientesB);
+        afirmar403(ejecutar(get(rutaUsuariosB), tokenAdminA), rutaUsuariosB);
+        afirmar403(ejecutar(post(rutaUsuariosB)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_USUARIO_NUEVO), tokenAdminA), rutaUsuariosB);
+
+        assertThat(pacienteRepository.listarActivosPorOrganizacion(organizacionB.getId()))
+                .as("el 403 del path no puede crear ni exponer pacientes del tenant ajeno")
+                .extracting(Paciente::getId)
+                .containsExactly(pacienteB.getId());
+        assertThat(usuarioRepository.listarPorOrganizacion(organizacionB.getId()))
+                .as("el 403 del path no puede crear cuentas en el tenant ajeno")
+                .isEmpty();
+    }
+
+    @Test
+    @DisplayName("Un paciente o una cuenta de otra organización pedidos por id responden 404 y no 403")
+    void elPacienteYLaCuentaDeOtraOrganizacionPedidosPorIdResponde404() throws Exception {
+        Usuario cuentaAjena = usuarioRepository.save(new Usuario(organizacionB, null, null, null,
+                "cuenta.idor.beta@example.com", RolUsuario.RECEPCIONISTA, UUID.randomUUID()));
+        String pacienteAjeno = "/api/v1/pacientes/" + pacienteB.getId();
+        String cuentaAjenaRuta = "/api/v1/usuarios/" + cuentaAjena.getId();
+
+        afirmar404(ejecutar(get(pacienteAjeno), tokenAdminA), pacienteAjeno, "Paciente", pacienteB.getId());
+        afirmar404(ejecutar(put(pacienteAjeno)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_PACIENTE_ACTUALIZADO), tokenAdminA), pacienteAjeno, "Paciente",
+                pacienteB.getId());
+        afirmar404(ejecutar(post(pacienteAjeno + "/activar"), tokenAdminA), pacienteAjeno + "/activar",
+                "Paciente", pacienteB.getId());
+        afirmar404(ejecutar(get(cuentaAjenaRuta), tokenAdminA), cuentaAjenaRuta, "Usuario",
+                cuentaAjena.getId());
+        afirmar404(ejecutar(post(cuentaAjenaRuta + "/activar"), tokenAdminA),
+                cuentaAjenaRuta + "/activar", "Usuario", cuentaAjena.getId());
+
+        // El 404 de un recurso ajeno es el mismo cuerpo que el de un id inexistente: la respuesta no
+        // distingue «no existe» de «es de otra clínica», que es la razón de que sea 404 y no 403.
+        String pacienteInexistente = "/api/v1/pacientes/" + UUID.randomUUID();
+        String cuentaInexistente = "/api/v1/usuarios/" + UUID.randomUUID();
+        assertThat(plantillaDeMensaje(cuerpoDe(get(pacienteAjeno)), pacienteB.getId().toString()))
+                .as("el 404 de un paciente ajeno no puede distinguirse del de un id inexistente")
+                .isEqualTo(plantillaDeMensaje(cuerpoDe(get(pacienteInexistente)),
+                        pacienteInexistente.substring(pacienteInexistente.lastIndexOf('/') + 1)));
+        assertThat(plantillaDeMensaje(cuerpoDe(get(cuentaAjenaRuta)), cuentaAjena.getId().toString()))
+                .as("el 404 de una cuenta ajena no puede distinguirse del de un id inexistente")
+                .isEqualTo(plantillaDeMensaje(cuerpoDe(get(cuentaInexistente)),
+                        cuentaInexistente.substring(cuentaInexistente.lastIndexOf('/') + 1)));
+
+        // Y ninguna de las rutas por id tocó al paciente ni a la cuenta del tenant ajeno.
+        assertThat(pacienteRepository.findById(pacienteB.getId()).orElseThrow().getNombre())
+                .as("un PUT rechazado no puede renombrar al paciente ajeno")
+                .isNotEmpty();
+        assertThat(pacienteRepository.findById(pacienteB.getId()).orElseThrow().isActivo())
+                .as("un POST /activar rechazado no puede tocar el estado del paciente ajeno")
+                .isTrue();
+        assertThat(usuarioRepository.findById(cuentaAjena.getId()).orElseThrow().isActivo())
+                .as("un POST /activar rechazado no puede activar la cuenta ajena")
+                .isTrue();
+    }
+
     @Test
     @DisplayName("Una lectura por id de mi propio tenant funciona y la de otro tenant da 404, con el mismo token")
     void laLecturaPorIdDistinguePropioDeAjeno() throws Exception {
@@ -1822,6 +1901,17 @@ class AislamientoYMatrizRbacTest {
                 .andExpect(jsonPath("$.error").value("Not Found"))
                 .andExpect(jsonPath("$.mensaje").value("No se encontró el recurso " + recurso + " con id: " + id))
                 .andExpect(jsonPath("$.ruta").value(ruta));
+    }
+
+    /**
+     * Devuelve el cuerpo JSON de una petición, para comparar dos respuestas de error.
+     *
+     * @param peticion petición ya construida
+     * @return el cuerpo de la respuesta
+     * @throws Exception si la petición no se puede ejecutar
+     */
+    private String cuerpoDe(MockHttpServletRequestBuilder peticion) throws Exception {
+        return ejecutar(peticion, tokenAdminA).andReturn().getResponse().getContentAsString();
     }
 
     /**

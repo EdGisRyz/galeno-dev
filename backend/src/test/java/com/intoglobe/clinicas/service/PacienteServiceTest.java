@@ -13,6 +13,10 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.access.AccessDeniedException;
 
 import com.intoglobe.clinicas.dto.request.PacienteRequest;
@@ -24,6 +28,9 @@ import com.intoglobe.clinicas.integracion.audit.RegistroDeAuditoria;
 import com.intoglobe.clinicas.model.Organizacion;
 import com.intoglobe.clinicas.model.Paciente;
 import com.intoglobe.clinicas.model.PlanTipo;
+import com.intoglobe.clinicas.paginacion.Pagina;
+import com.intoglobe.clinicas.paginacion.PeticionDePagina;
+import com.intoglobe.clinicas.paginacion.PropiedadesDePaginacion;
 import com.intoglobe.clinicas.repository.OrganizacionRepository;
 import com.intoglobe.clinicas.repository.PacienteRepository;
 
@@ -31,7 +38,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
@@ -141,7 +150,7 @@ class PacienteServiceTest {
         var paciente = pacientePersistido(organizacion);
         var createdAt = OffsetDateTime.parse("2025-01-15T10:30:00-06:00");
         doReturn(createdAt).when(paciente).getCreatedAt();
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), organizacionId)).thenReturn(Optional.of(paciente));
 
         var respuesta = pacienteService.buscarPorId(paciente.getId(), actorDe(organizacionId));
 
@@ -162,7 +171,7 @@ class PacienteServiceTest {
     void buscarPorId_shouldThrowResourceNotFoundException_whenPacienteMissing() {
         var id = UUID.randomUUID();
         var tenantId = UUID.randomUUID();
-        when(pacienteRepository.findById(id)).thenReturn(Optional.empty());
+        when(pacienteRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> pacienteService.buscarPorId(id, actorDe(tenantId)))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -176,15 +185,15 @@ class PacienteServiceTest {
         var organizacion = organizacionConId(UUID.randomUUID());
         var paciente = pacientePersistido(organizacion);
         var otroTenant = UUID.randomUUID();
-        // La fila existe, pero la comparación en memoria de la organización con el tenant
-        // la descarta: el cliente recibe el mismo 404 que un id inexistente.
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        // La fila es de otra organización y la consulta acotada no la devuelve: el cliente
+        // recibe el mismo 404 que un id inexistente.
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), otroTenant)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> pacienteService.buscarPorId(paciente.getId(), actorDe(otroTenant)))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Paciente")
                 .hasMessageContaining(paciente.getId().toString());
-        verify(pacienteRepository).findById(paciente.getId());
+        verify(pacienteRepository).buscarPorIdYOrganizacion(paciente.getId(), otroTenant);
     }
 
     @Test
@@ -228,23 +237,107 @@ class PacienteServiceTest {
         var organizacionAjena = UUID.randomUUID();
         var tenantId = UUID.randomUUID();
 
-        assertThatThrownBy(() -> pacienteService.listarPorOrganizacion(organizacionAjena, actorDe(tenantId)))
+        assertThatThrownBy(() -> pacienteService.listarPorOrganizacion(organizacionAjena, actorDe(tenantId),
+                false, PeticionDePagina.sinParametros()))
                 .as("el path es una afirmación del cliente: desmentirla no cuesta ninguna lectura")
                 .isInstanceOf(AccessDeniedException.class);
         verify(organizacionRepository, never()).findById(any(UUID.class));
+        verify(pacienteRepository, never()).paginarActivosPorOrganizacion(any(UUID.class), any(Pageable.class));
         verify(pacienteRepository, never()).listarActivosPorOrganizacion(any(UUID.class));
     }
 
     @Test
-    @DisplayName("actualizar reemplaza los seis campos editables y conserva id, activo, createdAt y organización")
-    void actualizar_shouldReplaceEditableFieldsAndPreserveImmutableOnes() {
+    @DisplayName("sin parámetros de página el listado conserva la consulta de siempre y su total")
+    void listarPorOrganizacion_shouldKeepTheCurrentQuery_whenNotPaginated() {
         var organizacionId = UUID.randomUUID();
+        var organizacion = organizacionConId(organizacionId);
+        var primero = pacientePersistidoConNombre(organizacion, "Ana Alfa");
+        var segundo = pacientePersistidoConNombre(organizacion, "Beto Beta");
+        when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.of(organizacion));
+        when(pacienteRepository.listarActivosPorOrganizacion(organizacionId))
+                .thenReturn(List.of(primero, segundo));
+
+        Pagina<PacienteResponse> pagina = pacienteService.listarPorOrganizacion(organizacionId,
+                actorDe(organizacionId), false, PeticionDePagina.sinParametros());
+
+        assertThat(pagina.paginada()).isFalse();
+        assertThat(pagina.total()).isEqualTo(2);
+        assertThat(pagina.contenido()).extracting(PacienteResponse::nombre)
+                .containsExactly("Ana Alfa", "Beto Beta");
+        verify(pacienteRepository, never()).paginarActivosPorOrganizacion(any(UUID.class), any(Pageable.class));
+    }
+
+    @Test
+    @DisplayName("con ventana el repositorio recibe el Pageable: no se pagina en memoria")
+    void listarPorOrganizacion_shouldPassThePageableToTheRepository_whenPaginated() {
+        var organizacionId = UUID.randomUUID();
+        var organizacion = organizacionConId(organizacionId);
+        var quinto = pacientePersistidoConNombre(organizacion, "Eva Epsilon");
+        when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.of(organizacion));
+        when(pacienteRepository.paginarActivosPorOrganizacion(eq(organizacionId), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(quinto),
+                        PageRequest.of(2, 2, Sort.by("nombre", "id")), 5));
+
+        Pagina<PacienteResponse> pagina = pacienteService.listarPorOrganizacion(organizacionId,
+                actorDe(organizacionId), false, PeticionDePagina.desde("2", "2", null,
+                        new PropiedadesDePaginacion(50, 200)));
+
+        var captor = ArgumentCaptor.forClass(Pageable.class);
+        verify(pacienteRepository).paginarActivosPorOrganizacion(eq(organizacionId), captor.capture());
+        assertThat(captor.getValue().getPageNumber()).isEqualTo(2);
+        assertThat(captor.getValue().getPageSize()).isEqualTo(2);
+        assertThat(captor.getValue().getOffset())
+                .as("el desplazamiento viaja a la consulta: el recorte no ocurre en memoria")
+                .isEqualTo(4);
+        assertThat(captor.getValue().getSort()).extracting(Sort.Order::getProperty)
+                .as("el orden por omisión sigue siendo nombre ascendente")
+                .containsExactly("nombre", "id");
+        verify(pacienteRepository, never()).listarActivosPorOrganizacion(any(UUID.class));
+
+        assertThat(pagina.total())
+                .as("el total es el del filtro, no el de la página")
+                .isEqualTo(5);
+        assertThat(pagina.contenido()).hasSize(1);
+        assertThat(pagina.paginada()).isTrue();
+        assertThat(pagina.pagina()).isEqualTo(2);
+        assertThat(pagina.tamano()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("con incluirInactivos la consulta paginada es la de todos y el total los cuenta")
+    void listarPorOrganizacion_shouldQueryTheFullListAndCountThem_whenIncluirInactivos() {
+        var organizacionId = UUID.randomUUID();
+        var organizacion = organizacionConId(organizacionId);
+        var activo = pacientePersistidoConNombre(organizacion, "Ana Alfa");
+        var inactivo = pacientePersistidoConNombre(organizacion, "Zoe Inactiva");
+        inactivo.desactivar();
+        when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.of(organizacion));
+        when(pacienteRepository.paginarPorOrganizacion(eq(organizacionId), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(activo, inactivo),
+                        PageRequest.of(0, 10, Sort.by("nombre", "id")), 12));
+
+        Pagina<PacienteResponse> pagina = pacienteService.listarPorOrganizacion(organizacionId,
+                actorDe(organizacionId), true, PeticionDePagina.desde("0", "10", null,
+                        new PropiedadesDePaginacion(50, 200)));
+
+        assertThat(pagina.total())
+                .as("el total lo pone el count del filtro, no las filas de la ventana")
+                .isEqualTo(12);
+        assertThat(pagina.contenido()).extracting(PacienteResponse::activo)
+                .containsExactly(true, false);
+        verify(pacienteRepository).paginarPorOrganizacion(eq(organizacionId), any(Pageable.class));
+        verify(pacienteRepository, never()).paginarActivosPorOrganizacion(any(UUID.class), any(Pageable.class));
+    }
+
+    @Test
+    @DisplayName("actualizar reemplaza los seis campos editables y conserva id, activo, createdAt y organización")
+    void actualizar_shouldReplaceEditableFieldsAndPreserveImmutableOnes() {        var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         var paciente = pacientePersistido(organizacion);
         var createdAt = OffsetDateTime.parse("2025-01-15T10:30:00-06:00");
         doReturn(createdAt).when(paciente).getCreatedAt();
         var idOriginal = paciente.getId();
-        when(pacienteRepository.findById(idOriginal)).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(idOriginal, organizacionId)).thenReturn(Optional.of(paciente));
         when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
         var request = new PacienteRequest("María López Ruiz", "+52 55 9999 8888",
                 LocalDate.of(1990, 7, 2), "M", "maria.ruiz@example.com", "Sin notas previas",
@@ -277,7 +370,7 @@ class PacienteServiceTest {
     void actualizar_shouldThrowResourceNotFoundException_whenPacienteMissing() {
         var id = UUID.randomUUID();
         var tenantId = UUID.randomUUID();
-        when(pacienteRepository.findById(id)).thenReturn(Optional.empty());
+        when(pacienteRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> pacienteService.actualizar(id, actorDe(tenantId), requestCompleto()))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -292,7 +385,7 @@ class PacienteServiceTest {
         var organizacion = organizacionConId(UUID.randomUUID());
         var paciente = pacientePersistido(organizacion);
         var otroTenant = UUID.randomUUID();
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), otroTenant)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> pacienteService.actualizar(paciente.getId(), actorDe(otroTenant), requestCompleto()))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -307,7 +400,7 @@ class PacienteServiceTest {
         var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         var paciente = pacientePersistido(organizacion);
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), organizacionId)).thenReturn(Optional.of(paciente));
         when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
         pacienteService.desactivar(paciente.getId(), actorDe(organizacionId));
@@ -322,7 +415,7 @@ class PacienteServiceTest {
     void desactivar_shouldRemainIdempotent_whenCalledTwice() {
         var organizacion = organizacionConId(UUID.randomUUID());
         var paciente = pacientePersistido(organizacion);
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), organizacion.getId())).thenReturn(Optional.of(paciente));
         when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
         assertThatCode(() -> {
@@ -339,7 +432,7 @@ class PacienteServiceTest {
     void desactivar_shouldThrowResourceNotFoundException_whenPacienteMissing() {
         var id = UUID.randomUUID();
         var tenantId = UUID.randomUUID();
-        when(pacienteRepository.findById(id)).thenReturn(Optional.empty());
+        when(pacienteRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> pacienteService.desactivar(id, actorDe(tenantId)))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -356,7 +449,7 @@ class PacienteServiceTest {
         var paciente = pacientePersistido(organizacion);
         paciente.desactivar();
         assertThat(paciente.isActivo()).isFalse();
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), organizacionId)).thenReturn(Optional.of(paciente));
         when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
         pacienteService.activar(paciente.getId(), actorDe(organizacionId));
@@ -371,7 +464,7 @@ class PacienteServiceTest {
     void activar_shouldRemainIdempotent_whenPacienteIsAlreadyActive() {
         var organizacion = organizacionConId(UUID.randomUUID());
         var paciente = pacientePersistido(organizacion);
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), organizacion.getId())).thenReturn(Optional.of(paciente));
         when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
         assertThatCode(() -> {
@@ -388,7 +481,7 @@ class PacienteServiceTest {
     void activar_shouldThrowResourceNotFoundException_whenPacienteMissing() {
         var id = UUID.randomUUID();
         var tenantId = UUID.randomUUID();
-        when(pacienteRepository.findById(id)).thenReturn(Optional.empty());
+        when(pacienteRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> pacienteService.activar(id, actorDe(tenantId)))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -404,7 +497,7 @@ class PacienteServiceTest {
         var paciente = pacientePersistido(organizacion);
         paciente.desactivar();
         var otroTenant = UUID.randomUUID();
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), otroTenant)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> pacienteService.activar(paciente.getId(), actorDe(otroTenant)))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -419,7 +512,7 @@ class PacienteServiceTest {
         var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         var paciente = pacientePersistido(organizacion);
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), organizacionId)).thenReturn(Optional.of(paciente));
         when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
         var request = new PacienteRequest("María López Ramírez", null, null, null, null, null,
                 null, null, null, null, null, null);
@@ -533,7 +626,7 @@ class PacienteServiceTest {
         var organizacion = organizacionConId(organizacionId);
         var paciente = pacientePersistido(organizacion);
         var otro = pacientePersistidoConNombre(organizacion, "Otro Paciente");
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), organizacionId)).thenReturn(Optional.of(paciente));
         when(pacienteRepository.buscarPorOrganizacionYCurp(organizacionId, CURP))
                 .thenReturn(Optional.of(otro));
 
@@ -553,7 +646,7 @@ class PacienteServiceTest {
         var organizacion = organizacionConId(organizacionId);
         var paciente = pacientePersistido(organizacion);
         paciente.registrarFicha(CURP, null, null, null, null, null);
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), organizacionId)).thenReturn(Optional.of(paciente));
         when(pacienteRepository.buscarPorOrganizacionYCurp(organizacionId, CURP))
                 .thenReturn(Optional.of(paciente));
         when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
@@ -575,7 +668,7 @@ class PacienteServiceTest {
         var paciente = pacientePersistido(organizacion);
         paciente.registrarFicha(CURP, "Comerciante", "Av. Reforma 123, Col. Centro",
                 "Rosa Ramírez Silva", "+52 55 5555 8765", "Madre");
-        when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
+        when(pacienteRepository.buscarPorIdYOrganizacion(paciente.getId(), organizacionId)).thenReturn(Optional.of(paciente));
         when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
         var respuesta = pacienteService.actualizar(paciente.getId(), actorDe(organizacionId), requestCompleto());
@@ -623,6 +716,20 @@ class PacienteServiceTest {
                 "+52 55 5555 8765", "Madre");
     }
 
+    @Test
+    @DisplayName("buscarPorId consulta con el tenant del token y no filtra la organización en memoria")
+    void buscarPorId_shouldQueryTheRepositoryWithTheTenant() {
+        var organizacionId = UUID.randomUUID();
+        var id = UUID.randomUUID();
+        when(pacienteRepository.buscarPorIdYOrganizacion(id, organizacionId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> pacienteService.buscarPorId(id, actorDe(organizacionId)))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        verify(pacienteRepository).buscarPorIdYOrganizacion(id, organizacionId);
+        verify(pacienteRepository, never()).findById(any(UUID.class));
+    }
+
     /**
      * Actor de una petición simulada: un usuario fijo y el tenant indicado.
      *
@@ -646,10 +753,15 @@ class PacienteServiceTest {
     /**
      * Organización con identidad simulada. Se usa un espía en vez de reflexión para
      * respetar la prohibición de poblar entidades por reflexión.
+     *
+     * <p>La simulación de {@code getId()} es {@code lenient} a propósito: el acotamiento por
+     * organización viaja en el {@code WHERE} de la consulta, así que las pruebas cuyo desenlace no
+     * depende del identificador de la organización no lo leen. Fallar por una simulación sin uso
+     * sería fallar por un motivo que la prueba no está midiendo.</p>
      */
     private static Organizacion organizacionConId(UUID id) {
         var organizacion = spy(organizacionTransitoria());
-        doReturn(id).when(organizacion).getId();
+        lenient().doReturn(id).when(organizacion).getId();
         return organizacion;
     }
 

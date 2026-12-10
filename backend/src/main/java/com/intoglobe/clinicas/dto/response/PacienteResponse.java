@@ -9,17 +9,10 @@ import io.swagger.v3.oas.annotations.media.Schema;
 /**
  * Representación de salida de un paciente.
  *
- * <p>Es plano: expone la organización únicamente como su identificador, nunca como
- * entidad anidada. Así la serialización no depende de una asociación perezosa (que
- * podría fallar fuera de la transacción) y no se filtra el estado completo de la
- * organización del tenant.</p>
- *
- * <p>{@code createdAt} es {@link OffsetDateTime} porque la columna
- * {@code paciente.created_at} es {@code TIMESTAMP WITH TIME ZONE} en V1: con
- * {@link java.time.LocalDateTime} se perdería el desplazamiento horario y el instante
- * dejaría de ser el mismo. El campo es de solo lectura —el cliente nunca lo envía— y
- * {@code activo} refleja la baja lógica, que en este módulo se revierte con
- * {@code activar}.</p>
+ * <p>Es plano porque expone la organización solo como su identificador: la serialización no depende de
+ * una asociación perezosa —que podría fallar fuera de la transacción— ni filtra el estado completo de la
+ * organización. {@code createdAt} es {@link OffsetDateTime} porque la columna es
+ * {@code TIMESTAMP WITH TIME ZONE}, y {@code activo} refleja la baja lógica.</p>
  *
  * @param id              identificador único asignado por el sistema
  * @param organizacionId  identificador de la organización dueña del paciente

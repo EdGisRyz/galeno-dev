@@ -3,43 +3,34 @@ package com.intoglobe.clinicas.integracion.audit;
 /**
  * Qué operación se auditó.
  *
- * <p>Es un catálogo cerrado a propósito: la acción se elige, no se escribe. Una acción como
- * texto libre invitaría a colar en ella lo que el evento no debe llevar —el nombre del paciente,
- * un diagnóstico, el motivo de la consulta—, que es exactamente el contenido que la auditoría de
- * accesos no registra. Un valor nuevo exige tocar este enum, y ese cambio se revisa.</p>
+ * <p><strong>Catálogo cerrado a propósito:</strong> la acción se elige, no se escribe. Una acción de
+ * texto libre invitaría a colar en ella lo que el evento no debe llevar —el nombre del paciente, un
+ * diagnóstico—, que es justo lo que la auditoría de accesos no registra; un valor nuevo exige tocar
+ * este enum, y ese cambio se revisa.</p>
  *
- * <p>Solo se audita la operación que tuvo éxito: un rechazo por organización ajena (403) o por
- * paciente de otra organización (404) no es un acceso concedido y no produce evento. Los rechazos
- * de seguridad ya tienen su registro propio (R-SEG-10, ADR-014).</p>
+ * <p>Solo se audita la operación que tuvo éxito: un rechazo por organización ajena ({@code 403}) o por
+ * paciente de otra organización ({@code 404}) no es un acceso concedido y no produce evento. Los
+ * rechazos de seguridad tienen su registro propio (ADR-014).</p>
  */
 public enum AccionAuditada {
 
-    /** Alta de un paciente. */
     ALTA_DE_PACIENTE,
 
-    /** Consulta de un paciente concreto por identificador. */
     CONSULTA_DE_PACIENTE,
 
-    /** Edición de los datos de un paciente existente. */
     EDICION_DE_PACIENTE,
 
-    /** Baja lógica de un paciente. */
     BAJA_DE_PACIENTE,
 
     /**
-     * Reactivación de un paciente dado de baja lógica.
-     *
-     * <p>Es una escritura con la misma forma que la baja y cambia el estado del registro, así que
-     * dejar el par baja/reactivación con un solo lado auditado dejaría un hueco en la bitácora
-     * justo en la operación que devuelve un expediente a circulación.</p>
+     * Misma forma que la baja y mismo efecto: dejar el par baja/reactivación con un solo lado auditado
+     * dejaría un hueco justo en la operación que devuelve un expediente a circulación.
      */
     REACTIVACION_DE_PACIENTE,
 
     /**
-     * Consulta masiva: el listado de los pacientes de una organización.
-     *
-     * <p>Es una acción distinta de {@link #CONSULTA_DE_PACIENTE} porque el acceso también lo es:
-     * el listado expone el conjunto, no un expediente.</p>
+     * El listado expone el conjunto y no un expediente, así que el acceso es otro y se audita aparte de
+     * {@link #CONSULTA_DE_PACIENTE}.
      */
     LISTADO_DE_PACIENTES
 }

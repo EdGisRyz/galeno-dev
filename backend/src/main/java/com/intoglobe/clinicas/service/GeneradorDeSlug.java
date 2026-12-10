@@ -9,34 +9,22 @@ import java.util.regex.Pattern;
  *
  * <p>El slug es la clave con la que el servicio de identidad identifica a la clínica en el claim
  * {@code tenantId}; la columna {@code organizacion.slug} es {@code VARCHAR(60)} y única en toda la
- * plataforma ({@code organizacion_slug_key}, migración V2). Por eso el texto que sale de aquí tiene
- * que ser: minúsculas, sin acentos, sin espacios y sin nada que una URL o un claim no admitan.</p>
+ * plataforma ({@code organizacion_slug_key}, migración V2). De ahí que el texto salga en minúsculas, sin
+ * acentos, sin espacios y sin nada que una URL o un claim no admitan. <strong>Esta clase solo compone el
+ * texto:</strong> que el slug esté libre lo decide {@link OrganizacionService} y la última palabra la tiene
+ * la restricción única de la base, así que aquí no hay repositorio y la regla de forma se prueba sin
+ * contexto de Spring.</p>
  *
- * <p><strong>Esta clase solo compone el texto.</strong> Que el slug esté libre lo decide
- * {@link OrganizacionService}, que consulta la tabla, y la última palabra la tiene la restricción
- * única de la base. La separación importa: aquí no hay repositorio y por eso la regla de forma se
- * puede probar sin contexto de Spring.</p>
+ * <p><strong>Los acentos se descomponen, no se borran:</strong> {@link Normalizer.Form#NFKD} separa cada
+ * letra acentuada en su letra base más una marca, y las marcas se descartan, así que {@code Clínica} produce
+ * {@code clinica} y no {@code clnica}.</p>
  *
- * <p><strong>Los acentos se descomponen, no se borran.</strong> {@link Normalizer.Form#NFKD} separa
- * cada letra acentuada en su letra base más una marca combinada, y las marcas se descartan: así
- * {@code Clínica} produce {@code clinica} y no {@code clnica}, que es lo que daría eliminar los
- * caracteres no ASCII a secas.</p>
- *
- * <p><strong>Un slug nunca tiene forma de UUID (H8).</strong> El claim {@code tenantId} admite dos
- * formas: un UUID canónico, que {@code JwtAuthenticationFilter} usa tal cual sin consultar nada, y
- * un slug, que resuelve contra la tabla de organizaciones. Si el nombre de una clínica fuera, por
- * ejemplo, {@code 3f1c2b7a-8d4e-4a9b-9c1f-2e6d5a7b8c90}, la normalización produciría exactamente
- * ese texto y el slug quedaría indistinguible de un identificador: el token se leería como el id
- * directo y el slug de la clínica nunca se resolvería. Por eso, cuando el texto normalizado cae en
- * la forma canónica de UUID, se le añade el sufijo {@link #SUFIJO_NO_UUID}.</p>
- *
- * <p><strong>Por qué un sufijo y no un rechazo.</strong> Ese texto puede ser el nombre real de una
- * clínica —alguien pega un identificador como nombre, o la organización se llama así por cualquier
- * razón—, y rechazar el registro dejaría ese nombre imposible de dar de alta. El sufijo conserva la
- * derivación (el slug sigue saliendo del nombre), la hace determinista (el mismo nombre da siempre
- * el mismo slug) y rompe la ambigüedad sin perder el texto original. {@link #conSufijo(String, int)}
- * sigue siendo el mecanismo de desambiguación por colisión: un slug ya desambiguado aquí recibe su
- * {@code -2} como cualquier otro.</p>
+ * <p><strong>Un slug nunca tiene forma de UUID:</strong> el claim {@code tenantId} admite un UUID canónico
+ * —que el filtro usa tal cual, sin consultar nada— o un slug, que se resuelve contra la tabla. Si el nombre
+ * de una clínica fuera {@code 3f1c2b7a-…}, la normalización produciría ese texto y el slug quedaría
+ * indistinguible de un identificador. Cuando eso pasa se añade {@link #SUFIJO_NO_UUID} en vez de rechazar el
+ * registro, que dejaría ese nombre imposible de dar de alta; la derivación sigue siendo determinista y
+ * {@link #conSufijo(String, int)} sigue siendo el mecanismo de desambiguación por colisión.</p>
  */
 public final class GeneradorDeSlug {
 
@@ -44,13 +32,12 @@ public final class GeneradorDeSlug {
     public static final int LONGITUD_MAXIMA = 60;
 
     /**
-     * Sufijo que aparta un slug de la forma canónica de UUID, para que el claim {@code tenantId}
-     * se lea siempre como slug y nunca como identificador directo.
+     * Sufijo que aparta un slug de la forma canónica de UUID, para que el claim {@code tenantId} se lea
+     * siempre como slug y nunca como identificador directo.
      *
      * <p>Se eligió {@code -clinica} y no un número porque un número es el lenguaje de
-     * {@link #conSufijo(String, int)} —«el segundo con este nombre»—, y aquí no hay ninguna
-     * colisión: el sufijo solo dice «esto es un nombre, no un identificador». Cabe en la columna:
-     * la forma canónica de UUID mide 36 caracteres y el sufijo otros 8.</p>
+     * {@link #conSufijo(String, int)} —«el segundo con este nombre»— y aquí no hay colisión: el sufijo solo
+     * dice «esto es un nombre». Cabe en la columna: 36 caracteres de UUID más 8 del sufijo.</p>
      */
     public static final String SUFIJO_NO_UUID = "-clinica";
 
@@ -88,12 +75,8 @@ public final class GeneradorDeSlug {
     }
 
     /**
-     * Añade {@link #SUFIJO_NO_UUID} cuando el slug cayó exactamente en la forma canónica de UUID.
-     *
-     * <p>El sufijo se reserva antes de recortar, igual que en {@link #conSufijo(String, int)}: así
-     * nunca se pierde y el resultado sigue cabiendo en la columna. La forma canónica de UUID mide 36
-     * caracteres, muy por debajo de los 60, así que el recorte no entra en juego en la práctica; se
-     * hace igual para que la regla no dependa de esa cuenta.</p>
+     * Añade {@link #SUFIJO_NO_UUID} cuando el slug cayó exactamente en la forma canónica de UUID. El sufijo
+     * se reserva antes de recortar, como en {@link #conSufijo(String, int)}, para que nunca se pierda.
      *
      * @param slug slug ya normalizado y recortado
      * @return el mismo slug, o el slug con el sufijo si tenía forma de UUID
@@ -108,10 +91,9 @@ public final class GeneradorDeSlug {
     /**
      * Compone la variante con sufijo de un slug base, para cuando el base ya está tomado.
      *
-     * <p>El sufijo se reserva <strong>antes</strong> de recortar el base, de modo que
-     * {@code base-12} quepa completo en los 60 caracteres y el sufijo nunca se pierda: si se
-     * recortara después, dos clínicas con un nombre muy largo colisionarían justo en el texto que
-     * las distingue.</p>
+     * <p>El sufijo se reserva <strong>antes</strong> de recortar el base, de modo que {@code base-12} quepa
+     * completo en los 60 caracteres: si se recortara después, dos clínicas con un nombre muy largo
+     * colisionarían justo en el texto que las distingue.</p>
      *
      * @param base   slug base devuelto por {@link #aPartirDe(String)}
      * @param numero número de la variante; a partir de 2

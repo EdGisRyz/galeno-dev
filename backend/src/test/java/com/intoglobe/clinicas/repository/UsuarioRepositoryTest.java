@@ -472,6 +472,34 @@ class UsuarioRepositoryTest {
         return new Usuario(organizacion, medico, null, null, email, rol, authUserId);
     }
 
+    @Test
+    @DisplayName("buscarPorIdYOrganizacion solo devuelve la cuenta de la organización pedida")
+    void buscarPorIdYOrganizacion_shouldReturnOnlyTheScopedCuenta() {
+        var propia = persistirOrganizacion("Clínica Propia");
+        var ajena = persistirOrganizacion("Clínica Ajena");
+        var cuentaPropia = persistirCuenta(propia, "propia@example.com", RolUsuario.ADMIN);
+        var cuentaAjena = persistirCuenta(ajena, "ajena@example.com", RolUsuario.ADMIN);
+        UUID propiaCuentaId = cuentaPropia.getId();
+        UUID ajenaCuentaId = cuentaAjena.getId();
+        UUID propiaId = propia.getId();
+        UUID ajenaId = ajena.getId();
+        entityManager.clear();
+
+        var encontrada = usuarioRepository.buscarPorIdYOrganizacion(propiaCuentaId, propiaId);
+
+        assertThat(encontrada)
+                .as("la cuenta de la propia organización debe encontrarse")
+                .isPresent();
+        assertThat(encontrada.orElseThrow().getId()).isEqualTo(propiaCuentaId);
+        assertThat(usuarioRepository.buscarPorIdYOrganizacion(ajenaCuentaId, propiaId))
+                .as("una cuenta de otra organización no puede encontrarse desde este tenant (IDOR)")
+                .isEmpty();
+        assertThat(usuarioRepository.buscarPorIdYOrganizacion(ajenaCuentaId, ajenaId)).isPresent();
+        assertThat(usuarioRepository.buscarPorIdYOrganizacion(UUID.randomUUID(), propiaId))
+                .as("un identificador inexistente da el mismo vacío que el de otra organización")
+                .isEmpty();
+    }
+
     /** Persiste y hace flush de una organización para que tenga identidad. */
     private Organizacion persistirOrganizacion(String nombre) {
         var organizacion = new Organizacion(nombre, PlanTipo.SOLO, null);

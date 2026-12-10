@@ -22,35 +22,27 @@ import com.intoglobe.clinicas.repository.OrganizacionRepository;
 /**
  * Lógica de negocio de médicos.
  *
- * <p>Orquesta los cuatro repositorios y el {@link MedicoMapper}. Las lecturas son
- * transacciones de solo lectura; las escrituras usan una transacción de lectura y
- * escritura. Un recurso inexistente se traduce a
- * {@link ResourceNotFoundException}, que el handler convierte en 404.</p>
+ * <p>Orquesta los cuatro repositorios y el {@link MedicoMapper}. Las lecturas son transacciones de solo
+ * lectura y un recurso inexistente se traduce a {@link ResourceNotFoundException}, que el handler convierte
+ * en 404.</p>
  *
- * <p>La organización que llega por el path y el consultorio que llega en el cuerpo se
- * resuelven siempre contra sus repositorios, y <strong>los dos acotados por el tenant</strong>.
- * Sin esas comprobaciones, crear un médico bajo una organización o un consultorio
- * inexistente haría fallar la clave foránea y el cliente recibiría un 500 en lugar de un
- * 404; en {@code crear} la resolución no es una consulta extra, porque aporta las
- * entidades que el mapper necesita. En el listado anidado la existencia del padre es parte
- * del contrato: un id inexistente responde 404 y no un {@code 200 []} que ocultaría el
- * error del cliente.</p>
+ * <p>La organización del path y el consultorio del cuerpo se resuelven siempre contra sus repositorios y
+ * <strong>los dos acotados por el tenant</strong>: sin eso, un id inexistente haría fallar la clave foránea y
+ * el cliente recibiría un 500 en vez de un 404. En el listado anidado la existencia del padre es parte del
+ * contrato.</p>
  *
- * <p><strong>Invariante de tenencia del consultorio:</strong> {@code crear} exige que el
- * consultorio del cuerpo pertenezca a la organización del médico, y lo hace en la consulta
- * ({@link ConsultorioRepository#buscarPorIdYOrganizacion}), no comparando después de un
- * {@code findById}. {@code actualizar} no reasigna el consultorio en absoluto, así que toda
- * fila creada por la API mantiene el invariante. El schema <b>no</b> lo declara —no hay
- * clave compuesta ni comprobación en V1— y no se toca: la garantía es de aplicación y está
- * probada en {@code AislamientoYMatrizRbacTest}. También está deliberadamente ausente el
- * listado de médicos por consultorio, porque V1 no indexa {@code medico.consultorio_id}.</p>
+ * <p><strong>Invariante de tenencia del consultorio:</strong> {@code crear} exige que el consultorio del
+ * cuerpo pertenezca a la organización del médico y lo hace en la consulta, no comparando después de un
+ * {@code findById}; {@code actualizar} no reasigna el consultorio en absoluto, así que toda fila creada por
+ * la API mantiene el invariante. El esquema <b>no</b> lo declara —no hay clave compuesta ni comprobación en
+ * V1— y no se toca: la garantía es de aplicación y está probada en {@code AislamientoYMatrizRbacTest}.
+ * También está deliberadamente ausente el listado de médicos por consultorio, porque V1 no indexa
+ * {@code medico.consultorio_id}.</p>
  *
- * <p><strong>Aislamiento por tenant (R-SEG-04, D5.6):</strong> las cuatro operaciones por id
- * —buscar, actualizar, dar de baja y reactivar— reciben el {@code tenantId} del token y consultan
- * con {@link MedicoRepository#buscarPorIdYOrganizacion}. Un médico de otra organización responde
- * {@code 404}, igual que un identificador inexistente, para no revelar que existe. El tenant
- * lo aporta el llamador desde el claim del token —nunca desde el path sin validar— porque el
- * controlador ya lo obtuvo de {@code TenantAccessGuard}.</p>
+ * <p><strong>Aislamiento por tenant (ADR-021):</strong> las cuatro operaciones por id reciben el
+ * {@code tenantId} del token y consultan con {@link MedicoRepository#buscarPorIdYOrganizacion}, así que un
+ * médico de otra organización responde {@code 404} igual que un identificador inexistente. El tenant lo
+ * aporta el llamador desde el claim, nunca desde el path sin validar.</p>
  */
 @Service
 public class MedicoService {
@@ -73,26 +65,20 @@ public class MedicoService {
     /**
      * Crea un médico dentro de la organización indicada y su consultorio.
      *
-     * <p>Ambas entidades se resuelven antes de mapear: si alguna no existe se responde
-     * 404 en vez de dejar que la clave foránea produzca un 500.</p>
+     * <p>Ambas entidades se resuelven antes de mapear: si alguna no existe se responde 404 en vez de dejar
+     * que la clave foránea produzca un 500.</p>
      *
-     * <p><strong>El consultorio del cuerpo también se resuelve dentro del tenant</strong>
-     * (R-SEG-04, ADR-013). El {@code consultorioId} lo elige el cliente, así que es una
-     * entrada no confiable como el {@code organizacionId} del path: se busca con
-     * {@link ConsultorioRepository#buscarPorIdYOrganizacion} y no con {@code findById}. Con
-     * un {@code findById} sin acotar, un {@code ADMIN} de A podía enviar el consultorio de B
-     * y recibía {@code 201}: confirmaba que un recurso ajeno existe (oráculo de existencia) y
-     * creaba una fila cruzada entre organizaciones. Hoy un consultorio de otro tenant y un
-     * UUID al azar producen el mismo {@code 404} y no se persiste nada.</p>
+     * <p><strong>El consultorio del cuerpo también se resuelve dentro del tenant (ADR-013).</strong> El
+     * {@code consultorioId} lo elige el cliente, así que es entrada no confiable como el
+     * {@code organizacionId} del path: con un {@code findById} sin acotar, un {@code ADMIN} de A podía enviar
+     * el consultorio de B y recibía {@code 201}, confirmando que un recurso ajeno existe y creando una fila
+     * cruzada. Hoy las dos cosas producen el mismo {@code 404} y no se persiste nada.</p>
      *
-     * <p><strong>El alta asigna el consultorio principal al médico</strong>, en la misma
-     * transacción que lo crea. Es el invariante que sostiene el resto del módulo de horarios: el
-     * consultorio principal ({@code medico.consultorio_id}) es el destino por defecto de un
-     * bloque, y la clave {@code horario_medico_consultorio_asignado_fkey} de la V6 exige que el
-     * par {@code (medico_id, consultorio_id)} exista en {@code medico_consultorio}. Sin esta
-     * fila, el bloque de un médico recién creado por la API no se podría guardar. La asignación se
-     * crea con el mismo constructor de negocio que usa la operación de asignar consultorios, así
-     * que hereda sus invariantes: la organización sale del médico y el par es la clave.</p>
+     * <p><strong>El alta asigna el consultorio principal al médico</strong> en la misma transacción, porque
+     * es el destino por defecto de un bloque y la clave {@code horario_medico_consultorio_asignado_fkey} de
+     * la V6 exige que el par exista en {@code medico_consultorio}: sin esa fila, el bloque de un médico
+     * recién creado por la API no se podría guardar. La asignación usa el mismo constructor de negocio que la
+     * operación de asignar consultorios, así que hereda sus invariantes.</p>
      *
      * @param organizacionId organización dueña: el tenant del token, ya validado contra el
      *                       path por el controlador
@@ -147,14 +133,12 @@ public class MedicoService {
     /**
      * Lista los médicos de una organización.
      *
-     * <p>Por omisión devuelve solo los activos, que es el contrato declarado del listado. Con
-     * {@code incluirInactivos} devuelve también los dados de baja, para que la pantalla pueda
-     * ofrecer la reactivación en la misma fila (S8): sin ellos, el médico recién dado de baja
-     * desaparece de la tabla y la operación queda inalcanzable.</p>
+     * <p>Por omisión devuelve solo los activos. Con {@code incluirInactivos} devuelve también los dados de
+     * baja, para que la pantalla pueda ofrecer la reactivación en la misma fila: sin ellos, el médico recién
+     * dado de baja desaparece de la tabla y la operación queda inalcanzable.</p>
      *
-     * <p>Las comprobaciones de acceso son las mismas en los dos casos y no dependen del
-     * parámetro: la organización del path ya la contrastó el controlador contra el claim y aquí
-     * se comprueba que exista.</p>
+     * <p>Las comprobaciones de acceso son las mismas en los dos casos: la organización del path ya la
+     * contrastó el controlador contra el claim y aquí se comprueba que exista.</p>
      *
      * @param organizacionId organización dueña de los médicos
      * @param incluirInactivos si se incluyen también los médicos dados de baja
@@ -177,11 +161,10 @@ public class MedicoService {
     /**
      * Reemplaza los cinco campos editables de un médico existente.
      *
-     * <p>La organización nunca cambia: el request no la contiene. El consultorio
-     * tampoco: si el cuerpo trae uno distinto del actual se rechaza con
-     * {@link CambioDeConsultorioNoPermitidoException} —que el handler traduce a 400—
-     * porque responder 200 sin aplicar lo pedido mentiría. Con el mismo valor la
-     * actualización procede, y el mapper no toca las asociaciones.</p>
+     * <p>La organización nunca cambia: el request no la contiene. El consultorio tampoco: si el cuerpo trae
+     * uno distinto del actual se rechaza con {@code 400} —que el handler traduce— porque responder 200 sin
+     * aplicar lo pedido mentiría. Con el mismo valor la actualización procede, y el mapper no toca las
+     * asociaciones.</p>
      *
      * @param id       identificador del médico a actualizar
      * @param tenantId organización del token de la petición
@@ -226,23 +209,18 @@ public class MedicoService {
     }
 
     /**
-     * Reactiva un médico dado de baja lógica. Es idempotente: activar uno que ya está activo
-     * no produce error ni duplica la fila. Solo cambia {@code activo}.
+     * Reactiva un médico dado de baja lógica. Es idempotente y solo cambia {@code activo}.
      *
-     * <p><strong>Por qué existe:</strong> un médico dado de baja por error solo volvía
-     * creando otro, y con el alta nueva se perdían sus bloques de horario y sus asignaciones
-     * de consultorio. La baja es lógica justamente para que el registro se pueda recuperar;
-     * esta operación es esa vuelta.</p>
+     * <p><strong>Por qué existe:</strong> un médico dado de baja por error solo volvía creando otro, y con el
+     * alta nueva se perdían sus bloques de horario y sus asignaciones de consultorio.</p>
      *
-     * <p><strong>No reactiva la cuenta de usuario</strong> (S5): el acceso de un médico se cierra
-     * por su {@code activo}, no por la cuenta, así que reactivarlo no reactiva ninguna cuenta
-     * y una cuenta dada de baja sigue de baja.</p>
+     * <p><strong>No reactiva la cuenta de usuario:</strong> el acceso de un médico se cierra por su
+     * {@code activo}, no por la cuenta, así que una cuenta dada de baja sigue de baja.</p>
      *
-     * <p><strong>El consultorio principal tiene que estar activo (S7).</strong> Es la otra mitad
-     * de la invariante de S6: un médico activo con su principal dado de baja dejaría la agenda
-     * apuntando a una sala cerrada. Se responde
-     * {@link MedicoConConsultorioPrincipalInactivoException} —{@code 409}— con el camino para
-     * desbloquear la operación: reactivar primero el consultorio.</p>
+     * <p><strong>El consultorio principal tiene que estar activo:</strong> es la otra mitad de la invariante
+     * de la baja del consultorio. Un médico activo con su principal dado de baja dejaría la agenda apuntando
+     * a una sala cerrada, así que se responde {@code 409} con el camino para desbloquear —reactivar primero el
+     * consultorio—.</p>
      *
      * @param id       identificador del médico a reactivar
      * @param tenantId organización del token de la petición

@@ -26,52 +26,45 @@ import com.intoglobe.clinicas.repository.MedicoRepository;
 import com.intoglobe.clinicas.repository.OrganizacionRepository;
 import com.intoglobe.clinicas.repository.UsuarioRepository;
 import com.intoglobe.clinicas.security.AuthenticatedUser;
+import com.intoglobe.clinicas.security.TenantAccessGuard;
 
 /**
  * Lógica de negocio de las cuentas de usuario.
  *
- * <p>Orquesta los tres repositorios y el {@link UsuarioMapper}. Las lecturas son transacciones de
- * solo lectura; las escrituras usan una transacción de lectura y escritura.</p>
+ * <p>Orquesta los tres repositorios y el {@link UsuarioMapper}. Las lecturas son transacciones de solo
+ * lectura; las escrituras usan una transacción de lectura y escritura.</p>
  *
- * <p><strong>Aislamiento por tenant (R1 y R10).</strong> La organización sale siempre del claim de
- * la sesión, nunca del cuerpo ni de la URL. Las dos respuestas son distintas a propósito:</p>
+ * <p><strong>Aislamiento por tenant (ADR-021).</strong> La organización sale siempre del claim de la sesión,
+ * nunca del cuerpo ni de la URL. Las dos respuestas son distintas a propósito:</p>
  * <ul>
- *   <li>Una <em>organización del path</em> que no es la del claim responde
- *       {@link AccessDeniedException}, es decir {@code 403}, <strong>sin consultar la base</strong>:
- *       el path es una afirmación del cliente y desmentirla no confirma la existencia de nada.</li>
- *   <li>Una <em>cuenta pedida por id</em> que pertenece a otra organización responde
- *       {@link ResourceNotFoundException}, es decir {@code 404} igual que un identificador
- *       inexistente, porque un {@code 403} confirmaría que esa cuenta existe en otra clínica.</li>
+ *   <li>Una <em>organización del path</em> que no es la del claim responde {@code 403} <strong>sin consultar
+ *       la base</strong>: el path es una afirmación del cliente y desmentirla no confirma nada. La comprobación
+ *       la define {@link TenantAccessGuard#exigirMismoTenant(UUID, UUID)}.</li>
+ *   <li>Una <em>cuenta pedida por id</em> de otra organización responde {@code 404}, porque un {@code 403}
+ *       confirmaría que esa cuenta existe en otra clínica. El acotamiento viaja en el {@code WHERE} de
+ *       {@link UsuarioRepository#buscarPorIdYOrganizacion(UUID, UUID)}, así que la fila ajena no se carga.</li>
  * </ul>
  *
- * <p><strong>Orden de las comprobaciones al crear y actualizar.</strong> Primero la organización
- * del claim, después la existencia de la organización, luego la coherencia entre rol y médico
- * (R4) y por último la disponibilidad del correo (R2). El orden importa porque cada regla tiene su
- * propio código y el cliente debe recibir el que corresponde a lo que envió: una petición con un
- * médico inexistente <em>y</em> un correo repetido es primero un 404, que es el error más
- * específico.</p>
+ * <p><strong>Orden de las comprobaciones al crear y actualizar:</strong> primero la organización del claim,
+ * después su existencia, luego la coherencia entre rol y médico y por último la disponibilidad del correo. El
+ * orden importa porque cada regla tiene su código y el cliente debe recibir el que corresponde a lo que envió:
+ * un médico inexistente <em>y</em> un correo repetido es primero un 404, el error más específico.</p>
  *
- * <p><strong>El correo se normaliza a minúsculas y sin espacios en los extremos</strong> en dos
- * puntos que usan la misma definición, {@link Usuario#normalizarEmail(String)}: la entidad al
- * guardar y este servicio al buscar si el correo está ocupado. La unicidad es por organización —el
- * mismo correo puede tener cuentas independientes en dos clínicas— y la restricción de la base sigue
- * siendo la última palabra frente a dos peticiones simultáneas.</p>
+ * <p><strong>El correo se normaliza a minúsculas y sin espacios</strong> en dos puntos que usan la misma
+ * definición, {@link Usuario#normalizarEmail(String)}: la entidad al guardar y este servicio al buscar si está
+ * ocupado. La unicidad es por organización y la restricción de la base sigue siendo la última palabra frente a
+ * dos peticiones simultáneas.</p>
  *
- * <p><strong>La identidad de autenticación la aporta el puerto de alta de identidad</strong> (R6,
- * H1). Este servicio ya no genera el {@code auth_user_id}: se lo pide a
- * {@link RegistroDeCuentasDeIdentidad}, que es quien sabe si la identidad se inventa en local o la
- * emite el AuthService de la plataforma. En local ese puerto devuelve un UUID v4, porque el emisor de
- * desarrollo consulta esta misma tabla para emitir el token; contra la plataforma el valor será el
- * {@code sub} de Auth, y esta clase no cambia. La cuenta nunca cambia de identidad después.</p>
+ * <p><strong>La identidad de autenticación la aporta el puerto de alta de identidad:</strong> este servicio no
+ * genera el {@code auth_user_id}, se lo pide a {@link RegistroDeCuentasDeIdentidad}, que sabe si la identidad
+ * se inventa en local o la emite el AuthService de la plataforma. La cuenta nunca cambia de identidad después.
+ * </p>
  *
- * <p><strong>Nadie opera sobre su propia cuenta (R11).</strong> Las dos operaciones destructivas
- * —la baja y el cambio de rol— reciben el {@link AuthenticatedUser} de la sesión, no solo el
- * tenant: además de acotar la organización, el actor permite rechazar que alguien se dé de baja a sí
- * mismo o se quite el rol, que es el clic que deja a una administradora fuera del sistema. Esa
- * comprobación va <strong>antes</strong> que la de la última administradora (R8): si alguien intenta
- * las dos cosas a la vez, el mensaje útil es el de R11, porque el de R8 sería solo la consecuencia.
- * Las demás operaciones conservan la firma con {@code tenantId}, porque no pueden perjudicar al
- * actor.</p>
+ * <p><strong>Nadie opera sobre su propia cuenta.</strong> Las dos operaciones destructivas —la baja y el cambio
+ * de rol— reciben el {@link AuthenticatedUser} de la sesión, no solo el tenant, para rechazar que alguien se dé
+ * de baja a sí mismo o se quite el rol. Esa comprobación va <strong>antes</strong> que la de la última
+ * administradora: si alguien intenta las dos cosas a la vez, el mensaje útil es el de la propia cuenta, porque
+ * el otro sería su consecuencia.</p>
  */
 @Service
 public class UsuarioService {
@@ -92,13 +85,10 @@ public class UsuarioService {
     /**
      * Crea una cuenta dentro de la organización indicada.
      *
-     * <p>La identidad de autenticación la entrega el puerto de alta de identidad (H1) y no se recibe
-     * del cliente: se pide dentro de esta transacción, de modo que un alta de identidad fallida deja la
-     * fila sin escribir. El médico se resuelve y se valida contra la organización antes de mapear (R4),
-     * y el correo se busca ya normalizado antes de guardar (R2). El nombre y el teléfono vienen en el
-     * request: el nombre es obligatorio —lo impone el DTO— y el teléfono opcional, y los dos se
-     * persisten en las columnas que la V10 ya creó. No hay una variante de este método que cree la
-     * cuenta sin nombre.</p>
+     * <p>La identidad de autenticación la entrega el puerto de alta y no se recibe del cliente: se pide dentro
+     * de esta transacción, de modo que un alta de identidad fallida deja la fila sin escribir. El médico se
+     * resuelve y se valida contra la organización antes de mapear, y el correo se busca ya normalizado antes de
+     * guardar.</p>
      *
      * @param organizacionId organización dueña: debe ser el tenant del token
      * @param tenantId       organización del token de la petición
@@ -114,7 +104,7 @@ public class UsuarioService {
      */
     @Transactional
     public UsuarioResponse crear(UUID organizacionId, UUID tenantId, UsuarioRequest request) {
-        exigirOrganizacionDelTenant(organizacionId, tenantId);
+        TenantAccessGuard.exigirMismoTenant(organizacionId, tenantId);
         var organizacion = organizacionRepository.findById(organizacionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Organizacion", organizacionId));
         var medico = resolverMedico(organizacionId, request);
@@ -127,23 +117,19 @@ public class UsuarioService {
     }
 
     /**
-     * Crea la cuenta administradora de una organización recién creada (S5).
+     * Crea la cuenta administradora de una organización recién creada.
      *
      * <p>Es la <strong>misma</strong> creación de cuentas que {@link #crear(UUID, UUID, UsuarioRequest)}:
-     * el rol {@code ADMIN}, la identidad de autenticación nueva —pedida al mismo
-     * {@link RegistroDeCuentasDeIdentidad}—, el médico nulo y el correo comprobado dentro de la
-     * organización salen de este mismo camino. No existe una segunda forma de crear un administrador, y
-     * por eso el registro público no arma una entidad por su cuenta.</p>
+     * mismo rol {@code ADMIN}, misma identidad pedida al puerto, médico nulo y correo comprobado dentro de la
+     * organización. No existe una segunda forma de crear un administrador, y por eso el registro público no arma
+     * una entidad por su cuenta.</p>
      *
-     * <p>Se diferencia de {@link #crear(UUID, UUID, UsuarioRequest)} en dos cosas, y solo en dos: no
-     * recibe el {@code tenantId} del token —la organización acaba de nacer y todavía no hay sesión que
-     * la reclame— y el teléfono de la persona no se pide, porque el formulario público no tiene ese
-     * campo. El <strong>nombre sí se guarda</strong>, como en el alta administrativa, y viaja dentro
-     * del mismo {@code UsuarioRequest} para que las dos rutas escriban la fila por el mismo mapeo.</p>
+     * <p>Se diferencia en dos cosas y solo en dos: no recibe el {@code tenantId} del token —la organización
+     * acaba de nacer y todavía no hay sesión que la reclame— y no se pide el teléfono, porque el formulario
+     * público no tiene ese campo. El <strong>nombre sí se guarda</strong>, como en el alta administrativa.</p>
      *
-     * <p>La organización tiene que estar ya persistida: el correo se comprueba contra su
-     * identificador y la fila del usuario apunta a ella. Lo garantiza quien llama, que crea la
-     * organización en la misma transacción.</p>
+     * <p>La organización tiene que estar ya persistida: el correo se comprueba contra su identificador y la fila
+     * apunta a ella. Lo garantiza quien llama, que la crea en la misma transacción.</p>
      *
      * @param organizacion organización recién creada y persistida, dueña de la cuenta
      * @param nombre       nombre de la persona que administrará la organización
@@ -171,7 +157,7 @@ public class UsuarioService {
      * @return representación de la cuenta encontrada
      * @throws ResourceNotFoundException si no existe una cuenta con ese id <em>en ese tenant</em>;
      *                                   una cuenta de otra organización cae aquí a propósito, para
-     *                                   no revelar que existe (R10)
+     *                                   no revelar que existe
      */
     @Transactional(readOnly = true)
     public UsuarioResponse buscarPorId(UUID id, UUID tenantId) {
@@ -181,12 +167,11 @@ public class UsuarioService {
     /**
      * Lista las cuentas de una organización, activas e inactivas, ordenadas por correo.
      *
-     * <p>Antes de listar se comprueba que la organización del path sea la del token y que exista:
-     * un id de otra organización responde 403 sin llegar a consultar el listado, y un id
-     * inexistente responde 404 en vez de una lista vacía que ocultaría el error del cliente. Las
-     * cuentas dadas de baja se incluyen porque la baja es lógica y la pantalla necesita ofrecer la
-     * reactivación: ocultarlas dejaría la única salida en un alta nueva, que la unicidad del correo
-     * rechaza.</p>
+     * <p>Antes de listar se comprueba que la organización del path sea la del token y que exista: un id ajeno
+     * responde 403 sin llegar a consultar el listado, y uno inexistente responde 404 en vez de una lista vacía
+     * que ocultaría el error del cliente. Las cuentas dadas de baja se incluyen porque la baja es lógica y la
+     * pantalla necesita ofrecer la reactivación: ocultarlas dejaría la única salida en un alta nueva, que la
+     * unicidad del correo rechaza.</p>
      *
      * @param organizacionId organización dueña de las cuentas
      * @param tenantId       organización del token de la petición
@@ -196,7 +181,7 @@ public class UsuarioService {
      */
     @Transactional(readOnly = true)
     public List<UsuarioResponse> listarPorOrganizacion(UUID organizacionId, UUID tenantId) {
-        exigirOrganizacionDelTenant(organizacionId, tenantId);
+        TenantAccessGuard.exigirMismoTenant(organizacionId, tenantId);
         if (organizacionRepository.findById(organizacionId).isEmpty()) {
             throw new ResourceNotFoundException("Organizacion", organizacionId);
         }
@@ -208,19 +193,18 @@ public class UsuarioService {
     /**
      * Reemplaza los campos editables de una cuenta existente: correo, rol, médico, nombre y teléfono.
      *
-     * <p>La organización, la identidad de autenticación, {@code activo} y {@code createdAt} nunca
-     * cambian: actualizar una cuenta dada de baja no la reactiva y la fecha de alta no se reescribe.
-     * Cambiar de {@code MEDICO} a otro rol libera el médico —la agenda queda sin dueño, pero la
-     * fila del médico y sus bloques de horario no se tocan—, y la sesión abierta conserva el rol
-     * anterior hasta que la persona vuelva a iniciar sesión, que es el comportamiento normal de un
-     * token ya emitido.</p>
+     * <p>La organización, la identidad de autenticación, {@code activo} y {@code createdAt} nunca cambian:
+     * actualizar una cuenta dada de baja no la reactiva y la fecha de alta no se reescribe. Cambiar de
+     * {@code MEDICO} a otro rol libera el médico —la fila del médico y sus bloques de horario no se tocan—, y la
+     * sesión abierta conserva el rol anterior hasta que la persona vuelva a iniciar sesión, que es el
+     * comportamiento normal de un token ya emitido.</p>
      *
      * <p>El nombre es obligatorio en la edición, así que guardar una cuenta anterior a la V10 obliga a
-     * completárselo: es la consecuencia asumida de que la lista muestre personas y no correos. El
-     * teléfono nulo lo borra, porque el {@code PUT} es un reemplazo.</p>
+     * completárselo: es la consecuencia asumida de que la lista muestre personas y no correos. El teléfono nulo
+     * lo borra, porque el {@code PUT} es un reemplazo.</p>
      *
      * @param actor    usuario autenticado de la sesión: aporta el tenant y permite rechazar la
-     *                 operación sobre la propia cuenta (R11)
+     *                 operación sobre la propia cuenta
      * @param id       identificador de la cuenta a actualizar
      * @param request  datos de entrada validados, incluidos el nombre y el teléfono
      * @return representación de la cuenta actualizada
@@ -255,7 +239,7 @@ public class UsuarioService {
      * crearla para la misma persona obligaría a inventarle otro correo.</p>
      *
      * @param actor    usuario autenticado de la sesión: aporta el tenant y permite rechazar la baja
-     *                 de la propia cuenta (R11)
+     *                 de la propia cuenta
      * @param id       identificador de la cuenta a dar de baja
      * @throws OperacionSobreLaPropiaCuentaException si el actor se da de baja a sí mismo (403)
      * @throws ResourceNotFoundException     si la cuenta no existe en ese tenant
@@ -273,13 +257,12 @@ public class UsuarioService {
     }
 
     /**
-     * Reactiva una cuenta dada de baja lógica. Es idempotente: activar una cuenta que ya está
-     * activa no produce error ni duplica la fila. Solo cambia {@code activo}.
+     * Reactiva una cuenta dada de baja lógica. Es idempotente y solo cambia {@code activo}.
      *
-     * <p>No comprueba la regla de la última administradora porque activar nunca reduce la
-     * administración de la organización. Tampoco reactiva al médico de la cuenta: si su médico está
-     * inactivo el acceso se cierra en el borde, de modo que reactivar al médico devuelve el acceso
-     * sin que nadie tenga que acordarse de reactivar la cuenta.</p>
+     * <p>No comprueba la regla de la última administradora porque activar nunca reduce la administración.
+     * Tampoco reactiva al médico de la cuenta: si su médico está inactivo el acceso se cierra en el borde, de
+     * modo que reactivar al médico devuelve el acceso sin que nadie tenga que acordarse de reactivar la
+     * cuenta.</p>
      *
      * @param id       identificador de la cuenta a reactivar
      * @param tenantId organización del token de la petición
@@ -293,30 +276,12 @@ public class UsuarioService {
     }
 
     /**
-     * Exige que la organización del path sea la del token.
-     *
-     * <p>La comparación es pura —sin repositorio, sin base de datos—, así que la denegación no
-     * revela si la organización ajena existe: es la misma regla que aplica {@code PacienteService}
-     * y la que fija D5.</p>
-     *
-     * @param organizacionId organización recibida por el path
-     * @param tenantId       organización del token de la petición
-     * @throws AccessDeniedException si no coinciden; el manejador global lo traduce a 403
-     */
-    private static void exigirOrganizacionDelTenant(UUID organizacionId, UUID tenantId) {
-        if (!Objects.equals(organizacionId, tenantId)) {
-            throw new AccessDeniedException(
-                    "El organizacionId de la ruta no corresponde al tenant del token");
-        }
-    }
-
-    /**
      * Recupera la cuenta indicada solo si pertenece a la organización del token.
      *
      * <p>Un id inexistente y un id de otra organización producen el mismo
      * {@link ResourceNotFoundException}, es decir el mismo 404, para no confirmar que la cuenta
-     * existe en otra clínica. Se resuelve con {@code findById} y la comparación en memoria, igual
-     * que el resto de los módulos.</p>
+     * existe en otra clínica. El acotamiento viaja en el {@code WHERE} de
+     * {@link UsuarioRepository#buscarPorIdYOrganizacion(UUID, UUID)}: la fila ajena no se carga.</p>
      *
      * @param id       identificador de la cuenta solicitada
      * @param tenantId organización del token de la petición
@@ -324,20 +289,19 @@ public class UsuarioService {
      * @throws ResourceNotFoundException si no existe o es de otra organización
      */
     private Usuario buscarDelTenant(UUID id, UUID tenantId) {
-        return usuarioRepository.findById(id)
-                .filter(usuario -> Objects.equals(usuario.getOrganizacion().getId(), tenantId))
+        return usuarioRepository.buscarPorIdYOrganizacion(id, tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario", id));
     }
 
     /**
-     * Resuelve el médico asociado a la cuenta y comprueba la coherencia con el rol (R4 y R5).
+     * Resuelve el médico asociado a la cuenta y comprueba la coherencia con el rol.
      *
-     * <p>Sin médico indicado, los roles que no atienden son válidos y el {@code MEDICO} responde
-     * 400: una cuenta de médico sin su fila de médico no tiene agenda ni aparece en el directorio, y
-     * el CHECK de la base lo impediría de todos modos, pero como error de integridad. Con médico
-     * indicado, la cuenta solo se asocia si el médico existe y es de la misma organización; en
-     * cualquier otro caso responde 404, nunca 403, porque un 403 confirmaría que ese médico existe en
-     * otra clínica.</p>
+     * <p>Sin médico indicado, los roles que no atienden son válidos y el {@code MEDICO} responde 400: una
+     * cuenta de médico sin su fila de médico no tiene agenda ni aparece en el directorio, y el CHECK de la base
+     * lo impediría de todos modos, pero como error de integridad. Con médico indicado, la cuenta solo se asocia
+     * si el médico existe y es de la misma organización; en cualquier otro caso responde 404, nunca 403, porque
+     * un 403 confirmaría que existe en otra clínica. La consulta está acotada por organización, así que el
+     * médico de otra clínica no se carga.</p>
      *
      * @param organizacionId organización de la cuenta
      * @param request        datos de entrada ya validados
@@ -353,20 +317,18 @@ public class UsuarioService {
             }
             return null;
         }
-        return medicoRepository.findById(medicoId)
-                .filter(medico -> Objects.equals(medico.getOrganizacion().getId(), organizacionId))
+        return medicoRepository.buscarPorIdYOrganizacion(medicoId, organizacionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Medico", medicoId));
     }
 
     /**
-     * Exige que el correo esté libre dentro de la organización (R2).
+     * Exige que el correo esté libre dentro de la organización.
      *
-     * <p>El correo se busca normalizado —recortado y en minúsculas—, con la misma definición que usa
-     * la entidad al guardar, de modo que {@code Juan@x.com}, {@code juan@x.com} y
-     * {@code "  juan@x.com  "} compiten por el mismo hueco. La
-     * consulta está acotada a la organización: el mismo correo en otra clínica es otra cuenta y no un
-     * duplicado. La comprobación previa da un 409 entendible; la restricción de unicidad de la base
-     * sigue siendo la última palabra si dos peticiones llegan a la vez.</p>
+     * <p>Se busca normalizado —recortado y en minúsculas—, con la misma definición que usa la entidad al
+     * guardar, de modo que {@code Juan@x.com}, {@code juan@x.com} y {@code "  juan@x.com  "} compiten por el
+     * mismo hueco. La consulta está acotada a la organización: el mismo correo en otra clínica es otra cuenta. La
+     * comprobación previa da un 409 entendible; la unicidad de la base sigue siendo la última palabra si dos
+     * peticiones llegan a la vez.</p>
      *
      * @param organizacionId organización en cuyo espacio de correos se comprueba
      * @param email          correo tal como llegó en el cuerpo
@@ -386,12 +348,12 @@ public class UsuarioService {
     }
 
     /**
-     * Exige que el actor no sea el dueño de la cuenta que intenta dar de baja (R11).
+     * Exige que el actor no sea el dueño de la cuenta que intenta dar de baja.
      *
-     * <p>Va antes que {@link #exigirAdministracionRestanteAlDarDeBaja(Usuario)} a propósito: si
-     * alguien intenta darse de baja a sí mismo y además es la última administradora, el mensaje que le
-     * sirve es el de R11 —lo que tiene que hacer es pedirle a otra cuenta que lo haga—, no el de R8,
-     * que sería una consecuencia de su propio intento.</p>
+     * <p>Va antes que {@link #exigirAdministracionRestanteAlDarDeBaja(Usuario)} a propósito: si alguien intenta
+     * darse de baja a sí mismo y además es la última administradora, el mensaje que le sirve es el de la propia
+     * cuenta —lo que tiene que hacer es pedírselo a otra—, no el de la última administradora, que sería una
+     * consecuencia de su propio intento.</p>
      *
      * @param actor   usuario autenticado de la sesión
      * @param usuario cuenta que se intenta dar de baja
@@ -404,11 +366,11 @@ public class UsuarioService {
     }
 
     /**
-     * Exige que el actor no se esté cambiando el rol a sí mismo (R11).
+     * Exige que el actor no se esté cambiando el rol a sí mismo.
      *
-     * <p>Solo aplica cuando el rol resultante difiere del actual: editar el propio correo, o reenviar
-     * el mismo rol, no deja a nadie fuera del sistema y la regla no lo prohíbe. También aquí la
-     * comprobación precede a R8, por la misma razón que en la baja.</p>
+     * <p>Solo aplica cuando el rol resultante difiere del actual: editar el propio correo, o reenviar el mismo
+     * rol, no deja a nadie fuera del sistema y la regla no lo prohíbe. También aquí la comprobación precede a la
+     * de la última administradora, por la misma razón que en la baja.</p>
      *
      * @param actor     usuario autenticado de la sesión
      * @param usuario   cuenta que se intenta actualizar
@@ -442,7 +404,7 @@ public class UsuarioService {
     }
 
     /**
-     * Exige que la baja no deje a la organización sin administración (R8).
+     * Exige que la baja no deje a la organización sin administración.
      *
      * @param usuario cuenta que se intenta dar de baja
      * @throws UltimaAdministradoraException si es la última cuenta {@code ADMIN} activa
@@ -454,7 +416,7 @@ public class UsuarioService {
     }
 
     /**
-     * Exige que el cambio de rol no deje a la organización sin administración (R8).
+     * Exige que el cambio de rol no deje a la organización sin administración.
      *
      * @param usuario  cuenta a la que se le cambia el rol
      * @param nuevoRol rol que quedaría tras la operación
