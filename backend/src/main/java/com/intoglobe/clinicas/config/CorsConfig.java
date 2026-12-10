@@ -12,14 +12,14 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 /**
- * CORS explícito para el frontend (R-SEG-13).
+ * CORS explícito para el frontend, con credenciales y origen exacto (ADR-011).
  *
- * <p>El cliente guarda el access token en memoria y el refresh en una cookie
- * {@code httpOnly} (D3), así que las peticiones viajan con credenciales. Con
- * {@code allowCredentials=true} el comodín de origen es ilegal: el navegador lo rechaza y,
- * si algún día lo aceptara, cualquier sitio podría leer respuestas autenticadas. Por eso el
- * origen comodín no se acepta como valor de configuración: <strong>aborta el arranque</strong>
- * con un mensaje explícito. Es un error de seguridad, no una errata tolerada.</p>
+ * <p>El cliente guarda el access token en memoria y el refresh en una cookie {@code httpOnly}
+ * (ADR-011), así que las peticiones viajan con credenciales. Con {@code allowCredentials=true} el
+ * comodín de origen es ilegal: el navegador lo rechaza y, si algún día lo aceptara, cualquier sitio
+ * podría leer respuestas autenticadas. Por eso el origen comodín no se acepta como valor de
+ * configuración: <strong>aborta el arranque</strong> con un mensaje explícito. Es un error de
+ * seguridad, no una errata tolerada.</p>
  *
  * <p>Los orígenes se toman de {@code app.cors.allowed-origins}, una lista separada por
  * comas, con el origen del servidor de desarrollo de Vite como valor por defecto. Nunca se

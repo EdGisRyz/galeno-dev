@@ -7,7 +7,7 @@ import org.springframework.http.HttpHeaders;
 
 /**
  * Resultado de un listado paginado: la ventana de contenido, el total del filtro y su posición
- * (H12, ADR-019).
+ * (ADR-019).
  *
  * <p><strong>Por qué el cuerpo no es esto.</strong> El contrato que consume el frontend es un
  * arreglo; envolverlo en un objeto {@code {content, total, ...}} habría roto ese contrato sin
@@ -90,8 +90,8 @@ public record Pagina<T>(List<T> contenido, long total, boolean paginada, int pag
      *
      * <p>Viajan en todas las respuestas del listado, también cuando no se pidió ventana: un cliente
      * que no cambia el cuerpo de su petición igual puede saber cuántos registros hay y, a partir de
-     * ahí, decidir si pagina. Las cuatro son datos del filtro, no del contenido, y ninguna expone
-     * nada que el cuerpo no exponga ya.</p>
+     * ahí, decidir si pagina. Describen el filtro y la ventana, no la fila: no añaden ningún campo del
+     * expediente y, con ventana, el total es del filtro y no de lo que se expuso.</p>
      *
      * @return las cabeceras de paginación
      */

@@ -3,7 +3,7 @@ package com.intoglobe.clinicas.paginacion;
 import org.springframework.core.env.Environment;
 
 /**
- * Tamaños de página configurables (H12, ADR-019).
+ * Tamaños de página configurables (ADR-019).
  *
  * <p>Dos valores y no uno: el tamaño por omisión es lo que recibe un cliente que pide página sin
  * pedir tamaño —una pantalla de tabla, cincuenta filas—, y el máximo es el techo que impide que

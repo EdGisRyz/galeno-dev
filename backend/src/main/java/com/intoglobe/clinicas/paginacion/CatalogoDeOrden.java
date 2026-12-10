@@ -8,7 +8,7 @@ import java.util.Set;
 import org.springframework.data.domain.Sort;
 
 /**
- * Lista blanca de los campos por los que un listado se puede ordenar (H12, ADR-019).
+ * Lista blanca de los campos por los que un listado se puede ordenar (ADR-019).
  *
  * <p>Un {@code sort} del cliente nunca llega a la consulta como texto: se compara contra este
  * catálogo y solo entonces se convierte en un {@link Sort} de Spring Data. Un campo que no esté aquí

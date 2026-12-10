@@ -16,37 +16,29 @@ import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.http.HttpServletRequest;
 
 /**
- * Endpoint de error de la aplicación, dentro del contrato {@link ErrorResponse}
- * (R-SEG-09).
+ * Endpoint de error de la aplicación, dentro del contrato {@link ErrorResponse}.
  *
- * <p>Reemplaza al {@code BasicErrorController} de Spring Boot, que publicaba un cuerpo con
- * otra forma ({@code timestamp}, {@code status}, {@code path}) y, cuando nadie había
- * reenviado un error, respondía {@code 500} a un simple {@code GET /error}. Ese {@code 500}
- * era observable con un token válido: una ruta pública del framework inventando un error
- * interno que nunca ocurrió. La corrección son dos líneas de estado y el cuerpo que ya usa
- * toda la API.</p>
+ * <p>Reemplaza al {@code BasicErrorController} de Spring Boot, que publicaba un cuerpo con otra forma
+ * y respondía {@code 500} a un simple {@code GET /error} cuando nadie había reenviado un error —un
+ * error interno que nunca ocurrió, observable con un token válido—. Se implementa {@link ErrorController}
+ * a propósito: es la marca que hace que Spring Boot no registre el suyo y evita dos manejadores
+ * compitiendo por la misma ruta.</p>
  *
  * <h2>Qué estado responde</h2>
  *
  * <p>Cuando el contenedor reenvía una petición fallida, el estado real viaja en el atributo
- * {@code jakarta.servlet.error.status_code}: se publica ese, tal cual. Un {@code 404} de
- * ruta inexistente sigue siendo {@code 404}, un {@code 405} sigue siendo {@code 405} y un
- * {@code 500} real sigue siendo {@code 500}.</p>
- *
- * <p>Cuando <em>nadie</em> reenvió nada —alguien pide {@code /error} directamente— no hay
- * error que representar y el estado es {@code 404}: {@code /error} no es un recurso de la
- * API. Es la alternativa barata a inventar un {@code 500} o a devolver un cuerpo vacío.</p>
+ * {@code jakarta.servlet.error.status_code} y se publica tal cual: un {@code 404} de ruta inexistente
+ * sigue siendo {@code 404}, un {@code 405} sigue siendo {@code 405} y un {@code 500} real sigue siendo
+ * {@code 500}. Cuando <em>nadie</em> reenvió nada —alguien pide {@code /error} directamente— no hay
+ * error que representar y el estado es {@code 404}: {@code /error} no es un recurso de la API, y es la
+ * alternativa barata a inventar un {@code 500} o a devolver un cuerpo vacío.</p>
  *
  * <h2>Qué no publica</h2>
  *
  * <p>El mensaje es una constante del contrato y no depende de la excepción: nunca viajan
- * {@code message}, {@code exception}, {@code trace} ni la ruta de clases al cliente, y el
- * log tampoco escribe la excepción (R-SEG-10, ADR-014). Una consecuencia deliberada es que
- * el cuerpo es siempre JSON: este backend es una API y no tiene vistas HTML de error.</p>
- *
- * <p>Se implementa {@link ErrorController} a propósito: es la marca que hace que Spring Boot
- * no registre su {@code BasicErrorController} y evita dos manejadores compitiendo por la
- * misma ruta.</p>
+ * {@code message}, {@code exception}, {@code trace} ni la ruta de clases al cliente, y el log tampoco
+ * escribe la excepción (ADR-014): solo método y ruta. Una consecuencia deliberada es que el cuerpo es
+ * siempre JSON: este backend es una API y no tiene vistas HTML de error.</p>
  */
 @RestController
 public class RestErrorController implements ErrorController {
@@ -71,8 +63,6 @@ public class RestErrorController implements ErrorController {
         String ruta = rutaOriginal(peticion);
 
         if (estado.is5xxServerError()) {
-            // R-SEG-10: se registra el evento con método y ruta, nunca la excepción ni datos
-            // de negocio, y nada de esto llega al cliente.
             REGISTRO.warn("Error {} en {} {}", estado.value(), peticion.getMethod(), ruta);
         }
 
@@ -94,8 +84,6 @@ public class RestErrorController implements ErrorController {
     private static HttpStatus estadoDe(HttpServletRequest peticion) {
         Object atributo = peticion.getAttribute(RequestDispatcher.ERROR_STATUS_CODE);
         if (atributo == null) {
-            // Acceso directo a /error: no hay error que representar y la ruta no es un
-            // recurso, así que 404 y no el 500 que respondía el controlador por defecto.
             return HttpStatus.NOT_FOUND;
         }
         try {

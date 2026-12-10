@@ -13,7 +13,7 @@ import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * Resuelve el argumento {@link PeticionDePagina} de un controlador a partir de {@code ?page&size&sort}
- * (H12, ADR-019).
+ * (ADR-019).
  *
  * <p>Existe para que el controlador no parsee nada: declara el parámetro, lo recibe ya validado y lo
  * pasa al servicio. La lectura de los parámetros y sus reglas viven en un solo lugar, así que las

@@ -8,7 +8,7 @@ import org.springframework.data.domain.Sort;
 
 /**
  * Petición de página de un listado, ya validada: {@code ?page&size&sort} convertido en algo que un
- * servicio puede pasar a Spring Data (H12, ADR-019).
+ * servicio puede pasar a Spring Data (ADR-019).
  *
  * <p><strong>Aditiva por construcción.</strong> Sin parámetros la petición está «sin paginar» y el
  * listado devuelve la colección completa, que es lo que el frontend consume hoy. La ventana solo

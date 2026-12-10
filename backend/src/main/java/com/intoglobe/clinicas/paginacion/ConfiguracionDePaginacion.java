@@ -9,7 +9,7 @@ import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
- * Cablea la paginación aditiva de los listados (H12, ADR-019).
+ * Cablea la paginación aditiva de los listados (ADR-019).
  *
  * <p>Son tres piezas y ninguna toca la cadena de seguridad ni el traductor global de errores: las
  * propiedades validadas al arrancar, el resolutor que convierte {@code ?page&size&sort} en una

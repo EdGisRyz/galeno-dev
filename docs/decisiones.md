@@ -860,13 +860,12 @@ cabeceras no den.
   (`PaginacionDePacientesTest`), no solo con un doble del repositorio. El doble, además, afirma que al
   repositorio le llega un `Pageable` con el desplazamiento de la página pedida: si alguien volviera a
   paginar en memoria, el `Pageable` desaparecería y la prueba fallaría.
-- (-) **El navegador todavía no puede leer las cabeceras.** El frontend es de otro origen y la política
-  CORS no las expone (`CorsConfig` solo declara `allowedHeaders`, no `exposedHeaders`), así que
-  `X-Total-Count` y compañía quedan visibles para curl, Postman y las pruebas, pero no para
-  `fetch`/TanStack Query desde `localhost:5173`. Falta añadir
-  `setExposedHeaders(List.of("X-Total-Count", "X-Page", "X-Page-Size", "X-Page-Count"))` a
-  `CorsConfig`. No se hace aquí porque la paginación ya es útil para un cliente servidor a servidor y
-  el cambio de CORS merece su propia prueba de preflight.
+- (-) **El navegador no podía leer las cabeceras.** El frontend es de otro origen y la política CORS
+  solo declaraba `allowedHeaders`, no `exposedHeaders`: `X-Total-Count` y compañía quedaban visibles
+  para curl, Postman y las pruebas, pero no para `fetch`/TanStack Query desde `localhost:5173`. Se
+  corrigió el 11-dic en `CorsConfig` (`setExposedHeaders` con las cuatro cabeceras), con la prueba de
+  preflight `elPreflightExponeLasCabecerasDePaginacion`: sin esa exposición la paginación aditiva sería
+  invisible desde la interfaz. El pendiente era del cliente, no del servidor.
 - (-) **La interfaz no pagina todavía.** El cuerpo del listado sigue devolviendo todo cuando no hay
   parámetros, y ninguna pantalla pide ventana: el trabajo de H12 en el cliente —controles de página,
   caché por página en TanStack Query, `keepPreviousData`— queda como tarea aparte. Mientras tanto el
@@ -1183,8 +1182,10 @@ lo lleva a una forma canónica documentada y lo compara con las constantes de
 ## ADR-022 · Comentarios: qué hace el código, por qué el comentario, y el recorte por módulo
 
 **Estado:** Aceptado (10-dic-2026). Ampliado el 11-dic-2026 con la tanda de `security/`, el traductor
-de errores y los patrones de formato: la regla es la misma, el segundo módulo es más grande y añade el
-caso del ADR propio (ADR-013 para la matriz, ADR-023 para los formatos).
+de errores y los patrones de formato, y otra vez el 11-dic-2026 con la tanda de las integraciones, la
+paginación, la configuración y los mapeos: la regla es la misma, el segundo módulo es más grande y
+añade el caso del ADR propio (ADR-013 para la matriz, ADR-023 para los formatos), y el tercero es el
+primero que incluye paquetes que **no** se recortan porque ya estaban por debajo de 1.0.
 
 **Contexto:** El backend tiene más líneas de comentario que de código. Medido sobre `src/main/java`
 con un criterio único —línea de comentario es la que pertenece a un bloque `//`, `/* */` o `/** */`,
@@ -1327,24 +1328,81 @@ Tres techos que esta tanda no rompe, y por qué:
   borrar el porqué o el contrato: un Javadoc de tres líneas sobre una clase de nueve ya es 1.0. De
   `PatronesDeFormato` se encarga ADR-023, y aun así se queda en 2.75 por su tamaño, no por la prosa.
 
+**6 ter. La tercera tanda: integraciones, configuración y mapeos (más la paginación, medida).** El
+mismo criterio, antes y después, sobre los paquetes completos:
+
+| Archivo | Antes (com/cód) | Después (com/cód) |
+|---|---|---|
+| `integracion/auth/AltaDeCuenta.java` | 23 / 6 = 3.83 | 18 / 6 = 3.00 |
+| `integracion/auth/ConfiguracionDeAltaDeCuentas.java` | 40 / 29 = 1.38 | 28 / 29 = 0.97 |
+| `integracion/auth/RegistroDeCuentasDeIdentidad.java` | 33 / 5 = 6.60 | 23 / 5 = 4.60 |
+| `integracion/auth/RegistroLocalDeCuentas.java` | 27 / 8 = 3.38 | 21 / 8 = 2.62 |
+| `integracion/audit/AccionAuditada.java` | 29 / 9 = 3.22 | 20 / 9 = 2.22 |
+| `integracion/audit/ActorDeLaPeticion.java` | 24 / 9 = 2.67 | 19 / 9 = 2.11 |
+| `integracion/audit/AuditoriaLocal.java` | 43 / 25 = 1.72 | 38 / 25 = 1.52 |
+| `integracion/audit/ConfiguracionDeAuditoria.java` | 81 / 32 = 2.53 | 42 / 32 = 1.31 |
+| `integracion/audit/EventoDeAuditoria.java` | 30 / 13 = 2.31 | 26 / 13 = 2.00 |
+| `integracion/audit/ObjetoAuditado.java` | 31 / 17 = 1.82 | 26 / 17 = 1.53 |
+| `integracion/audit/RecursoAuditado.java` | 11 / 4 = 2.75 | 8 / 4 = 2.00 |
+| `integracion/audit/RegistroDeAuditoria.java` | 27 / 4 = 6.75 | 22 / 4 = 5.50 |
+| **`integracion/{auth,audit}`** | **399 / 161 = 2.48** | **291 / 161 = 1.81** |
+| `config/ApiDocsStartupConfig.java` | 53 / 37 = 1.43 | 44 / 37 = 1.19 |
+| `config/CorsConfig.java` | 42 / 55 = 0.76 | 42 / 55 = 0.76 |
+| `config/OpenApiConfig.java` | 29 / 27 = 1.07 | 23 / 27 = 0.85 |
+| `config/RegistroDeLimiteConfig.java` | 64 / 42 = 1.52 | 60 / 42 = 1.43 |
+| `config/RestErrorController.java` | 57 / 49 = 1.16 | 45 / 49 = 0.92 |
+| **`config/`** | **245 / 210 = 1.17** | **214 / 210 = 1.02** |
+| `mapper/ConsultorioMapper.java` | 40 / 25 = 1.60 | 36 / 25 = 1.44 |
+| `mapper/HorarioMedicoMapper.java` | 55 / 32 = 1.72 | 49 / 32 = 1.53 |
+| `mapper/MedicoMapper.java` | 47 / 30 = 1.57 | 40 / 30 = 1.33 |
+| `mapper/OrganizacionMapper.java` | 33 / 26 = 1.27 | 32 / 26 = 1.23 |
+| `mapper/PacienteMapper.java` | 39 / 44 = 0.89 | 39 / 44 = 0.89 |
+| `mapper/UsuarioMapper.java` | 59 / 32 = 1.84 | 52 / 32 = 1.62 |
+| **`mapper/`** | **273 / 189 = 1.44** | **248 / 189 = 1.31** |
+| **`paginacion/`** (ocho archivos) | **298 / 345 = 0.86** | **297 / 345 = 0.86** |
+| **Tanda** (paquetes completos, 31 archivos) | **1,215 / 905 = 1.34** | **1,050 / 905 = 1.16** |
+
+El backend entero pasa de 7,408 / 6,313 = **1.17** a 7,243 / 6,313 = **1.15**.
+
+Tres cosas que esta tanda deja dichas, porque son decisiones y no resultados:
+
+- **La paginación se mide y no se recorta.** Estaba en 0.86 —por debajo de 1— y el paquete entero, con
+  los ocho archivos, también: lo único que cambió fueron las referencias internas y un comentario falso.
+  Recortar prosa para bajar un número que ya está bien es perder el porqué sin ganar nada.
+- **El suelo de los archivos mínimos se ve aquí mejor que en ninguna otra tanda.**
+  `RegistroDeAuditoria` (4 líneas de código) y `RegistroDeCuentasDeIdentidad` (5) quedan en 5.50 y
+  4.60: son una interfaz con un método, sus dos párrafos de porqué y los `@param`/`@return` que este ADR
+  manda conservar. Borrar cualquiera de los tres los deja en 2.0 y pierde la razón por la que existen.
+  Lo que sí se hizo fue quitarles lo que el nombre ya decía —una línea por constante— y comprimir la
+  prosa a la mitad. El ratio de un archivo de cuatro líneas no se compara con el de uno de doscientas.
+- **La `config/` y los `mapper/` estaban apenas por encima de 1.0**, así que el margen era la prosa de
+  los `@param` largos y las descripciones de constantes, no los argumentos. En los seis mapeos el
+  comentario de clase era la misma frase copiada tres veces; ahora es una, con la razón —no hay librería
+  de mapeo— y no la enumeración de lo que la clase no tiene.
+
 **7. Los módulos: hechos y pendientes.** Por volumen de comentario, en este orden:
 
 | Módulo | com / cód | ratio | Estado (11-dic-2026) |
 |---|---|---|---|
-| `Usuario` (controller, service, repository, DTOs, mapper) | 872 / 591 | 1.48 | pendiente |
+| `Usuario` (controller, service, repository, DTOs) | 872 / 591 | 1.48 | pendiente |
 | `HorarioMedico` + `HorarioConsultorio` + `MedicoConsultorio` | 1,268 / 867 | 1.46 | pendiente |
-| `integracion/{auth,audit}` (puertos y adaptadores) | 400 / 209 | 1.91 | pendiente |
 | `Medico` | 609 / 502 | 1.21 | pendiente |
 | `Consultorio` | 574 / 476 | 1.21 | pendiente |
 | `Organizacion` | 382 / 383 | 1.00 | pendiente |
-| `paginacion/` (`PeticionDePagina`, `ResolutorDePeticionDePagina`, `Pagina`, `CatalogoDeOrden`) | 209 / 243 | 0.86 | pendiente |
+| `integracion/{auth,audit}` (puertos y adaptadores) | 399 / 161 | 2.48 | hecho: 291 / 161 = 1.81 |
+| `mapper/` (los seis archivos del paquete) | 273 / 189 | 1.44 | hecho: 248 / 189 = 1.31 |
+| `config/` (los cinco archivos del paquete) | 245 / 210 | 1.17 | hecho: 214 / 210 = 1.02 |
+| `paginacion/` (los ocho archivos del paquete) | 298 / 345 | 0.86 | medido y no recortado: 297 / 345 = 0.86 |
 | `security/` (los once archivos del paquete) | 993 / 676 | 1.47 | hecho: 632 / 676 = 0.93 |
 | `GlobalExceptionHandler` | 355 / 243 | 1.46 | hecho: 279 / 243 = 1.15 |
 | `validation/PatronesDeFormato` | 113 / 12 | 9.42 | hecho: 33 / 12 = 2.75, con ADR-023 |
 
 Los números de las filas pendientes son del reparto por nombre de archivo del 10-dic-2026 y no han
 cambiado. `security/` se midió entonces solo en cuatro de sus once archivos: los otros siete —80, 44,
-37, 35, 33, 25 y 20 líneas de comentario— también estaban dentro y se recortaron en esta tanda.
+37, 35, 33, 25 y 20 líneas de comentario— también estaban dentro y se recortaron en esa tanda. De
+`integracion/`, `mapper/`, `config/` y `paginacion/` el reparto del 10-dic nombraba `pagina`, `mapper`
+y los cuatro archivos grandes de la paginación: las filas de arriba son la medición completa de cada
+paquete, no la del reparto.
 
 **8. El comentario que envejeció se corrige, no se borra.** Cuando el recorte encuentra un comentario
 que contradice al código, la regla no es eliminarlo sino arreglarlo y anotarlo: el comentario falso
@@ -1367,12 +1425,23 @@ mismo cambio y nombrados en el informe de la tarea.
   ventana HIPAA que se había eliminado y con un TTL de 30 minutos cuando el emisor fija 60, y el
   traductor afirmaba que ninguna restricción declara `message` cuando `PacienteRequest` sí. Los cinco
   quedan corregidos en su sitio, que es lo que manda el punto 8.
+- (+) La tercera tanda encontró tres más, todos en comentarios que describían una versión anterior del
+  código: `AuditoriaLocal` decía que en un listado el conteo era el último par de la línea, y `momento`
+  va después; `HorarioMedicoMapper` justificaba que la respuesta no lleve `createdAt` en que la tabla no
+  tiene esa columna, y la tiene desde la V5 —lo que falta es el mapeo en la entidad—; y `Pagina`
+  afirmaba que las cabeceras no exponen nada que el cuerpo no exponga ya, cuando con ventana el total
+  del filtro es justo el dato que el cuerpo no trae. Los tres quedan corregidos y anotados.
+- (+) Las referencias internas de esta tanda se sustituyeron por su casa: `R-SEG-09` desaparece —es una
+  regla de operación que el propio archivo explica—, `R-SEG-13`, `D3` y el CORS con credenciales pasan
+  a ADR-011, `R8.2` a ADR-008, `S5` a ADR-014 y `H7`/`H12` a ADR-018/ADR-019. Quedan anotadas, sin
+  tocar, las que viven en `security/limite` (`FiltroDeLimiteDeRegistro` y `RutaDeRegistro`), fuera de
+  la superficie de esta tanda.
 - (+) El razonamiento largo que vivía en Javadocs ya tiene casa: los ADR. Un ADR se revisa y se fecha;
   un Javadoc de cuarenta líneas no.
 - (-) El ratio del backend apenas se movió (1.32 → 1.26) porque un módulo es un 7 % del total. La
   mejora es real donde importa —el módulo que se lee y se copia— pero el número global solo baja
   cuando se hagan los siete módulos que siguen pendientes, y eso es trabajo de varias sesiones. Tras la
-  segunda tanda está en 1.17.
+  segunda tanda está en 1.17 y tras la tercera en 1.15.
 - (-) El recorte es una convención, no una regla que el compilador haga cumplir. Nada impide que el
   próximo Javadoc vuelva a tener cuarenta líneas. ArchUnit fija dependencias (ADR-020), no longitudes
   de comentario; si esto se degrada, la defensa es la revisión, con este ADR como referencia.

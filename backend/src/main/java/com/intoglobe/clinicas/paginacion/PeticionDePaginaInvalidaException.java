@@ -4,8 +4,7 @@ package com.intoglobe.clinicas.paginacion;
  * Un parámetro de paginación u orden no es válido; el traductor lo publica como {@code 400}.
  *
  * <p>Es una excepción de la petición, no del negocio: el mensaje está pensado para que el cliente
- * corrija lo que envió —qué parámetro, qué rango y, en el caso de {@code sort}, qué campos sí se
- * pueden usar— y no contiene ningún dato de la base.</p>
+ * corrija lo que envió y no contiene ningún dato de la base.</p>
  */
 public class PeticionDePaginaInvalidaException extends RuntimeException {
 

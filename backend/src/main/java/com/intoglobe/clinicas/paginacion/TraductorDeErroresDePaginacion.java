@@ -13,7 +13,7 @@ import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * Traduce una petición de página inválida a {@code 400} con el {@link ErrorResponse} de la casa
- * (H12, ADR-019).
+ * (ADR-019).
  *
  * <p>La validación de {@code ?page&size&sort} ocurre al resolver el argumento del controlador, antes
  * de que exista un cuerpo que validar con Bean Validation: no es un error de un DTO y no lo produce
