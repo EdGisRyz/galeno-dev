@@ -19,6 +19,8 @@ import com.intoglobe.clinicas.dto.request.PacienteRequest;
 import com.intoglobe.clinicas.dto.response.PacienteResponse;
 import com.intoglobe.clinicas.exception.CurpDuplicadaEnOrganizacionException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
+import com.intoglobe.clinicas.integracion.audit.ActorDeLaPeticion;
+import com.intoglobe.clinicas.integracion.audit.RegistroDeAuditoria;
 import com.intoglobe.clinicas.model.Organizacion;
 import com.intoglobe.clinicas.model.Paciente;
 import com.intoglobe.clinicas.model.PlanTipo;
@@ -56,17 +58,30 @@ import static org.mockito.Mockito.when;
  *
  * <p>Las validaciones Jakarta ({@code @NotBlank}, {@code @Size}, {@code @Pattern}) no se
  * prueban aquí: son del DTO y se ejercitan en los tests MVC de S3.</p>
+ *
+ * <p><strong>La auditoría se simula.</strong> El puerto {@link RegistroDeAuditoria} entra como
+ * mock porque lo que estas pruebas fijan es el comportamiento de negocio (qué se guarda, qué se
+ * rechaza, qué campos cambian), no la forma del evento. Las reglas de auditoría —acción, actor,
+ * tenant, conteo del listado, ausencia de contenido clínico y fallo del registrador— se prueban
+ * en {@code integracion.audit.AuditoriaDePacientesTest}, que es donde el evento es el objeto de
+ * la prueba.</p>
  */
 @ExtendWith(MockitoExtension.class)
 class PacienteServiceTest {
 
     private static final String CURP = "SASC850101MDFRRN01";
 
+    /** Claim {@code sub} de las peticiones simuladas: la identidad del usuario autenticado. */
+    private static final UUID USUARIO_ID = UUID.fromString("9f0d2c4a-1b2e-4c7d-9a11-5b7f3e2d1a01");
+
     @Mock
     private PacienteRepository pacienteRepository;
 
     @Mock
     private OrganizacionRepository organizacionRepository;
+
+    @Mock
+    private RegistroDeAuditoria registroDeAuditoria;
 
     @InjectMocks
     private PacienteService pacienteService;
@@ -77,9 +92,9 @@ class PacienteServiceTest {
         var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.of(organizacion));
-        when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
+        when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> pacienteGuardado(invocacion.getArgument(0)));
 
-        var respuesta = pacienteService.crear(organizacionId, organizacionId, requestCompleto());
+        var respuesta = pacienteService.crear(organizacionId, actorDe(organizacionId), requestCompleto());
 
         assertThat(respuesta.organizacionId()).isEqualTo(organizacionId);
         assertThat(respuesta.nombre()).isEqualTo("María López Ramírez");
@@ -98,7 +113,7 @@ class PacienteServiceTest {
         var organizacionId = UUID.randomUUID();
         when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> pacienteService.crear(organizacionId, organizacionId, requestCompleto()))
+        assertThatThrownBy(() -> pacienteService.crear(organizacionId, actorDe(organizacionId), requestCompleto()))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Organizacion")
                 .hasMessageContaining(organizacionId.toString());
@@ -111,7 +126,7 @@ class PacienteServiceTest {
         var organizacionAjena = UUID.randomUUID();
         var tenantId = UUID.randomUUID();
 
-        assertThatThrownBy(() -> pacienteService.crear(organizacionAjena, tenantId, requestCompleto()))
+        assertThatThrownBy(() -> pacienteService.crear(organizacionAjena, actorDe(tenantId), requestCompleto()))
                 .as("el path es una afirmación del cliente: desmentirla no cuesta ninguna lectura")
                 .isInstanceOf(AccessDeniedException.class);
         verify(organizacionRepository, never()).findById(any(UUID.class));
@@ -128,7 +143,7 @@ class PacienteServiceTest {
         doReturn(createdAt).when(paciente).getCreatedAt();
         when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
 
-        var respuesta = pacienteService.buscarPorId(paciente.getId(), organizacionId);
+        var respuesta = pacienteService.buscarPorId(paciente.getId(), actorDe(organizacionId));
 
         assertThat(respuesta.id()).isEqualTo(paciente.getId());
         assertThat(respuesta.organizacionId()).isEqualTo(organizacionId);
@@ -149,7 +164,7 @@ class PacienteServiceTest {
         var tenantId = UUID.randomUUID();
         when(pacienteRepository.findById(id)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> pacienteService.buscarPorId(id, tenantId))
+        assertThatThrownBy(() -> pacienteService.buscarPorId(id, actorDe(tenantId)))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Paciente")
                 .hasMessageContaining(id.toString());
@@ -165,7 +180,7 @@ class PacienteServiceTest {
         // la descarta: el cliente recibe el mismo 404 que un id inexistente.
         when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
 
-        assertThatThrownBy(() -> pacienteService.buscarPorId(paciente.getId(), otroTenant))
+        assertThatThrownBy(() -> pacienteService.buscarPorId(paciente.getId(), actorDe(otroTenant)))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Paciente")
                 .hasMessageContaining(paciente.getId().toString());
@@ -183,7 +198,7 @@ class PacienteServiceTest {
         when(pacienteRepository.listarActivosPorOrganizacion(organizacionId))
                 .thenReturn(List.of(primero, segundo));
 
-        var respuestas = pacienteService.listarPorOrganizacion(organizacionId, organizacionId);
+        var respuestas = pacienteService.listarPorOrganizacion(organizacionId, actorDe(organizacionId));
 
         assertThat(respuestas)
                 .extracting(PacienteResponse::nombre)
@@ -200,7 +215,7 @@ class PacienteServiceTest {
         var organizacionId = UUID.randomUUID();
         when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> pacienteService.listarPorOrganizacion(organizacionId, organizacionId))
+        assertThatThrownBy(() -> pacienteService.listarPorOrganizacion(organizacionId, actorDe(organizacionId)))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Organizacion")
                 .hasMessageContaining(organizacionId.toString());
@@ -213,7 +228,7 @@ class PacienteServiceTest {
         var organizacionAjena = UUID.randomUUID();
         var tenantId = UUID.randomUUID();
 
-        assertThatThrownBy(() -> pacienteService.listarPorOrganizacion(organizacionAjena, tenantId))
+        assertThatThrownBy(() -> pacienteService.listarPorOrganizacion(organizacionAjena, actorDe(tenantId)))
                 .as("el path es una afirmación del cliente: desmentirla no cuesta ninguna lectura")
                 .isInstanceOf(AccessDeniedException.class);
         verify(organizacionRepository, never()).findById(any(UUID.class));
@@ -235,7 +250,7 @@ class PacienteServiceTest {
                 LocalDate.of(1990, 7, 2), "M", "maria.ruiz@example.com", "Sin notas previas",
                 null, null, null, null, null, null);
 
-        var respuesta = pacienteService.actualizar(idOriginal, organizacionId, request);
+        var respuesta = pacienteService.actualizar(idOriginal, actorDe(organizacionId), request);
 
         assertThat(respuesta.nombre()).isEqualTo("María López Ruiz");
         assertThat(respuesta.telefono()).isEqualTo("+52 55 9999 8888");
@@ -264,7 +279,7 @@ class PacienteServiceTest {
         var tenantId = UUID.randomUUID();
         when(pacienteRepository.findById(id)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> pacienteService.actualizar(id, tenantId, requestCompleto()))
+        assertThatThrownBy(() -> pacienteService.actualizar(id, actorDe(tenantId), requestCompleto()))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Paciente")
                 .hasMessageContaining(id.toString());
@@ -279,7 +294,7 @@ class PacienteServiceTest {
         var otroTenant = UUID.randomUUID();
         when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
 
-        assertThatThrownBy(() -> pacienteService.actualizar(paciente.getId(), otroTenant, requestCompleto()))
+        assertThatThrownBy(() -> pacienteService.actualizar(paciente.getId(), actorDe(otroTenant), requestCompleto()))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Paciente");
         verify(pacienteRepository, never()).save(any(Paciente.class));
@@ -295,7 +310,7 @@ class PacienteServiceTest {
         when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
         when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
-        pacienteService.desactivar(paciente.getId(), organizacionId);
+        pacienteService.desactivar(paciente.getId(), actorDe(organizacionId));
 
         assertThat(paciente.isActivo()).isFalse();
         assertThat(paciente.getOrganizacion()).isSameAs(organizacion);
@@ -311,8 +326,8 @@ class PacienteServiceTest {
         when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
         assertThatCode(() -> {
-            pacienteService.desactivar(paciente.getId(), organizacion.getId());
-            pacienteService.desactivar(paciente.getId(), organizacion.getId());
+            pacienteService.desactivar(paciente.getId(), actorDe(organizacion.getId()));
+            pacienteService.desactivar(paciente.getId(), actorDe(organizacion.getId()));
         }).doesNotThrowAnyException();
 
         assertThat(paciente.isActivo()).isFalse();
@@ -326,7 +341,7 @@ class PacienteServiceTest {
         var tenantId = UUID.randomUUID();
         when(pacienteRepository.findById(id)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> pacienteService.desactivar(id, tenantId))
+        assertThatThrownBy(() -> pacienteService.desactivar(id, actorDe(tenantId)))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Paciente")
                 .hasMessageContaining(id.toString());
@@ -344,7 +359,7 @@ class PacienteServiceTest {
         when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
         when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
-        pacienteService.activar(paciente.getId(), organizacionId);
+        pacienteService.activar(paciente.getId(), actorDe(organizacionId));
 
         assertThat(paciente.isActivo()).isTrue();
         assertThat(paciente.getOrganizacion()).isSameAs(organizacion);
@@ -360,8 +375,8 @@ class PacienteServiceTest {
         when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
         assertThatCode(() -> {
-            pacienteService.activar(paciente.getId(), organizacion.getId());
-            pacienteService.activar(paciente.getId(), organizacion.getId());
+            pacienteService.activar(paciente.getId(), actorDe(organizacion.getId()));
+            pacienteService.activar(paciente.getId(), actorDe(organizacion.getId()));
         }).doesNotThrowAnyException();
 
         assertThat(paciente.isActivo()).isTrue();
@@ -375,7 +390,7 @@ class PacienteServiceTest {
         var tenantId = UUID.randomUUID();
         when(pacienteRepository.findById(id)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> pacienteService.activar(id, tenantId))
+        assertThatThrownBy(() -> pacienteService.activar(id, actorDe(tenantId)))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Paciente")
                 .hasMessageContaining(id.toString());
@@ -391,7 +406,7 @@ class PacienteServiceTest {
         var otroTenant = UUID.randomUUID();
         when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
 
-        assertThatThrownBy(() -> pacienteService.activar(paciente.getId(), otroTenant))
+        assertThatThrownBy(() -> pacienteService.activar(paciente.getId(), actorDe(otroTenant)))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Paciente");
         verify(pacienteRepository, never()).save(any(Paciente.class));
@@ -409,7 +424,7 @@ class PacienteServiceTest {
         var request = new PacienteRequest("María López Ramírez", null, null, null, null, null,
                 null, null, null, null, null, null);
 
-        var respuesta = pacienteService.actualizar(paciente.getId(), organizacionId, request);
+        var respuesta = pacienteService.actualizar(paciente.getId(), actorDe(organizacionId), request);
 
         assertThat(respuesta.nombre()).isEqualTo("María López Ramírez");
         assertThat(respuesta.telefono()).isNull();
@@ -434,9 +449,9 @@ class PacienteServiceTest {
         var organizacionId = UUID.randomUUID();
         var organizacion = organizacionConId(organizacionId);
         when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.of(organizacion));
-        when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
+        when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> pacienteGuardado(invocacion.getArgument(0)));
 
-        var respuesta = pacienteService.crear(organizacionId, organizacionId, requestSinCurp());
+        var respuesta = pacienteService.crear(organizacionId, actorDe(organizacionId), requestSinCurp());
 
         assertThat(respuesta.curp())
                 .as("registrar a alguien sin CURP —urgencia, menor, extranjero— es normal")
@@ -455,9 +470,9 @@ class PacienteServiceTest {
         when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.of(organizacion));
         when(pacienteRepository.buscarPorOrganizacionYCurp(organizacionId, CURP))
                 .thenReturn(Optional.empty());
-        when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
+        when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> pacienteGuardado(invocacion.getArgument(0)));
 
-        var respuesta = pacienteService.crear(organizacionId, organizacionId,
+        var respuesta = pacienteService.crear(organizacionId, actorDe(organizacionId),
                 requestConCurp("  sasc850101mdfrrn01 "));
 
         assertThat(respuesta.curp())
@@ -484,7 +499,7 @@ class PacienteServiceTest {
         when(pacienteRepository.buscarPorOrganizacionYCurp(organizacionId, CURP))
                 .thenReturn(Optional.of(existente));
 
-        assertThatThrownBy(() -> pacienteService.crear(organizacionId, organizacionId, requestConCurp(CURP)))
+        assertThatThrownBy(() -> pacienteService.crear(organizacionId, actorDe(organizacionId), requestConCurp(CURP)))
                 .as("la petición está bien formada: lo que la impide es el estado de la organización")
                 .isInstanceOf(CurpDuplicadaEnOrganizacionException.class)
                 .hasMessageContaining(CURP)
@@ -500,9 +515,9 @@ class PacienteServiceTest {
         when(organizacionRepository.findById(otraOrganizacionId)).thenReturn(Optional.of(otraOrganizacion));
         when(pacienteRepository.buscarPorOrganizacionYCurp(otraOrganizacionId, CURP))
                 .thenReturn(Optional.empty());
-        when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
+        when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> pacienteGuardado(invocacion.getArgument(0)));
 
-        var respuesta = pacienteService.crear(otraOrganizacionId, otraOrganizacionId, requestConCurp(CURP));
+        var respuesta = pacienteService.crear(otraOrganizacionId, actorDe(otraOrganizacionId), requestConCurp(CURP));
 
         assertThat(respuesta.curp()).isEqualTo(CURP);
         assertThat(respuesta.organizacionId()).isEqualTo(otraOrganizacionId);
@@ -522,7 +537,7 @@ class PacienteServiceTest {
         when(pacienteRepository.buscarPorOrganizacionYCurp(organizacionId, CURP))
                 .thenReturn(Optional.of(otro));
 
-        assertThatThrownBy(() -> pacienteService.actualizar(paciente.getId(), organizacionId,
+        assertThatThrownBy(() -> pacienteService.actualizar(paciente.getId(), actorDe(organizacionId),
                 requestConCurp(CURP)))
                 .as("actualizar hacia una CURP ocupada es el mismo conflicto que registrarla dos veces")
                 .isInstanceOf(CurpDuplicadaEnOrganizacionException.class)
@@ -543,7 +558,7 @@ class PacienteServiceTest {
                 .thenReturn(Optional.of(paciente));
         when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
-        var respuesta = pacienteService.actualizar(paciente.getId(), organizacionId,
+        var respuesta = pacienteService.actualizar(paciente.getId(), actorDe(organizacionId),
                 requestConCurp(CURP));
 
         assertThat(respuesta.curp())
@@ -563,7 +578,7 @@ class PacienteServiceTest {
         when(pacienteRepository.findById(paciente.getId())).thenReturn(Optional.of(paciente));
         when(pacienteRepository.save(any(Paciente.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
-        var respuesta = pacienteService.actualizar(paciente.getId(), organizacionId, requestCompleto());
+        var respuesta = pacienteService.actualizar(paciente.getId(), actorDe(organizacionId), requestCompleto());
 
         assertThat(respuesta.curp()).isNull();
         assertThat(respuesta.ocupacion()).isNull();
@@ -609,6 +624,19 @@ class PacienteServiceTest {
     }
 
     /**
+     * Actor de una petición simulada: un usuario fijo y el tenant indicado.
+     *
+     * <p>Las pruebas que fijan el acotamiento por tenant necesitan que el usuario sea distinto del
+     * tenant para que un intercambio de los dos identificadores no pase inadvertido.</p>
+     *
+     * @param organizacionId organización del token, es decir el tenant de la petición
+     * @return el actor de la petición
+     */
+    private static ActorDeLaPeticion actorDe(UUID organizacionId) {
+        return new ActorDeLaPeticion(USUARIO_ID, organizacionId);
+    }
+
+    /**
      * Organización transitoria sin identidad, suficiente cuando el mapeo no lee su id.
      */
     private static Organizacion organizacionTransitoria() {
@@ -641,6 +669,22 @@ class PacienteServiceTest {
         var paciente = spy(pacienteTransitorio(organizacion, "María López Ramírez"));
         doReturn(UUID.randomUUID()).when(paciente).getId();
         return paciente;
+    }
+
+    /**
+     * Lo que devuelve {@code save} en una prueba: la misma entidad con el id ya asignado.
+     *
+     * <p>Hibernate asigna el UUID al persistir, y el alta audita el id del paciente guardado: un
+     * {@code save} simulado que devolviera la entidad sin id no representaría una fila persistida.
+     *</p>
+     *
+     * @param paciente entidad transitoria que el mapper acaba de construir
+     * @return la misma entidad con un id simulado
+     */
+    private static Paciente pacienteGuardado(Paciente paciente) {
+        var guardado = spy(paciente);
+        doReturn(UUID.randomUUID()).when(guardado).getId();
+        return guardado;
     }
 
     /**

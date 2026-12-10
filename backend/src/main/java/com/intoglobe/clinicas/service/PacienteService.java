@@ -1,9 +1,12 @@
 package com.intoglobe.clinicas.service;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -12,6 +15,12 @@ import com.intoglobe.clinicas.dto.request.PacienteRequest;
 import com.intoglobe.clinicas.dto.response.PacienteResponse;
 import com.intoglobe.clinicas.exception.CurpDuplicadaEnOrganizacionException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
+import com.intoglobe.clinicas.integracion.audit.AccionAuditada;
+import com.intoglobe.clinicas.integracion.audit.ActorDeLaPeticion;
+import com.intoglobe.clinicas.integracion.audit.EventoDeAuditoria;
+import com.intoglobe.clinicas.integracion.audit.ObjetoAuditado;
+import com.intoglobe.clinicas.integracion.audit.RecursoAuditado;
+import com.intoglobe.clinicas.integracion.audit.RegistroDeAuditoria;
 import com.intoglobe.clinicas.mapper.PacienteMapper;
 import com.intoglobe.clinicas.model.Paciente;
 import com.intoglobe.clinicas.repository.OrganizacionRepository;
@@ -62,17 +71,40 @@ import com.intoglobe.clinicas.repository.PacienteRepository;
  * descartado porque {@code cita.paciente_id} y {@code adjunto.paciente_id} son
  * {@code NO ACTION} en V1 —la base lo bloquearía— y, si no lo hiciera, se perdería el
  * historial clínico.</p>
+ *
+ * <p><strong>Auditoría de accesos (ADR-014, H2 y H3).</strong> Alta, consulta por id, edición,
+ * baja y listado dejan un {@link EventoDeAuditoria} con quién, sobre qué tenant, qué acción,
+ * sobre qué registro y a qué hora. El evento se emite <em>después</em> de que la operación tuvo
+ * éxito y solo entonces: un rechazo por organización del path ajena ({@code 403}) o por paciente
+ * de otra organización ({@code 404}) no es un acceso concedido y no produce evento, porque
+ * registrar un acceso que no ocurrió corrompe la única pregunta que la auditoría responde. El
+ * listado registra <strong>cuántos</strong> registros devolvió —nunca cuáles—: el conteo dice
+ * cuánto se expuso y no crece con el tamaño de la clínica.
+ * Ninguna operación audita el contenido del paciente; el evento no tiene un campo donde quepa
+ * (ver {@link EventoDeAuditoria}).</p>
+ *
+ * <p>El registro es <em>fire-and-forget</em> (S5): si el
+ * {@link RegistroDeAuditoria} lanza una excepción, la operación ya hecha responde igual y queda
+ * un aviso en el log de esta clase. Por eso el evento se emite dentro de la transacción, después
+ * de que la operación devolvió, y no espera al {@code commit}: esperar convertiría al servicio de
+ * auditoría en un punto de fallo de la consulta clínica. La contrapartida —un evento registrado
+ * para una transacción que luego no confirma— se acepta y se documenta en ADR-014.</p>
  */
 @Service
 public class PacienteService {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(PacienteService.class);
+
     private final PacienteRepository pacienteRepository;
     private final OrganizacionRepository organizacionRepository;
+    private final RegistroDeAuditoria registroDeAuditoria;
 
     public PacienteService(PacienteRepository pacienteRepository,
-            OrganizacionRepository organizacionRepository) {
+            OrganizacionRepository organizacionRepository,
+            RegistroDeAuditoria registroDeAuditoria) {
         this.pacienteRepository = pacienteRepository;
         this.organizacionRepository = organizacionRepository;
+        this.registroDeAuditoria = registroDeAuditoria;
     }
 
     /**
@@ -85,9 +117,10 @@ public class PacienteService {
      * —si viene— esté libre dentro de la organización, porque la unicidad es del
      * espacio de la organización y no se puede comprobar sin resolverla antes.</p>
      *
-     * @param organizacionId organización dueña: el tenant del token, ya validado contra el
-     *                       path por el controlador
-     * @param tenantId       organización del token de la petición
+     * @param organizacionId organización dueña tomada del path; se contrasta con el tenant del
+     *                       actor antes de tocar la base
+     * @param actor          usuario autenticado y su organización —el tenant del token—, que es
+     *                       la atribución del evento de auditoría
      * @param request        datos de entrada validados
      * @return representación del paciente persistido
      * @throws AccessDeniedException     si la organización del path no es la del token; el
@@ -97,28 +130,32 @@ public class PacienteService {
      *                                   organización; el handler lo traduce a 409
      */
     @Transactional
-    public PacienteResponse crear(UUID organizacionId, UUID tenantId, PacienteRequest request) {
-        exigirOrganizacionDelTenant(organizacionId, tenantId);
+    public PacienteResponse crear(UUID organizacionId, ActorDeLaPeticion actor, PacienteRequest request) {
+        exigirOrganizacionDelTenant(organizacionId, actor.organizacionId());
         var organizacion = organizacionRepository.findById(organizacionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Organizacion", organizacionId));
         exigirCurpDisponible(organizacionId, request.curp(), null);
         var guardado = pacienteRepository.save(PacienteMapper.aEntidad(organizacion, request));
+        auditar(actor, AccionAuditada.ALTA_DE_PACIENTE, new ObjetoAuditado.RegistroUnico(guardado.getId()));
         return PacienteMapper.aResponse(guardado);
     }
 
     /**
      * Busca un paciente por su identificador dentro del tenant indicado.
      *
-     * @param id       identificador del paciente
-     * @param tenantId organización del token de la petición
+     * @param id    identificador del paciente
+     * @param actor usuario autenticado y su organización —el tenant del token—
      * @return representación del paciente encontrado
      * @throws ResourceNotFoundException si no existe un paciente con ese id <em>en ese
      *                                   tenant</em>; un paciente de otra organización cae
      *                                   aquí a propósito, para no revelar que existe
      */
     @Transactional(readOnly = true)
-    public PacienteResponse buscarPorId(UUID id, UUID tenantId) {
-        return PacienteMapper.aResponse(buscarDelTenant(id, tenantId));
+    public PacienteResponse buscarPorId(UUID id, ActorDeLaPeticion actor) {
+        var paciente = buscarDelTenant(id, actor.organizacionId());
+        var respuesta = PacienteMapper.aResponse(paciente);
+        auditar(actor, AccionAuditada.CONSULTA_DE_PACIENTE, new ObjetoAuditado.RegistroUnico(paciente.getId()));
+        return respuesta;
     }
 
     /**
@@ -130,15 +167,15 @@ public class PacienteService {
      * cliente. El orden lo fija la consulta del repositorio y es parte del contrato.</p>
      *
      * @param organizacionId organización dueña de los pacientes
-     * @param tenantId       organización del token de la petición
+     * @param actor          usuario autenticado y su organización —el tenant del token—
      * @return pacientes activos de esa organización en su representación de salida
      * @throws AccessDeniedException     si la organización del path no es la del token; el
      *                                   handler lo traduce a 403 sin consultar la base
      * @throws ResourceNotFoundException si no existe una organización con ese id
      */
     @Transactional(readOnly = true)
-    public List<PacienteResponse> listarPorOrganizacion(UUID organizacionId, UUID tenantId) {
-        return listarPorOrganizacion(organizacionId, tenantId, false);
+    public List<PacienteResponse> listarPorOrganizacion(UUID organizacionId, ActorDeLaPeticion actor) {
+        return listarPorOrganizacion(organizacionId, actor, false);
     }
 
     /**
@@ -151,20 +188,27 @@ public class PacienteService {
      *
      * <p>Las comprobaciones de acceso son las mismas en los dos casos y no dependen del parámetro:
      * primero la organización del path contra el claim, después la existencia.</p>
+     *
+     * <p><strong>El evento del listado lleva el conteo, no los identificadores.</strong> Es una
+     * consulta masiva: lo que la auditoría tiene que poder responder es cuántos expedientes se
+     * expusieron en esa pantalla, y ese número no depende de cuántos pacientes tenga la clínica.</p>
      */
     @Transactional(readOnly = true)
-    public List<PacienteResponse> listarPorOrganizacion(UUID organizacionId, UUID tenantId,
+    public List<PacienteResponse> listarPorOrganizacion(UUID organizacionId, ActorDeLaPeticion actor,
             boolean incluirInactivos) {
-        exigirOrganizacionDelTenant(organizacionId, tenantId);
+        exigirOrganizacionDelTenant(organizacionId, actor.organizacionId());
         if (organizacionRepository.findById(organizacionId).isEmpty()) {
             throw new ResourceNotFoundException("Organizacion", organizacionId);
         }
         var pacientes = incluirInactivos
                 ? pacienteRepository.listarPorOrganizacion(organizacionId)
                 : pacienteRepository.listarActivosPorOrganizacion(organizacionId);
-        return pacientes.stream()
+        var respuestas = pacientes.stream()
                 .map(PacienteMapper::aResponse)
                 .toList();
+        auditar(actor, AccionAuditada.LISTADO_DE_PACIENTES,
+                new ObjetoAuditado.ConjuntoDeRegistros(respuestas.size()));
+        return respuestas;
     }
 
     /**
@@ -179,20 +223,22 @@ public class PacienteService {
      * organización: reenviar la propia CURP al editar el resto de los datos no es un duplicado.
      * La comprobación va antes de escribir y el esquema sigue siendo la última palabra.</p>
      *
-     * @param id       identificador del paciente a actualizar
-     * @param tenantId organización del token de la petición
-     * @param request  datos de entrada validados
+     * @param id      identificador del paciente a actualizar
+     * @param actor   usuario autenticado y su organización —el tenant del token—
+     * @param request datos de entrada validados
      * @return representación del paciente actualizado
      * @throws ResourceNotFoundException si no existe un paciente con ese id en ese tenant
      * @throws CurpDuplicadaEnOrganizacionException si la CURP indicada ya la usa otro paciente de
      *                                   la organización; el handler lo traduce a 409
      */
     @Transactional
-    public PacienteResponse actualizar(UUID id, UUID tenantId, PacienteRequest request) {
-        var paciente = buscarDelTenant(id, tenantId);
+    public PacienteResponse actualizar(UUID id, ActorDeLaPeticion actor, PacienteRequest request) {
+        var paciente = buscarDelTenant(id, actor.organizacionId());
         exigirCurpDisponible(paciente.getOrganizacion().getId(), request.curp(), paciente);
         PacienteMapper.actualizarEntidad(paciente, request);
-        return PacienteMapper.aResponse(pacienteRepository.save(paciente));
+        var guardado = pacienteRepository.save(paciente);
+        auditar(actor, AccionAuditada.EDICION_DE_PACIENTE, new ObjetoAuditado.RegistroUnico(guardado.getId()));
+        return PacienteMapper.aResponse(guardado);
     }
 
     /**
@@ -203,15 +249,16 @@ public class PacienteService {
      * {@code adjunto} lo bloquean y, aunque no lo hicieran, se perdería el historial
      * clínico.</p>
      *
-     * @param id       identificador del paciente a desactivar
-     * @param tenantId organización del token de la petición
+     * @param id    identificador del paciente a desactivar
+     * @param actor usuario autenticado y su organización —el tenant del token—
      * @throws ResourceNotFoundException si no existe un paciente con ese id en ese tenant
      */
     @Transactional
-    public void desactivar(UUID id, UUID tenantId) {
-        var paciente = buscarDelTenant(id, tenantId);
+    public void desactivar(UUID id, ActorDeLaPeticion actor) {
+        var paciente = buscarDelTenant(id, actor.organizacionId());
         paciente.desactivar();
         pacienteRepository.save(paciente);
+        auditar(actor, AccionAuditada.BAJA_DE_PACIENTE, new ObjetoAuditado.RegistroUnico(paciente.getId()));
     }
 
     /**
@@ -224,15 +271,63 @@ public class PacienteService {
      * dos identificadores: las citas y los adjuntos anteriores quedarían colgados del
      * viejo.</p>
      *
+     * <p><strong>También emite evento, y con la misma atribución que la baja.</strong> Reactivar
+     * devuelve un expediente a circulación: es una escritura con la misma forma que
+     * {@link #desactivar} y el par baja/reactivación sin el segundo lado dejaría un hueco en la
+     * bitácora justo en la operación que vuelve a exponer los datos. Por eso recibe el actor y no
+     * el {@code tenantId} suelto.</p>
+     *
      * @param id       identificador del paciente a reactivar
-     * @param tenantId organización del token de la petición
+     * @param actor    usuario autenticado y su organización —el tenant del token—
      * @throws ResourceNotFoundException si no existe un paciente con ese id en ese tenant
      */
     @Transactional
-    public void activar(UUID id, UUID tenantId) {
-        var paciente = buscarDelTenant(id, tenantId);
+    public void activar(UUID id, ActorDeLaPeticion actor) {
+        var paciente = buscarDelTenant(id, actor.organizacionId());
         paciente.activar();
         pacienteRepository.save(paciente);
+        auditar(actor, AccionAuditada.REACTIVACION_DE_PACIENTE,
+                new ObjetoAuditado.RegistroUnico(paciente.getId()));
+    }
+
+    /**
+     * Emite el evento de auditoría de un acceso concedido, sin poder romper la operación.
+     *
+     * <p><strong>Fire-and-forget (S5).</strong> El evento se arma y se entrega al puerto dentro de
+     * este método, envuelto en un {@code try}. Cualquier excepción de ejecución del registrador
+     * —un destino remoto caído, un timeout, un evento que no se pudo serializar— se queda aquí:
+     * la operación ya se hizo y responde igual, y queda un {@code WARN} con la acción y el
+     * recurso, que son datos del catálogo, más el tipo y el mensaje de la excepción en línea. El
+     * aviso no lleva ningún dato del paciente ni del actor, y no registra la traza. Un
+     * {@link Error} de la JVM sí se propaga: enmascararlo sería mentir sobre el estado del
+     * proceso.</p>
+     *
+     * <p><strong>Por qué no se registra la traza.</strong> El mensaje de la excepción puede venir
+     * de un cliente HTTP el día que exista el adaptador de plataforma, y esas excepciones suelen
+     * arrastrar parte del cuerpo de la petición —la URL, un fragmento del evento serializado o el
+     * payload del paciente que se intentaba auditar—. Para diagnosticar basta el tipo y el
+     * mensaje; la traza no añade nada que no esté ahí y sí puede convertir el log de la
+     * aplicación clínica en una copia de lo que la auditoría debía proteger. Por eso al logger se
+     * le pasan cuatro argumentos de texto y nunca el {@link Throwable}: pasarlo como último
+     * argumento es justamente lo que hace que logback imprima la traza completa.</p>
+     *
+     * <p>Se captura {@link RuntimeException} y no {@link Exception} porque
+     * {@link RegistroDeAuditoria#registrar(EventoDeAuditoria)} no declara excepciones
+     * comprobadas por contrato.</p>
+     *
+     * @param actor   usuario y organización de la petición
+     * @param accion  acción que se concedió
+     * @param objeto  registro auditado o conjunto contado
+     */
+    private void auditar(ActorDeLaPeticion actor, AccionAuditada accion, ObjetoAuditado objeto) {
+        try {
+            registroDeAuditoria.registrar(new EventoDeAuditoria(actor, accion,
+                    RecursoAuditado.PACIENTE, objeto, Instant.now()));
+        } catch (RuntimeException excepcion) {
+            LOGGER.warn("No se pudo registrar el evento de auditoría {} sobre {} ({}): {} — la operación "
+                    + "ya se realizó y se responde igual", accion, RecursoAuditado.PACIENTE,
+                    excepcion.getClass().getSimpleName(), excepcion.getMessage());
+        }
     }
 
     /**

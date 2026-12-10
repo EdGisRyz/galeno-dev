@@ -5,7 +5,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,8 +15,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import com.intoglobe.clinicas.integracion.auth.AltaDeCuenta;
+import com.intoglobe.clinicas.integracion.auth.RegistroDeCuentasDeIdentidad;
 import com.intoglobe.clinicas.model.Organizacion;
 import com.intoglobe.clinicas.model.PlanTipo;
 import com.intoglobe.clinicas.model.RolUsuario;
@@ -25,6 +30,8 @@ import com.jayway.jsonpath.JsonPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -42,6 +49,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <p><strong>Base propia por clase</strong>, como las demás pruebas de contexto completo: crear
  * organizaciones aquí no altera lo que otras clases esperan ver y esta no depende del orden de
  * ejecución de Surefire.</p>
+ *
+ * <p><strong>El alta de identidad se sustituye por un doble (H1).</strong> El puerto
+ * {@link RegistroDeCuentasDeIdentidad} se reemplaza por un mock para poder fijar qué identificador
+ * devuelve y comprobar en la base que el administrador del onboarding persiste <em>ese</em>. Por
+ * omisión el doble responde un UUID nuevo por llamada, como la implementación local, para que el
+ * resto de las pruebas de la clase siga ejercitando el alta completa.</p>
  */
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:onboarding_api;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"
@@ -61,6 +74,37 @@ class OnboardingControllerTest {
 
     @Autowired
     private UsuarioRepository usuarioRepository;
+
+    @MockitoBean
+    private RegistroDeCuentasDeIdentidad registroDeCuentas;
+
+    /** El doble responde un identificador nuevo por llamada, como la implementación local. */
+    @BeforeEach
+    void altaDeIdentidadPorOmision() {
+        when(registroDeCuentas.registrar(any(AltaDeCuenta.class)))
+                .thenAnswer(invocacion -> UUID.randomUUID());
+    }
+
+    @Test
+    @DisplayName("H1: el administrador del onboarding persiste la identidad que devuelve el puerto")
+    void elAdministradorDelOnboardingPersisteLaIdentidadDelPuerto() throws Exception {
+        var identidadConocida = UUID.randomUUID();
+        when(registroDeCuentas.registrar(any(AltaDeCuenta.class))).thenReturn(identidadConocida);
+
+        mockMvc.perform(post(RUTA_REGISTRO)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(cuerpoRegistro("Clínica Identidad", "SOLO", "identidad@example.com")))
+                .andExpect(status().isCreated());
+
+        Organizacion organizacion = organizacionPorNombre("Clínica Identidad").orElseThrow();
+        Usuario administrador = usuarioRepository
+                .buscarPorOrganizacionYEmail(organizacion.getId(), "identidad@example.com")
+                .orElseThrow();
+        assertThat(administrador.getAuthUserId())
+                .as("el auth_user_id del administrador es el que emitió el alta de identidad")
+                .isEqualTo(identidadConocida);
+        assertThat(administrador.getRol()).isEqualTo(RolUsuario.ADMIN);
+    }
 
     @Test
     @DisplayName("registra la clínica y su administrador y devuelve solo id y nombre de la organización")

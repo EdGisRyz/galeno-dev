@@ -202,14 +202,19 @@ clave mal configurada debía impedir el arranque, no producir un servicio que ac
 todo en silencio.
 
 **Decisión:**
-- `AUTH_PUBLIC_KEY` transporta **la clave como texto**, no una ruta: Base64 del DER
-  `SubjectPublicKeyInfo` (SPKI) en **una sola línea** (392 caracteres para RSA 2048). No es PEM,
-  no es PKCS#1, no es OpenSSH ni un certificado.
+- `AUTH_PUBLIC_KEY` transporta **la clave como texto**, no una ruta. Se aceptan las dos formas que
+  circulan en el proyecto: **PEM** (`-----BEGIN PUBLIC KEY-----`, con saltos de línea reales o con
+  `\n` escapados), que es como la entrega la plataforma, y **Base64 del DER `SubjectPublicKeyInfo`
+  (SPKI)** en una sola línea, que es la forma de las guías anteriores. No se acepta PKCS#1, ni
+  OpenSSH, ni un certificado, ni una clave privada.
+- El largo del texto lo fija el **módulo de la clave**, no el formato: una RSA 2048 produce 392
+  caracteres en Base64 y la de staging, de 4096, alrededor de 810 (unos 14 renglones en PEM). No
+  hay un tamaño que cumplir a mano.
 - Se decodifica con `X509EncodedKeySpec` y se mantiene en memoria: no hay lectura de archivos ni
   llamada de red por petición.
 - El arranque **falla** con un mensaje que nombra `auth.public.key` y `AUTH_PUBLIC_KEY` si la
-  clave falta, está vacía, no es Base64 válido o no es una clave RSA. La comprobación corre en
-  **todos** los perfiles, incluido `test`.
+  clave falta, está vacía, no se puede decodificar en ninguna de las dos formas o no es una clave
+  RSA. La comprobación corre en **todos** los perfiles, incluido `test`.
 - La clave privada nunca entra al repositorio, al historial ni a un log. Vive en el Vault del
   IDE del desarrollador y en la custodia del emisor. Cada desarrollador tiene su propio par; los
   entornos compartidos usan un par propio y las pruebas generan el par **en memoria**.
@@ -222,6 +227,12 @@ todo en silencio.
 - (-) Rotar la clave exige cambiar la variable de entorno y reiniciar; no hay recarga en caliente.
 - (-) Una variable de entorno exportada en la shell tiene precedencia sobre la configuración del
   perfil y puede romper pruebas que no tienen relación con el cambio en curso.
+
+> **Corrección (11-dic-2026):** la redacción original exigía Base64 del DER en una línea y
+> rechazaba PEM. La plataforma entrega la clave **en PEM** y no publica JWKS (respuesta del
+> 3-nov-2026), así que exigir una conversión a mano ponía el fallo en el peor sitio: el arranque de
+> quien intentaba usar la clave tal como la recibió. `AuthPublicKey` acepta las dos formas y sigue
+> fallando cerrado con cualquier otra; el tamaño tampoco es una regla, es consecuencia del módulo.
 
 ---
 
@@ -286,23 +297,36 @@ el objeto de usuario. En una aplicación clínica eso equivale a una sesión exf
 
 ## ADR-012 · Vigencia del token y ausencia de revocación
 
-**Estado:** Aceptado como supuesto (29-oct-2026), pendiente de validación externa.
+**Estado:** Aceptado y **validado por la plataforma** (respuesta del 3-nov-2026, pregunta 1.8).
+Sustituye al supuesto del 29-oct-2026 que fijaba 30 minutos.
 
 **Contexto:** El frontend ya cierra la sesión por inactividad a los 30 minutos, pero el emisor de
 pruebas firmaba tokens de 8 horas: el cierre era cosmético. Además, revocar tokens exige estado
 en el servidor, lo que rompe el diseño sin sesión.
 
 **Decisión:**
-- Token de acceso de **30 minutos**, alineado con la ventana de inactividad.
-- Refresco de vida **máxima 30 minutos**, deslizante mientras hay actividad.
+- Token de acceso de **60 minutos**, emitido por el AuthService de InToGlobe. La vigencia la fija el
+  emisor: este backend no la elige, la valida (`exp`, ADR-010).
+- Refresco de vida **máxima 30 días** (ventana de renovación de la plataforma).
+- **Sin bloqueo por intentos fallidos de contraseña** en la plataforma: el fallo se registra como
+  evento de negocio (`auth.login_failed`, respuesta 1.6). El bloqueo existe solo para el segundo
+  factor (5 códigos erróneos, 15 minutos). No se implementa bloqueo propio.
+- **Sin cierre por inactividad del lado del servidor.** Lo aplica el frontend a los 30 minutos,
+  como política de cliente **más estricta** que la vigencia del token; un token ya emitido sigue
+  siendo válido hasta su `exp` aunque el cliente haya cerrado la sesión.
 - **Sin revocación en el servidor.** Cerrar sesión borra la cookie de refresco y limpia la memoria
   del cliente, pero no invalida un token de acceso ya emitido.
 
 **Consecuencias:**
-- (+) El cierre por inactividad deja de ser decorativo.
+- (+) El cierre por inactividad deja de ser decorativo, y la vigencia real deja de ser un supuesto.
 - (+) El backend sigue sin estado, que es lo que permite escalarlo sin replicar sesiones.
-- (-) **Un token robado sigue siendo válido hasta 30 minutos** y no hay forma de matarlo antes.
+- (+) No hace falta tabla de bloqueo ni contador de intentos: la deuda de intentos fallidos es de
+  la plataforma y ya viaja como evento de auditoría.
+- (-) **Un token robado sigue siendo válido hasta 60 minutos** y no hay forma de matarlo antes.
   Es la deuda que se acepta a cambio de no mantener una tabla de revocación.
+- (-) **Desvío deliberado, no supuesto vencido:** el frontend cierra a los 30 minutos y el token vive
+  60. Se mantiene así porque el requisito de producto es la ventana de inactividad, no la del
+  token; la diferencia no se "arregla" alargando el cierre del cliente.
 - (-) Si se exigiera revocación inmediata, haría falta una tabla de sesiones y una migración de
   esquema.
 
@@ -356,28 +380,63 @@ posible acceder a datos de otra clínica con solo conocer un UUID.
 
 ---
 
-## ADR-014 · Auditoría: eventos de seguridad ahora, accesos clínicos después
+## ADR-014 · Auditoría: eventos de seguridad y accesos clínicos
 
-**Estado:** Aceptado (29-oct-2026)
+**Estado:** Aceptado (29-oct-2026). Ampliado el 11-dic-2026: el disparador de la auditoría clínica
+se cumplió y queda implementada; el envío a la plataforma sigue pendiente por contrato.
 
 **Contexto:** El servicio de auditoría está configurado pero ningún módulo lo consume. Al mismo
 tiempo, la aplicación imprime en el log una contraseña generada por el framework en cada arranque,
-lo que contradice el requisito de no registrar credenciales.
+lo que contradice el requisito de no registrar credenciales. Esta decisión difirió la auditoría de
+accesos a datos clínicos hasta que existiera el primer endpoint con información de paciente. Ese
+disparador se cumplió: `PacienteController` devuelve hoy CURP, domicilio, teléfono y datos del
+responsable, es decir, el expediente administrativo de una persona. La plataforma, además, define
+la auditoría como eventos de negocio con atribución —quién hizo qué, sobre qué— y no como copia
+del dato.
 
 **Decisión:**
 - Se registran **eventos de seguridad sin datos personales ni clínicos**: intentos rechazados con
   actor, ruta y resultado; nunca el token, ni claims sensibles, ni contenido de un paciente.
-- La auditoría de **accesos a datos clínicos** se difiere hasta que exista el primer endpoint con
-  información de paciente. Hoy no hay nada clínico que auditar: organización, consultorio y médico
-  son configuración.
+- Se auditan los **accesos concedidos a datos de paciente**: alta, consulta por id, edición, baja
+  y reactivación emiten un evento con **usuario, tenant, acción, recurso y momento**. El listado se
+  audita como consulta masiva y registra **cuántos** registros se devolvieron, nunca cuáles. La
+  reactivación se incluye porque devuelve un expediente a circulación: el par baja/reactivación con
+  un solo lado auditado dejaría el hueco en la operación que vuelve a exponer el dato.
+- Solo se audita la operación que tuvo éxito. Un rechazo —403 por organización del path ajena, 404
+  por paciente de otra organización, 409 por CURP duplicada— **no** emite evento de acceso
+  concedido: registrar un acceso que no ocurrió falsearía la única pregunta que la auditoría
+  responde.
+- El evento es un registro con **campos cerrados** (actor, acción, recurso, id o conteo, instante) y
+  sin ningún campo de texto libre: no existe un hueco por el que se cuele el contenido clínico. La
+  acción y el recurso son catálogos, no cadenas que cada quien escribe.
+- El destino se elige por propiedad. Por omisión, una línea estructurada por evento en el logger
+  dedicado `com.intoglobe.clinicas.auditoria`. El modo `plataforma` **aborta el arranque** mientras
+  falte el contrato HTTP del servicio de auditoría (`services/audit/docs/INTEGRACION.md`): un
+  arranque silencioso haría creer que los accesos ya se envían a la plataforma.
+- El registro es **fire-and-forget**: si el registrador falla, la operación clínica responde igual
+  y queda un aviso en el log. Auditar no puede convertirse en un punto de fallo de la consulta.
 - Se elimina la contraseña generada por el framework del arranque, excluyendo la
   autoconfiguración que la produce.
 
 **Consecuencias:**
 - (+) Un `401` o `403` deja rastro útil para investigar sin filtrar datos sensibles.
 - (+) El log deja de contener credenciales.
-- (-) La trazabilidad clínica que una norma de expediente exige queda pendiente, con disparador
-  explícito y no como olvido.
+- (+) Todo acceso a un paciente queda atribuido a un usuario y a un tenant, con la hora y sin
+  exponer el dato: es la trazabilidad que una norma de expediente pide y que antes no existía.
+- (+) El costo de auditar no altera la latencia ni la disponibilidad de la consulta clínica, y el
+  día que exista el adaptador de plataforma no cambian los servicios ni sus pruebas.
+- (-) El **envío a la plataforma queda pendiente por contrato, no por decisión**: falta el
+  documento con endpoint, cabeceras y cuerpo. Mientras tanto los eventos viven en el log local, que
+  no está firmado, no se replica y depende de que alguien lo recoja; apagar ese logger apaga la
+  auditoría del entorno.
+- (-) El evento se emite dentro de la transacción, después de que la operación devuelve, y no espera
+  al `commit`: una transacción que falle después de registrar deja un evento de un acceso que no se
+  confirmó. Se prefiere ese falso positivo a bloquear la respuesta esperando al auditor.
+- (-) La reactivación **sí** emite evento, con la misma atribución que la baja
+  (`REACTIVACION_DE_PACIENTE`): devuelve el expediente a circulación, así que el par
+  baja/reactivación queda completo en la bitácora en lugar de tener el segundo lado en blanco.
+  La contrapartida es la de toda la decisión: mientras falte el contrato de la plataforma, ese
+  evento vive solo en el log local, con la misma fragilidad que los demás.
 
 ---
 
@@ -402,7 +461,9 @@ sesión y decisión de rutas por rol.
 
 ## ADR-016 · Supuestos pendientes de validación externa
 
-**Estado:** Abierto (29-oct-2026)
+**Estado:** Parcialmente resuelto. Las respuestas de la plataforma llegaron el 3-nov-2026 y
+sustituyen los supuestos de la tabla; queda abierto un solo punto (alcance de la auditoría de
+datos clínicos, que resuelve ADR-014).
 
 **Contexto:** Hay decisiones de producto que corresponden al Product Owner y que fueron
 consultadas por escrito. Al no haber respuesta y con el cronograma atrasado, se adoptó un criterio
@@ -417,20 +478,28 @@ lugar donde se declaran, y respetar dos reglas:
   emisor real publica un endpoint de claves (JWKS), se cambia ese componente y no la validación ni
   el mapeo de claims.
 
-**Pendiente de respuesta:**
+**Resuelto el 3-nov-2026 (deja de ser supuesto):**
 
-| Pregunta | Qué define | Supuesto adoptado |
+| Pregunta | Qué define | Respuesta de la plataforma |
 |---|---|---|
-| Dónde viven las credenciales | Si el backend hashea o no | Viven en el emisor |
-| Qué se hace con `password_hash` | Esquema y alta de usuarios | Queda sin escritor |
-| Qué claims emite el servicio real | Contrato del token | Los de ADR-010 |
-| Cómo se entrega la clave pública | Clave fija o JWKS | Clave fija configurada |
-| Duración y refresco del token | Vigencia de sesión | 30 minutos |
-| Cierre por inactividad | Requisito normativo | 30 minutos |
-| Alcance de la auditoría | Trazabilidad clínica | Diferida |
+| Dónde viven las credenciales | Si el backend hashea o no | Viven en el emisor. Este backend nunca ve ni guarda contraseñas. |
+| Qué se hace con `password_hash` | Esquema y alta de usuarios | Se **retira** en una migración nueva; en su lugar se guarda el identificador del usuario en Auth. |
+| Qué claims emite el servicio real | Contrato del token | Los de ADR-010 (validados localmente, sin llamada por request). |
+| Cómo se entrega la clave pública | Clave fija o JWKS | **Clave fija en PEM**, entregada por canal privado. No hay endpoint JWKS. |
+| Duración y refresco del token | Vigencia de sesión | `accessToken` **60 minutos**; `refreshToken` **30 días** (ADR-012). |
+| Cierre por inactividad | Requisito normativo | La plataforma no lo implementa: lo aplica el frontend (ADR-012). |
+| Bloqueo por intentos fallidos | Política de la cuenta | No existe para contraseña; el fallo se audita. El segundo factor sí bloquea (ADR-012). |
+
+**Abierto todavía:**
+
+| Pregunta | Qué define | Estado |
+|---|---|---|
+| Alcance de la auditoría de datos clínicos | Trazabilidad clínica | Ya hay endpoints con datos de paciente: el disparador de ADR-014 se cumplió y se resuelve allí. |
 
 **Consecuencias:**
 - (+) El trabajo avanza sin bloquearse y sin esconder la deuda.
-- (-) Si la respuesta contradice un supuesto, hay retrabajo acotado y conocido de antemano.
+- (+) Las seis respuestas recibidas se aplicaron a ADR-012, al esquema (retiro de `password_hash`) y
+  a la validación de la clave pública, en lugar de quedar como supuesto perpetuo.
 - (-) La documentación debe revisarse cuando lleguen las respuestas: un supuesto vencido es peor
-  que un supuesto declarado.
+  que un supuesto declarado. Este ADR se actualizó el 11-dic-2026 para no ser el ejemplo de su
+  propia advertencia.

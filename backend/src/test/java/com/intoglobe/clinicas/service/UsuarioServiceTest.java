@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -21,6 +22,9 @@ import com.intoglobe.clinicas.exception.MedicoRequeridoException;
 import com.intoglobe.clinicas.exception.OperacionSobreLaPropiaCuentaException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
 import com.intoglobe.clinicas.exception.UltimaAdministradoraException;
+import com.intoglobe.clinicas.integracion.auth.AltaDeCuenta;
+import com.intoglobe.clinicas.integracion.auth.RegistroDeCuentasDeIdentidad;
+import com.intoglobe.clinicas.integracion.auth.RegistroLocalDeCuentas;
 import com.intoglobe.clinicas.model.Consultorio;
 import com.intoglobe.clinicas.model.Medico;
 import com.intoglobe.clinicas.model.Organizacion;
@@ -37,6 +41,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
@@ -62,6 +67,11 @@ import static org.mockito.Mockito.when;
  * {@code sub} del token y no la clave de la fila: ahí se fija que R11 gana a R8 cuando ambas
  * aplicarían y que editar el propio correo sin cambiar el rol sigue permitido.</p>
  *
+ * <p><strong>La identidad de autenticación se pide al puerto (H1).</strong> El servicio ya no genera
+ * el {@code auth_user_id}: lo entrega {@link RegistroDeCuentasDeIdentidad} y aquí se comprueba que el
+ * valor que devuelve el puerto es exactamente el que se persiste, que el alta de administrador del
+ * onboarding usa ese mismo puerto y que una cuenta no cambia de identidad al editarse.</p>
+ *
  * <p>Las validaciones Jakarta del DTO ({@code @NotBlank}, {@code @Size}, {@code @NotNull}) y el
  * 400 de un rol que no se puede deserializar no se prueban aquí: son del contrato de entrada y se
  * ejercitan en los tests MVC.</p>
@@ -82,8 +92,24 @@ class UsuarioServiceTest {
     @Mock
     private MedicoRepository medicoRepository;
 
+    @Mock
+    private RegistroDeCuentasDeIdentidad registroDeCuentas;
+
     @InjectMocks
     private UsuarioService usuarioService;
+
+    /**
+     * El alta de identidad responde un UUID nuevo en cada llamada, como la implementación local.
+     *
+     * <p>Es {@code lenient} porque las pruebas que no crean cuentas no llegan a usarlo, y la
+     * respuesta es por llamada para que una prueba que cree dos cuentas vea dos identidades
+     * distintas, que es lo que hace el sustituto local.</p>
+     */
+    @BeforeEach
+    void altaDeIdentidadPorOmision() {
+        lenient().when(registroDeCuentas.registrar(any(AltaDeCuenta.class)))
+                .thenAnswer(invocacion -> UUID.randomUUID());
+    }
 
     // ─────────────────────────────────────────
     // R1 · la organización sale del claim, nunca del path
@@ -501,6 +527,100 @@ class UsuarioServiceTest {
                 .as("la identidad de autenticación no es un dato de negocio: no viaja en la respuesta")
                 .extracting(RecordComponent::getName)
                 .doesNotContain("authUserId");
+    }
+
+    @Test
+    @DisplayName("H1: crear persiste la identidad que devuelve el puerto, no una inventada por el servicio")
+    void crear_shouldPersistTheIdentityReturnedByThePort() {
+        var organizacionId = UUID.randomUUID();
+        var organizacion = organizacionConId(organizacionId);
+        var identidadDeLaPlataforma = UUID.randomUUID();
+        when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.of(organizacion));
+        when(usuarioRepository.buscarPorOrganizacionYEmail(organizacionId, EMAIL))
+                .thenReturn(Optional.empty());
+        when(usuarioRepository.save(any(Usuario.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
+        when(registroDeCuentas.registrar(any(AltaDeCuenta.class))).thenReturn(identidadDeLaPlataforma);
+
+        usuarioService.crear(organizacionId, organizacionId, requestAdmin(EMAIL));
+
+        var captor = ArgumentCaptor.forClass(Usuario.class);
+        verify(usuarioRepository).save(captor.capture());
+        assertThat(captor.getValue().getAuthUserId())
+                .as("el auth_user_id es el que emitió el alta de identidad, no uno generado por el servicio")
+                .isEqualTo(identidadDeLaPlataforma);
+
+        var alta = ArgumentCaptor.forClass(AltaDeCuenta.class);
+        verify(registroDeCuentas).registrar(alta.capture());
+        assertThat(alta.getValue().correo()).isEqualTo(EMAIL);
+        assertThat(alta.getValue().nombre()).isEqualTo(NOMBRE);
+        assertThat(alta.getValue().rol()).isEqualTo(RolUsuario.ADMIN);
+        assertThat(alta.getValue().organizacionId())
+                .as("el alta de identidad recibe la organización dueña de la cuenta")
+                .isEqualTo(organizacionId);
+        assertThat(alta.getValue().organizacionSlug())
+                .as("el claim tenant_id también admite el slug: el alta lleva las dos formas")
+                .isEqualTo(organizacion.getSlug());
+    }
+
+    @Test
+    @DisplayName("H1: crearAdministrador usa el mismo puerto y persiste la identidad que devuelve")
+    void crearAdministrador_shouldUseTheSamePortAndPersistItsIdentity() {
+        var organizacionId = UUID.randomUUID();
+        var organizacion = organizacionConId(organizacionId);
+        var identidadConocida = UUID.randomUUID();
+        when(usuarioRepository.buscarPorOrganizacionYEmail(organizacionId, EMAIL))
+                .thenReturn(Optional.empty());
+        when(usuarioRepository.save(any(Usuario.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
+        when(registroDeCuentas.registrar(any(AltaDeCuenta.class))).thenReturn(identidadConocida);
+
+        usuarioService.crearAdministrador(organizacion, NOMBRE, EMAIL);
+
+        var captor = ArgumentCaptor.forClass(Usuario.class);
+        verify(usuarioRepository).save(captor.capture());
+        assertThat(captor.getValue().getAuthUserId())
+                .as("el onboarding no tiene un camino propio de identidad: pasa por el mismo puerto")
+                .isEqualTo(identidadConocida);
+        assertThat(captor.getValue().getRol()).isEqualTo(RolUsuario.ADMIN);
+
+        var alta = ArgumentCaptor.forClass(AltaDeCuenta.class);
+        verify(registroDeCuentas).registrar(alta.capture());
+        assertThat(alta.getValue().rol()).as("la cuenta del registro es ADMIN").isEqualTo(RolUsuario.ADMIN);
+        assertThat(alta.getValue().correo()).isEqualTo(EMAIL);
+        assertThat(alta.getValue().organizacionId()).isEqualTo(organizacionId);
+    }
+
+    @Test
+    @DisplayName("H1: con la implementación local la identidad persiste no nula, nueva y estable al editar")
+    void crear_shouldPersistANonNullStableIdentity_withTheLocalImplementation() {
+        var organizacionId = UUID.randomUUID();
+        var organizacion = organizacionConId(organizacionId);
+        var servicioEnLocal = new UsuarioService(usuarioRepository, organizacionRepository, medicoRepository,
+                new RegistroLocalDeCuentas());
+        when(organizacionRepository.findById(organizacionId)).thenReturn(Optional.of(organizacion));
+        when(usuarioRepository.buscarPorOrganizacionYEmail(organizacionId, EMAIL))
+                .thenReturn(Optional.empty());
+        when(usuarioRepository.save(any(Usuario.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
+
+        servicioEnLocal.crear(organizacionId, organizacionId, requestAdmin(EMAIL));
+
+        var captor = ArgumentCaptor.forClass(Usuario.class);
+        verify(usuarioRepository).save(captor.capture());
+        var cuenta = captor.getValue();
+        var identidad = cuenta.getAuthUserId();
+        assertThat(identidad)
+                .as("la columna es NOT NULL: la cuenta no puede nacer sin identidad")
+                .isNotNull();
+        assertThat(identidad.version()).as("en local es un UUID v4 generado en el proceso").isEqualTo(4);
+
+        when(usuarioRepository.findById(cuenta.getId())).thenReturn(Optional.of(cuenta));
+        when(usuarioRepository.buscarPorOrganizacionYEmail(organizacionId, "laura.nueva@example.com"))
+                .thenReturn(Optional.empty());
+        servicioEnLocal.actualizar(actor(organizacionId), cuenta.getId(),
+                new UsuarioRequest("laura.nueva@example.com", RolUsuario.ADMIN, null, NOMBRE, TELEFONO));
+
+        assertThat(cuenta.getAuthUserId())
+                .as("la identidad no se regenera al editar: cambiarla partiría la auditoría en dos")
+                .isEqualTo(identidad);
     }
 
     // ─────────────────────────────────────────

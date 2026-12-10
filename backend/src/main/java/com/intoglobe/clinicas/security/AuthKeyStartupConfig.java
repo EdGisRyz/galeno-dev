@@ -7,9 +7,14 @@ import org.springframework.core.env.Environment;
  * Comprobación de arranque de la clave pública del AuthService (R-SEG-09).
  *
  * <p>El contexto se niega a levantarse si {@code auth.public.key} falta, está en blanco,
- * no es Base64 o no es una clave pública RSA en DER (SPKI). Antes de esta comprobación
+ * no es Base64 o no es una clave pública RSA en PEM o en DER (SPKI). Antes de esta comprobación
  * el default era la cadena vacía y el fallo aparecía tarde y confuso, en la primera
  * petición autenticada.</p>
+ *
+ * <p><strong>Las dos formas del contrato valen igual aquí (H14).</strong> Aceptar el PEM no relaja el
+ * arranque: lo único que cambia es de dónde sale el DER SPKI (del cuerpo de un PEM o de un Base64 en
+ * una línea). Una clave privada, un PEM truncado y cualquier texto que no sea la clave pública siguen
+ * abortando el arranque, y el mensaje dice cuál de los dos casos ocurrió.</p>
  *
  * <p><strong>La comprobación no se condiciona a ningún perfil.</strong> Estuvo gated con
  * {@code @Profile("!test")} y eso era un bypass real: bastaba arrancar con
@@ -32,8 +37,9 @@ public class AuthKeyStartupConfig {
     /**
      * Fuerza la lectura de la clave pública durante el arranque.
      *
-     * @param entorno entorno de la aplicación, del que se lee {@code auth.public.key}
-     * @throws IllegalStateException si la clave pública falta o es inválida
+     * @param entorno entorno de la aplicación, del que se lee {@code auth.public.key} en PEM o en
+     *                Base64 DER (SPKI)
+     * @throws IllegalStateException si la clave pública falta, es una clave privada o es inválida
      */
     public AuthKeyStartupConfig(Environment entorno) {
         AuthPublicKey.desdeEntorno(entorno);
