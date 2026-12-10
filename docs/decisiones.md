@@ -503,3 +503,73 @@ lugar donde se declaran, y respetar dos reglas:
 - (-) La documentación debe revisarse cuando lleguen las respuestas: un supuesto vencido es peor
   que un supuesto declarado. Este ADR se actualizó el 11-dic-2026 para no ser el ejemplo de su
   propia advertencia.
+
+---
+
+## ADR-017 · API keys de tenant cifradas: AES-GCM, versión en el dato y llave fuera de la base
+
+**Estado:** Aceptado (11-dic-2026)
+
+**Contexto:** `configuracion_tenant` guarda cuatro credenciales de integración por organización
+(`notif_api_key`, `storage_api_key`, `payment_api_key`, `audit_api_key`) como `TEXT` en claro. La
+regla de la casa es explícita: **nunca** almacenar una API key en claro (INTEGRACION-STAGING-vitalix
+§5). Hoy ningún código escribe esas columnas —los getters existen para el sprint que las consuma y
+no hay setters ni endpoint—, así que este es el momento de cerrar el hueco: antes de que exista el
+primer dato real y de que haya algo que migrar.
+
+**Decisión:**
+- **AES-GCM de 256 bits**, con IV aleatorio de 12 bytes por operación y tag de 128 bits. GCM
+autentica además de cifrar, así que un byte alterado del texto cifrado o del tag falla en vez de
+devolver basura. No se usa ECB, ni un IV fijo, ni una llave derivada del propio dato.
+- **La versión va en el dato.** Lo que se guarda es autodescriptivo:
+`v1:<base64 de iv||texto cifrado||tag>`. Al descifrar, la versión se lee del valor, y una versión
+desconocida, un valor sin prefijo, un base64 corrupto o un cuerpo más corto que iv + tag + un byte
+**fallan cerrado** con un mensaje que nombra el problema. La versión se autentica además como dato
+adicional (AAD), de modo que renombrar un `v1:` a `v2:` tampoco cuela.
+- **La llave maestra no vive en la base.** Llega en base64 de 32 bytes por la propiedad
+`galeno.cifrado.llave-maestra` (variable de entorno `GALENO_CIFRADO_LLAVE_MAESTRA`) y se genera con
+`openssl rand -base64 32`. Es un secreto de despliegue: no se commitea ni se registra en un log. Se
+usa `javax.crypto` de la JDK, sin dependencias nuevas.
+- **Arranque fail-closed.** Si la llave falta, está vacía o no mide 32 bytes, el contexto no levanta,
+con un mensaje que nombra la propiedad, la variable de entorno, el comando de generación y este ADR.
+La comprobación corre en todos los perfiles —el antecedente de la clave pública del AuthService
+(ADR-009) enseñó que acotarla a un perfil es un bypass real— y el perfil `test` recibe una llave de
+prueba desde `src/test/resources`, que no viaja en el artefacto.
+- **Persistencia transparente: un converter reutilizable.** `ConfiguracionTenant` aplica `@Convert`
+con `ApiKeyCifradaConverter` sobre las cuatro columnas. Se elige un converter reutilizable y no
+cuatro converters ni cifrado a mano en la entidad: las cuatro columnas tienen el mismo tipo y la
+misma regla, y con `@Convert` el cifrado es una propiedad del mapeo, no una regla que cada escritura
+futura tenga que recordar. El campo en memoria y el getter llevan siempre el valor en claro; la base,
+siempre el cifrado. Nulo y vacío pasan tal cual: la tabla admite filas sin keys y no hay nada que
+cifrar en una cadena vacía.
+- **El esquema no cambia.** Las columnas siguen siendo `TEXT`: el cifrado añade unos 31 caracteres
+de prefijo y formato y un 33 % de crecimiento en base64, y una API key mide decenas de caracteres.
+La migración `V11` solo declara el contrato con `COMMENT ON COLUMN`, y no migra datos porque no hay
+ninguno: ningún código escribió esas columnas. Re-cifrar, además, exige la llave maestra, que no está
+en la base; un `UPDATE` no podría hacerlo.
+
+**Consecuencias:**
+- (+) Un tenant no puede guardar una API key en claro aunque el servicio que la escriba se olvide: el
+cifrado está en el mapeo.
+- (+) El arranque falla con causa legible, en vez de fallar en el primer guardado o, peor, en la
+primera lectura de un dato que ya no se puede descifrar.
+- (+) La rotación es posible sin reescribir la tabla a ciegas: cada fila dice con qué versión se
+cifró. El procedimiento es registrar la versión nueva con su llave en el registro de versiones,
+desplegar, re-cifrar los datos a la versión nueva —leyendo con la vieja y escribiendo con la
+nueva— y retirar la llave vieja. Mientras no exista un endpoint o una tarea que administre estas
+keys, el paso de re-cifrado no tiene por dónde ejecutarse; el dato sigue en `v1` y se lee igual.
+- (+) Un dato alterado o una llave equivocada no producen basura: producen una excepción con mensaje.
+- (-) **Una llave maestra comprometida expone todas las API keys de todos los tenants**, y también
+permite cifrar datos nuevos con ella. La rotación no recupera la confidencialidad de lo ya
+exfiltrado: exige rotar además las keys de cada proveedor. Este diseño protege el respaldo, el
+volcado y el acceso de solo lectura a la base; no protege contra quien controla el proceso y su
+entorno.
+- (-) Una fila con el valor en claro —escrita por una versión anterior o por SQL a mano— no se lee:
+falla cerrado con el mensaje de «no empieza con el prefijo de versión». Es deliberado (leerla como si
+fuera válida es lo que no se puede permitir), pero implica que una carga manual de keys tiene que
+pasar por la aplicación.
+- (-) Rotar la llave exige desplegar configuración nueva y, cuando exista la herramienta, re-cifrar
+los datos; no hay recarga en caliente.
+- (-) Las pruebas que persisten `ConfiguracionTenant` necesitan la llave maestra: el perfil `test` la
+aporta por configuración, y las rebanadas de JPA que corren sin la configuración de la aplicación la
+leen del propio proceso (misma variable, misma validación, sin camino que cifre sin llave).

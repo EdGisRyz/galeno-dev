@@ -6,7 +6,10 @@ import java.util.UUID;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UuidGenerator;
 
+import com.intoglobe.clinicas.security.cifrado.ApiKeyCifradaConverter;
+
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
@@ -26,6 +29,12 @@ import jakarta.persistence.Table;
  *       inversa no existe todavía.</li>
  *   <li>Las cuatro API keys son datos sensibles: sus getters existen para el
  *       sprint que las consuma, pero {@link #toString()} nunca las expone.</li>
+ *   <li>Las cuatro columnas de API keys se guardan <strong>cifradas</strong> y se leen
+ *       descifradas por {@link ApiKeyCifradaConverter}: el campo en memoria (y por tanto el
+ *       getter) siempre lleva el valor en claro y la base siempre lleva
+ *       {@code v1:<base64 de iv||texto cifrado||tag>}. Ningún servicio que escriba estas
+ *       columnas tiene que acordarse de cifrar (H4, ADR-017). Un valor {@code null} o vacío
+ *       se queda {@code null} o vacío: no hay nada que cifrar.</li>
  *   <li>La tabla no tiene {@code activo} ni {@code updated_at}: no hay borrado
  *       lógico; la baja ocurre por cascada al eliminar la organización.</li>
  *   <li>No existen setters ni métodos de dominio de escritura: la entidad se
@@ -55,15 +64,19 @@ public class ConfiguracionTenant {
     @JoinColumn(name = "organizacion_id", nullable = false, unique = true)
     private Organizacion organizacion;
 
+    @Convert(converter = ApiKeyCifradaConverter.class)
     @Column(name = "notif_api_key")
     private String notifApiKey;
 
+    @Convert(converter = ApiKeyCifradaConverter.class)
     @Column(name = "storage_api_key")
     private String storageApiKey;
 
+    @Convert(converter = ApiKeyCifradaConverter.class)
     @Column(name = "payment_api_key")
     private String paymentApiKey;
 
+    @Convert(converter = ApiKeyCifradaConverter.class)
     @Column(name = "audit_api_key")
     private String auditApiKey;
 
