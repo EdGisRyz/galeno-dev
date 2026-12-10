@@ -573,3 +573,161 @@ los datos; no hay recarga en caliente.
 - (-) Las pruebas que persisten `ConfiguracionTenant` necesitan la llave maestra: el perfil `test` la
 aporta por configuración, y las rebanadas de JPA que corren sin la configuración de la aplicación la
 leen del propio proceso (misma variable, misma validación, sin camino que cifre sin llave).
+---
+
+## ADR-018 · Registro público: tres dimensiones de límite, coincidencia sobre la ruta decodificada y techo del servicio
+
+**Estado:** Aceptado (11-dic-2026)
+
+**Contexto:** `POST /api/v1/onboarding/registro-clinica` es la única escritura anónima de la API —no
+pide token porque quien se registra todavía no tiene cuenta— y hace tres cosas a la vez: crea una
+organización activa, crea su primer administrador y consume un slug. No tenía límite de tasa, captcha
+ni verificación de correo. Un script podía llenar la base de clínicas falsas y agotar los nombres
+disponibles en una tarde, y el coste de cada intento era una escritura de dos filas. La casa ya exige
+que el rechazo salga con el contrato único de error (`ErrorResponse`, ADR-013) y que las decisiones de
+seguridad se resuelvan por omisión del lado seguro (R-SEG-09).
+
+**Decisión:**
+
+- **Tres dimensiones, porque frenan ataques distintos.** Una ventana corta de un minuto (5 altas por IP
+  por omisión) frena el pico: cien altas en un segundo. Una cuota de 24 horas (20 por IP por omisión)
+  frena la suma de una IP: el mismo script espaciado para no hacer ruido, que la ventana corta no ve. Y
+  una **cuota global de altas por día** (100 por omisión) pone el techo del servicio sin importar
+  cuántas IP participen. Las dos primeras no bastan: quien reparte sus intentos entre muchas IP —o
+  falsea la cabecera reenviada el día que alguien confíe en ella sin proxy— da de alta sin límite por
+  IP, porque ninguna IP llega a su cupo. La tercera es la única que no se esquiva así, y mientras no
+  exista verificación de correo **es el único tope honesto del número de clínicas que pueden nacer en
+  un día**. Cuenta altas admitidas por el limitador, no filas verificadas: no hay verificación que
+  contar, y llamarlas «organizaciones verificadas» sería mentir sobre lo que el sistema comprueba.
+- **Ventana deslizante y no cubeta fija.** Cada IP guarda los instantes de sus intentos admitidos, y la
+  cuenta son siempre los últimos sesenta segundos (o las últimas veinticuatro horas para la cuota). Una
+  cubeta fija que se reinicia en seco tiene un borde explotable: cinco peticiones al final de un minuto
+  y cinco al principio del siguiente pasan diez en dos segundos, que es exactamente el pico que se
+  quiere frenar. La cuota tampoco se alinea al día del calendario, así que el cambio de fecha no
+  regala el doble de altas. El precio es memoria —hasta una entrada por intento admitido— y es
+  aceptable: la cuota diaria acota la lista de cada IP, y el techo de IP rastreadas acota el mapa.
+- **Un rechazo del limitador no es un intento.** Solo se anotan las peticiones que el limitador deja
+  pasar. Si se anotaran las que él mismo rechaza, cada reintento renovaría el castigo y un cliente que
+  reintenta cada segundo no saldría nunca. El `Retry-After` se calcula desde el intento admitido más
+  antiguo que todavía cuenta, que es el momento en que la ventana vuelve a tener hueco. En cambio, una
+  petición que el limitador admite y que el controlador luego rechaza por validación (`400`) **sí**
+  consume: si solo contaran las altas exitosas, un script tendría intentos infinitos con cuerpos
+  inválidos y el contador no mediría intentos, mediría aciertos.
+- **El filtro va antes de la cadena de seguridad y antes de la base, y no dentro de ellas.** Es un
+  filtro de servlet registrado con `Ordered.HIGHEST_PRECEDENCE`, que decide sobre el `POST` de
+  `/api/v1/onboarding/registro-clinica` con despacho `REQUEST` únicamente. Se elige ese punto porque el
+  recurso que el ataque agota no es la CPU: es el espacio de slugs y de organizaciones, así que el
+  rechazo tiene que ocurrir antes de que `OnboardingService` escriba. Ponerlo dentro de la cadena de
+  seguridad no aportaría nada —esa ruta es `permitAll`, la cadena no tiene nada que decidir— y sumaría
+  trabajo inútil a cada rechazo. Ponerlo en el controlador o en el servicio llegaría tarde y obligaría a
+  tocar dos capas. El patrón de URL no distingue verbos, así que el filtro comprueba el método: un
+  `GET` sobre esa ruta sigue respondiendo `401` de la cadena y no gasta cuota, igual que no la gastan
+  el catálogo de planes, un preflight `OPTIONS` ni un reenvío de error.
+- **La ruta se compara decodificada, y el filtro se registra para todas las rutas.** La primera versión
+  de este cambio registró el filtro con el patrón de URL exacto y comparó `getRequestURI()` —que llega
+  **codificado**— con la ruta escrita a mano. El contenedor decodifica antes de mapear, así que
+  `POST /api/v1/onboarding/registro-clinic%61` entraba al filtro y este se auto-excluía: cinco
+  variantes (`%61`, `%72egistro…`, `registro%2Dclinica`, `registro-clin%69ca`, `%6Fnboarding/…`)
+  devolvieron `201` con el cupo agotado y crearon cinco organizaciones. Ahora el filtro se registra para
+  `/*` y la decisión la toma una sola función, `RutaDeRegistro.esElAlta`, sobre la ruta **normalizada
+  como la normaliza el contenedor**: decodifica las secuencias `%XX` como bytes UTF-8 (sin
+  `URLDecoder`, que convertiría `+` en espacio), descarta los parámetros de ruta (`;x=1`, también
+  `%3Bx=1`) y colapsa barras repetidas, segmentos vacíos, `.`, `..` y la barra final. No se confía en el
+  patrón de URL del contenedor porque cada uno resuelve la codificación a su manera —y en las pruebas
+  MockMvc ni siquiera decodifica—: la definición es una sola en producción, en las pruebas y en
+  cualquier contenedor. La lista es blanca y agrupa de más: una forma que al final responda `400` o
+  `401` solo gasta un intento, mientras que no reconocer una que sí llega al servicio deja pasar un
+  alta sin límite, que es exactamente el fallo que se corrigió.
+- **El `429` sale con el contrato de la casa.** Cuerpo `ErrorResponse` —escrito con el mismo
+  constructor que el `401` y el `403`, no con el cuerpo por defecto de Spring— y cabecera `Retry-After`
+  con los segundos que faltan. El mensaje del límite por IP no distingue cuál de las dos dimensiones
+  por IP se agotó: decirle al cliente cuál es contarle cómo está configurado el limitador. El de la
+  cuota global **sí** la nombra, y nombra la limitación —mientras no haya verificación de correo, esa
+  cuota es el tope de clínicas nuevas por día—, porque no es un castigo al cliente sino un techo del
+  servicio: una clínica legítima que llega después merece saber por qué no puede registrarse hoy. El
+  motivo sí queda en una línea de log con la IP y la ruta, sin cuerpo de la petición (R-SEG-10,
+  ADR-014). El rechazo se
+  escribe a través del mismo `CorsFilter` que ya usa la aplicación, con la única
+  `CorsConfigurationSource` del proyecto: como el filtro corre antes de la cadena de seguridad, sin eso
+  el navegador del frontend no podría leer ni el `429` ni el `Retry-After` y vería un error de red
+  genérico. La política CORS no se duplica; una petición sin `Origin` atraviesa ese filtro sin cambios.
+- **La IP es la de la conexión, y `X-Forwarded-For` solo se cree con proxy de confianza declarado.**
+  Por omisión se usa `getRemoteAddr()`, que lo escribe el contenedor y el cliente no puede falsear.
+  `app.seguridad.confiar-en-proxy` es `false` por omisión; solo en `true` se lee la primera entrada de
+  la cabecera, que es la que pone el proxy propio al sobrescribirla. Creer esa cabecera sin proxy
+  delante es **peor que no tener límite**: permite poner una IP distinta en cada petición y el límite
+  deja de existir, además de dejar un límite que aparenta proteger. Con proxy y sin leer la cabecera,
+  en cambio, todas las peticiones del mundo comparten la IP del proxy y el cupo se agota para todos a la
+  vez. El valor se valida con forma de IPv4/IPv6 literal, sin resolver nombres —una consulta DNS
+  provocable desde una ruta pública—, y un valor inaceptable cae en la dirección de la conexión: agrupa
+  de más en vez de repartir de menos.
+- **Estado en memoria, acotado, y reloj inyectable.** Un mapa en el proceso, sin dependencia nueva, sin
+  base y sin una escritura por petición pública. El reloj entra por constructor para que las pruebas
+  muevan la ventana sin dormir el hilo. Las entradas inactivas se purgan una vez por minuto y, además,
+  el mapa tiene un **techo configurable de IP rastreadas** (10 000 por omisión): al llegar, se descarta
+  la entrada menos usada para hacer sitio a la nueva, así que un diluvio de IP distintas no puede hacer
+  crecer la memoria hasta tumbar el proceso. El precio está declarado y es real: al techo, quien rote
+  IP recicla su propia entrada y la cuota por IP deja de morderle; el techo del servicio lo sigue
+  poniendo la cuota global, que vive en un contador aparte y nunca se descarta por presión de
+  memoria.
+- **Configuración en la línea base versionada, y una errata aborta el arranque.** Las cinco propiedades
+  viven en `application.yml` (y documentadas en `application-example.properties`); un valor que no sea
+  un entero positivo detiene el contexto nombrando la propiedad, igual que la llave maestra de cifrado
+  (ADR-017). Un límite en cero no es «desactivado»: es una configuración que nadie quiso. Una propiedad
+  **presente y en blanco** aborta igual que una inválida: la línea base versionada da un valor a todas,
+  así que un blanco solo aparece cuando algo se resolvió vacío —una variable de entorno sin valor, una
+  copia local incompleta—, y en ese caso usar el default en silencio esconde la avería. La propiedad
+  ausente sí toma su valor por omisión. El perfil `test` las fija holgadas (200 por minuto, 2000 por
+  día y por IP, 2000 altas globales, 1000 IP rastreadas) porque todas las peticiones de MockMvc salen
+  de `127.0.0.1` y comparten contador y cuota: con los valores de producción la propia suite agotaría
+  el cupo y el límite se volvería un fallo intermitente dependiente del orden. Las pruebas del límite
+  fijan los suyos con `@SpringBootTest(properties = ...)` y los agotan de forma determinista.
+- **Lo que NO se hace aquí, y por qué.** La verificación del correo antes de activar la clínica y el
+  captcha quedan fuera: la primera está bloqueada por el contrato de `services/notifications` (no está
+  entregado, y su envío es *fire-and-forget*, mientras que aquí el fallo del envío sí tendría que
+  cambiar el desenlace del alta); el segundo es una decisión de producto con proveedor, clave y coste
+  por verificación. Ambas están declaradas, con lo que falta y cómo verificarlo a mano, en
+  `docs/limitacion-registro-publico.md`.
+
+**Consecuencias:**
+
+- (+) Un script deja de poder llenar la base ni agotar los slugs en un día, que es el ataque concreto
+  que el feedback señaló, sin dependencias nuevas y sin tocar controladores ni servicios.
+- (+) Un rechazo no deja rastro en la base: ni organización, ni administrador, ni slug consumido. Se
+  comprueba con los repositorios, no con un doble del servicio.
+- (+) El cliente recibe el mismo contrato de error que en el resto de la API y sabe cuándo reintentar,
+  así que un cliente honesto reintenta una vez en vez de en bucle.
+- (+) Hay un techo del servicio que no depende de la IP: repartir intentos entre mil IP, o falsear la
+  cabecera reenviada si algún día se confía en ella sin proxy, ya no da altas ilimitadas. Es el tope
+  que hoy hace las veces de la verificación de correo que no existe.
+- (+) La forma de escribir la ruta ya no cambia el desenlace: `%61`, `;x=1`, barra final y query string
+  consumen cupo igual que la ruta canónica. Se fija con una prueba que enumera las variantes y cuenta
+  las organizaciones antes y después, no solo el código de estado.
+- (+) La memoria del limitador tiene techo y el mapa no puede crecer sin freno, así que el propio
+  mecanismo de defensa no se convierte en un vector de agotamiento de memoria.
+- (+) El despliegue declara si hay proxy. Mientras no lo declare, la cabecera no se cree, que es el
+  lado seguro del error.
+- (-) **El cupo es por instancia.** Con varias réplicas el límite efectivo es el configurado
+  multiplicado por el número de réplicas. Hacerlo global exige un almacén compartido (Redis o
+  equivalente) con la misma operación atómica, o un límite en el balanceador; no se elige aquí porque
+  implica infraestructura que el proyecto no tiene.
+- (-) El estado es memoria del proceso: se pierde al reiniciar, así que un despliegue a media mañana
+  reinicia la cuota diaria. Es el precio de no tener un almacén compartido, y es preferible a una
+  escritura por petición pública.
+- (-) Al llegar al techo de IP rastreadas, la entrada menos usada se descarta: un atacante con IP
+  rotativas recicla la suya y la cuota por IP deja de morderle. El techo del servicio —la cuota
+  global— es lo que sigue en pie, y por eso se decidió que esa cuenta viva fuera del mapa.
+- (-) La cuota global es también un tope para el cliente legítimo: si se agota, una clínica real que
+  llegue después no puede registrarse hasta el día siguiente. Es el precio de no tener verificación de
+  correo —sin ella no hay forma de distinguir una clínica real de una fila falsa— y el mensaje del
+  `429` lo dice con esas palabras. Cuánto apretarla es una decisión de operación.
+- (-) Una IP no es una persona: detrás de un NAT (una oficina, una red móvil) varias clínicas comparten
+  cupo y pueden recibir `429` si un vecino de red abusa. Los valores por omisión están elegidos para
+  que eso no ocurra en un flujo real; subirlos es una decisión de operación, no de código.
+- (-) Quien reparte sus intentos entre muchas IP (botnet, proxy residencial) ya no obtiene altas
+  ilimitadas, pero sigue pudiendo consumir la cuota global del día y dejarla en cero. Ese hueco —encarecer
+  cada intento individual— lo cubre un captcha (§2.2 del documento de limitación), no este ADR.
+- (-) `X-Forwarded-For` mal valorado sigue siendo el riesgo real: si alguien pone
+  `app.seguridad.confiar-en-proxy=true` sin un proxy delante, el límite se salta con una cabecera. Está
+  dicho en las propiedades, en el ADR y en el documento de limitación, y el valor por omisión es el
+  seguro.

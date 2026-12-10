@@ -68,3 +68,42 @@ spring:
 galeno:
   cifrado:
     llave-maestra: ${GALENO_CIFRADO_LLAVE_MAESTRA:}
+
+# =====================================================
+# Límite del registro público de clínicas (H7, ADR-018)
+# =====================================================
+# POST /api/v1/onboarding/registro-clinica es la única escritura anónima de la API y crea una
+# organización, su primer administrador y consume un slug. Sin límite, un script llena la base de
+# clínicas falsas y agota los nombres disponibles en una tarde. El límite se aplica en un filtro
+# delante de la cadena de seguridad y de la base: un rechazo no escribe nada.
+#
+# Son TRES dimensiones a propósito, porque frenan ataques distintos:
+#   - intentos-por-minuto:  el pico. Un script que dispara cien altas en un segundo.
+#   - intentos-por-dia:     la suma de una IP. El mismo script espaciado para no hacer ruido, que la
+#                           ventana corta no ve.
+#   - cuota-de-altas-por-dia: el techo del SERVICIO, sin importar cuántas IP participen. Es la única
+#                           que no se esquiva repartiendo intentos entre muchas IP, y mientras no
+#                           exista verificación de correo es el único tope honesto del número de
+#                           clínicas nuevas por día: la cuota cuenta altas admitidas por el límite,
+#                           no filas verificadas (no hay verificación que contar).
+# Un valor que no sea un entero positivo —o que esté en blanco— aborta el arranque: no hay
+# «0 = desactivado» ni «blanco = default».
+#
+# maximo-de-ips: techo de memoria. El límite rastrea IP con intentos en las últimas 24 h; al llegar a
+# este número se descarta la entrada menos usada, así que un diluvio de IP distintas no puede tumbar el
+# proceso. El precio: al techo, quien rote IP recicla su propia entrada y la cuota por IP deja de
+# morderle; el techo real sigue siendo cuota-de-altas-por-dia, que no vive en ese mapa.
+#
+# confiar-en-proxy: en false, la IP es la de la conexión (getRemoteAddr()). X-Forwarded-For es una
+# cabecera que escribe el cliente: creerla sin un proxy delante permite falsear la IP en cada
+# petición y el límite deja de existir. Se pone en true SOLO cuando la instancia está detrás de un
+# proxy propio que sobrescribe la cabecera. Ver ADR-018 y docs/limitacion-registro-publico.md.
+app:
+  seguridad:
+    confiar-en-proxy: ${APP_SEGURIDAD_CONFIAR_EN_PROXY:false}
+    limite:
+      registro:
+        intentos-por-minuto: ${APP_SEGURIDAD_LIMITE_REGISTRO_INTENTOS_POR_MINUTO:5}
+        intentos-por-dia: ${APP_SEGURIDAD_LIMITE_REGISTRO_INTENTOS_POR_DIA:20}
+        cuota-de-altas-por-dia: ${APP_SEGURIDAD_LIMITE_REGISTRO_CUOTA_DE_ALTAS_POR_DIA:100}
+        maximo-de-ips: ${APP_SEGURIDAD_LIMITE_REGISTRO_MAXIMO_DE_IPS:10000}
