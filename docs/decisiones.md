@@ -369,28 +369,63 @@ posible acceder a datos de otra clínica con solo conocer un UUID.
 
 ---
 
-## ADR-014 · Auditoría: eventos de seguridad ahora, accesos clínicos después
+## ADR-014 · Auditoría: eventos de seguridad y accesos clínicos
 
-**Estado:** Aceptado (29-oct-2026)
+**Estado:** Aceptado (29-oct-2026). Ampliado el 11-dic-2026: el disparador de la auditoría clínica
+se cumplió y queda implementada; el envío a la plataforma sigue pendiente por contrato.
 
 **Contexto:** El servicio de auditoría está configurado pero ningún módulo lo consume. Al mismo
 tiempo, la aplicación imprime en el log una contraseña generada por el framework en cada arranque,
-lo que contradice el requisito de no registrar credenciales.
+lo que contradice el requisito de no registrar credenciales. Esta decisión difirió la auditoría de
+accesos a datos clínicos hasta que existiera el primer endpoint con información de paciente. Ese
+disparador se cumplió: `PacienteController` devuelve hoy CURP, domicilio, teléfono y datos del
+responsable, es decir, el expediente administrativo de una persona. La plataforma, además, define
+la auditoría como eventos de negocio con atribución —quién hizo qué, sobre qué— y no como copia
+del dato.
 
 **Decisión:**
 - Se registran **eventos de seguridad sin datos personales ni clínicos**: intentos rechazados con
   actor, ruta y resultado; nunca el token, ni claims sensibles, ni contenido de un paciente.
-- La auditoría de **accesos a datos clínicos** se difiere hasta que exista el primer endpoint con
-  información de paciente. Hoy no hay nada clínico que auditar: organización, consultorio y médico
-  son configuración.
+- Se auditan los **accesos concedidos a datos de paciente**: alta, consulta por id, edición, baja
+  y reactivación emiten un evento con **usuario, tenant, acción, recurso y momento**. El listado se
+  audita como consulta masiva y registra **cuántos** registros se devolvieron, nunca cuáles. La
+  reactivación se incluye porque devuelve un expediente a circulación: el par baja/reactivación con
+  un solo lado auditado dejaría el hueco en la operación que vuelve a exponer el dato.
+- Solo se audita la operación que tuvo éxito. Un rechazo —403 por organización del path ajena, 404
+  por paciente de otra organización, 409 por CURP duplicada— **no** emite evento de acceso
+  concedido: registrar un acceso que no ocurrió falsearía la única pregunta que la auditoría
+  responde.
+- El evento es un registro con **campos cerrados** (actor, acción, recurso, id o conteo, instante) y
+  sin ningún campo de texto libre: no existe un hueco por el que se cuele el contenido clínico. La
+  acción y el recurso son catálogos, no cadenas que cada quien escribe.
+- El destino se elige por propiedad. Por omisión, una línea estructurada por evento en el logger
+  dedicado `com.intoglobe.clinicas.auditoria`. El modo `plataforma` **aborta el arranque** mientras
+  falte el contrato HTTP del servicio de auditoría (`services/audit/docs/INTEGRACION.md`): un
+  arranque silencioso haría creer que los accesos ya se envían a la plataforma.
+- El registro es **fire-and-forget**: si el registrador falla, la operación clínica responde igual
+  y queda un aviso en el log. Auditar no puede convertirse en un punto de fallo de la consulta.
 - Se elimina la contraseña generada por el framework del arranque, excluyendo la
   autoconfiguración que la produce.
 
 **Consecuencias:**
 - (+) Un `401` o `403` deja rastro útil para investigar sin filtrar datos sensibles.
 - (+) El log deja de contener credenciales.
-- (-) La trazabilidad clínica que una norma de expediente exige queda pendiente, con disparador
-  explícito y no como olvido.
+- (+) Todo acceso a un paciente queda atribuido a un usuario y a un tenant, con la hora y sin
+  exponer el dato: es la trazabilidad que una norma de expediente pide y que antes no existía.
+- (+) El costo de auditar no altera la latencia ni la disponibilidad de la consulta clínica, y el
+  día que exista el adaptador de plataforma no cambian los servicios ni sus pruebas.
+- (-) El **envío a la plataforma queda pendiente por contrato, no por decisión**: falta el
+  documento con endpoint, cabeceras y cuerpo. Mientras tanto los eventos viven en el log local, que
+  no está firmado, no se replica y depende de que alguien lo recoja; apagar ese logger apaga la
+  auditoría del entorno.
+- (-) El evento se emite dentro de la transacción, después de que la operación devuelve, y no espera
+  al `commit`: una transacción que falle después de registrar deja un evento de un acceso que no se
+  confirmó. Se prefiere ese falso positivo a bloquear la respuesta esperando al auditor.
+- (-) La reactivación **sí** emite evento, con la misma atribución que la baja
+  (`REACTIVACION_DE_PACIENTE`): devuelve el expediente a circulación, así que el par
+  baja/reactivación queda completo en la bitácora en lugar de tener el segundo lado en blanco.
+  La contrapartida es la de toda la decisión: mientras falte el contrato de la plataforma, ese
+  evento vive solo en el log local, con la misma fragilidad que los demás.
 
 ---
 

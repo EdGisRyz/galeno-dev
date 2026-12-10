@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.intoglobe.clinicas.dto.request.PacienteRequest;
 import com.intoglobe.clinicas.dto.response.ErrorResponse;
 import com.intoglobe.clinicas.dto.response.PacienteResponse;
+import com.intoglobe.clinicas.integracion.audit.ActorDeLaPeticion;
 import com.intoglobe.clinicas.security.TenantAccessGuard;
 import com.intoglobe.clinicas.service.PacienteService;
 
@@ -58,12 +59,24 @@ import jakarta.validation.Valid;
  * reactivar, y admite {@code MEDICO} solo en las dos lecturas; {@code PACIENTE} queda
  * cerrado. La segunda y la tercera son del service contra el {@code tenantId} del token:
  * que la organización del path sea la del claim y que el paciente pertenezca a esa
- * organización. Lo único que hace este archivo es tomar el tenant del principal ya
- * autenticado —con {@link TenantAccessGuard#tenantActual()}, nunca el path sin
- * contrastar— y entregarlo junto con el {@code organizacionId} de la ruta, porque el service
- * documenta el orden de esas comprobaciones como parte de su contrato. Un paciente de otra
+ * organización. Lo único que hace este archivo es construir el actor de la petición —el
+ * usuario del claim {@code sub} y la organización del claim— con una sola lectura del
+ * principal ya autenticado, y entregarlo junto con el {@code organizacionId} de la ruta,
+ * porque el service documenta el orden de esas comprobaciones como parte de su contrato. Ni
+ * el path ni el cuerpo participan en la atribución: el usuario sale del token y la
+ * organización del claim es la que el service contrasta con el path. Un paciente de otra
  * clínica responde {@code 404}, igual que un identificador inexistente: un {@code 403}
  * confirmaría que el recurso existe en otra organización.</p>
+ *
+ * <p><strong>Actor de la petición (ADR-014).</strong> La auditoría de accesos necesita saber
+ * quién consultó, y ese dato solo existe aquí, en el principal autenticado: el token. Por eso
+ * cada operación construye un {@link ActorDeLaPeticion} con el usuario del {@code sub} y la
+ * organización del claim, tomados del principal en una sola lectura de
+ * {@link TenantAccessGuard#usuarioActual()}, y lo pasa al service junto con el
+ * {@code organizacionId} del path. Es un registro
+ * y no dos {@code UUID} sueltos para que no se puedan intercambiar el usuario y el tenant, que
+ * son dos identificadores del mismo tipo; y el id del usuario sale del token, nunca del cuerpo ni
+ * del path, que el cliente controla.</p>
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -109,7 +122,7 @@ public class PacienteController {
             @Parameter(description = "Identificador UUID de la organización dueña del paciente.", example = "3f1c2b7a-8d4e-4a9b-9c1f-2e6d5a7b8c90")
             @PathVariable UUID organizacionId,
             @Valid @RequestBody PacienteRequest request) {
-        var creado = pacienteService.crear(organizacionId, tenantAccessGuard.tenantActual(), request);
+        var creado = pacienteService.crear(organizacionId, actorDeLaPeticion(), request);
         return ResponseEntity.created(URI.create("/api/v1/pacientes/" + creado.id())).body(creado);
     }
 
@@ -145,7 +158,7 @@ public class PacienteController {
             @Parameter(description = "Incluye también los pacientes dados de baja, para poder reactivarlos.")
             @RequestParam(name = "incluirInactivos", defaultValue = "false") boolean incluirInactivos) {
         return ResponseEntity.ok(
-                pacienteService.listarPorOrganizacion(organizacionId, tenantAccessGuard.tenantActual(),
+                pacienteService.listarPorOrganizacion(organizacionId, actorDeLaPeticion(),
                         incluirInactivos));
     }
 
@@ -173,7 +186,7 @@ public class PacienteController {
     public ResponseEntity<PacienteResponse> buscarPorId(
             @Parameter(description = "Identificador UUID del paciente.", example = "0c9f8a1b-2d3e-4f56-8a9b-1c2d3e4f5a6b")
             @PathVariable UUID id) {
-        return ResponseEntity.ok(pacienteService.buscarPorId(id, tenantAccessGuard.tenantActual()));
+        return ResponseEntity.ok(pacienteService.buscarPorId(id, actorDeLaPeticion()));
     }
 
     /**
@@ -205,7 +218,7 @@ public class PacienteController {
             @PathVariable UUID id,
             @Valid @RequestBody PacienteRequest request) {
         return ResponseEntity.ok(
-                pacienteService.actualizar(id, tenantAccessGuard.tenantActual(), request));
+                pacienteService.actualizar(id, actorDeLaPeticion(), request));
     }
 
     /**
@@ -231,7 +244,7 @@ public class PacienteController {
     public ResponseEntity<Void> desactivar(
             @Parameter(description = "Identificador UUID del paciente a desactivar.", example = "0c9f8a1b-2d3e-4f56-8a9b-1c2d3e4f5a6b")
             @PathVariable UUID id) {
-        pacienteService.desactivar(id, tenantAccessGuard.tenantActual());
+        pacienteService.desactivar(id, actorDeLaPeticion());
         return ResponseEntity.noContent().build();
     }
 
@@ -261,7 +274,25 @@ public class PacienteController {
     public ResponseEntity<Void> activar(
             @Parameter(description = "Identificador UUID del paciente a reactivar.", example = "0c9f8a1b-2d3e-4f56-8a9b-1c2d3e4f5a6b")
             @PathVariable UUID id) {
-        pacienteService.activar(id, tenantAccessGuard.tenantActual());
+        pacienteService.activar(id, actorDeLaPeticion());
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Actor de la petición: el usuario del token y su organización.
+     *
+     * <p>Los dos valores salen del mismo principal, en una sola lectura de
+     * {@link TenantAccessGuard#usuarioActual()}: dos llamadas separadas —una para el tenant y
+     * otra para el usuario— podrían, en teoría, leer dos estados distintos del contexto, y nada
+     * garantiza que el actor y el tenant que se auditan sean de la misma petición. El usuario es
+     * el claim {@code sub} del token; el cuerpo y el path no participan.</p>
+     *
+     * @return el actor de la petición autenticada
+     * @throws org.springframework.security.access.AccessDeniedException si no hay principal, que
+     *         es el mismo fallo cerrado que ya aplica el guardia
+     */
+    private ActorDeLaPeticion actorDeLaPeticion() {
+        var usuario = tenantAccessGuard.usuarioActual();
+        return new ActorDeLaPeticion(usuario.id(), usuario.tenantId());
     }
 }

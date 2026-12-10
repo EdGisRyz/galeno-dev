@@ -28,6 +28,7 @@ import com.intoglobe.clinicas.dto.request.PacienteRequest;
 import com.intoglobe.clinicas.dto.response.PacienteResponse;
 import com.intoglobe.clinicas.exception.CurpDuplicadaEnOrganizacionException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
+import com.intoglobe.clinicas.integracion.audit.ActorDeLaPeticion;
 import com.intoglobe.clinicas.security.ClaveRsaDePrueba;
 import com.intoglobe.clinicas.security.SecurityConfig;
 import com.intoglobe.clinicas.security.SecurityErrorResponder;
@@ -73,7 +74,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * acotamiento por tenant se prueba con la base en {@code PacienteServiceTest}; aquí se fija
  * la mitad que le toca al controller:
  * que propaga el {@code organizacionId} del path <em>y</em> el {@code tenantId} del claim
- * tal como llegan, sin sustituir el uno por el otro. Los {@code 400} de validación, JSON
+ * tal como llegan, sin sustituir el uno por el otro. El actor que el controller entrega se
+ * fija por valor con {@code eq(...)} —ver {@link #actorEsperado()}— en las seis operaciones, no
+ * con un comodín de la clase: un comodín aceptaría cualquier usuario o cualquier tenant y
+ * dejaría pasar justo el error que estas pruebas existen para atajar. Los {@code 400} de validación, JSON
  * mal formado y UUID de path inválido ocurren antes de llegar al service, así que ahí se
  * verifica explícitamente que el service no fue invocado.</p>
  *
@@ -155,7 +159,7 @@ class PacienteControllerTest {
     @Test
     @DisplayName("POST devuelve 201, Location relativo a la ruta plana y cuerpo del paciente creado")
     void crear_shouldReturn201WithLocationAndBody() throws Exception {
-        when(pacienteService.crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class)))
+        when(pacienteService.crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class)))
                 .thenReturn(respuesta(PACIENTE_ID, "María López Ramírez", true));
 
         perform(post("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
@@ -169,13 +173,13 @@ class PacienteControllerTest {
                 .andExpect(jsonPath("$.nombre").value("María López Ramírez"))
                 .andExpect(jsonPath("$.sexo").value("F"))
                 .andExpect(jsonPath("$.activo").value(true));
-        verify(pacienteService).crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class));
+        verify(pacienteService).crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class));
     }
 
     @Test
     @DisplayName("GET /pacientes/{id} devuelve 200 con el paciente encontrado")
     void buscarPorId_shouldReturn200WithBody() throws Exception {
-        when(pacienteService.buscarPorId(PACIENTE_ID, TENANT_ID))
+        when(pacienteService.buscarPorId(eq(PACIENTE_ID), eq(actorEsperado())))
                 .thenReturn(respuesta(PACIENTE_ID, "María López Ramírez", true));
 
         perform(get("/api/v1/pacientes/{id}", PACIENTE_ID))
@@ -190,13 +194,13 @@ class PacienteControllerTest {
                 .andExpect(jsonPath("$.notas").value("Alergia a la penicilina"))
                 .andExpect(jsonPath("$.activo").value(true))
                 .andExpect(jsonPath("$.createdAt").exists());
-        verify(pacienteService).buscarPorId(PACIENTE_ID, TENANT_ID);
+        verify(pacienteService).buscarPorId(eq(PACIENTE_ID), eq(actorEsperado()));
     }
 
     @Test
     @DisplayName("GET anidado devuelve 200 con el arreglo de pacientes activos en el orden del contrato")
     void listarPorOrganizacion_shouldReturn200WithArray() throws Exception {
-        when(pacienteService.listarPorOrganizacion(TENANT_ID, TENANT_ID, false)).thenReturn(List.of(
+        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false))).thenReturn(List.of(
                 respuesta(PACIENTE_ID, "Ana Beltrán", true),
                 respuesta(OTRO_PACIENTE_ID, "María López Ramírez", true)));
 
@@ -208,13 +212,13 @@ class PacienteControllerTest {
                 .andExpect(jsonPath("$[1].nombre").value("María López Ramírez"))
                 .andExpect(jsonPath("$[*].activo",
                         org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is(true))));
-        verify(pacienteService).listarPorOrganizacion(TENANT_ID, TENANT_ID, false);
+        verify(pacienteService).listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false));
     }
 
     @Test
     @DisplayName("GET anidado con «incluirInactivos» devuelve también los pacientes dados de baja")
     void listarPorOrganizacion_shouldIncludeInactive_whenParamIsTrue() throws Exception {
-        when(pacienteService.listarPorOrganizacion(TENANT_ID, TENANT_ID, true)).thenReturn(List.of(
+        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(true))).thenReturn(List.of(
                 respuesta(PACIENTE_ID, "Ana Beltrán", true),
                 respuesta(OTRO_PACIENTE_ID, "María López Ramírez", false)));
 
@@ -226,13 +230,13 @@ class PacienteControllerTest {
 
         // El parámetro tiene que llegar al servicio. Si se ignorara, el listado devolvería solo
         // activos y la pantalla no podría ofrecer la reactivación después de recargar.
-        verify(pacienteService).listarPorOrganizacion(TENANT_ID, TENANT_ID, true);
+        verify(pacienteService).listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(true));
     }
 
     @Test
     @DisplayName("PUT /pacientes/{id} devuelve 200 con el request validado aplicado")
     void actualizar_shouldReturn200_whenRequestIsValid() throws Exception {
-        when(pacienteService.actualizar(eq(PACIENTE_ID), eq(TENANT_ID), any(PacienteRequest.class)))
+        when(pacienteService.actualizar(eq(PACIENTE_ID), eq(actorEsperado()), any(PacienteRequest.class)))
                 .thenReturn(respuesta(PACIENTE_ID, "María López R.", true));
 
         perform(put("/api/v1/pacientes/{id}", PACIENTE_ID)
@@ -241,7 +245,7 @@ class PacienteControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(PACIENTE_ID.toString()))
                 .andExpect(jsonPath("$.nombre").value("María López R."));
-        verify(pacienteService).actualizar(eq(PACIENTE_ID), eq(TENANT_ID), any(PacienteRequest.class));
+        verify(pacienteService).actualizar(eq(PACIENTE_ID), eq(actorEsperado()), any(PacienteRequest.class));
     }
 
     @Test
@@ -250,7 +254,7 @@ class PacienteControllerTest {
         perform(delete("/api/v1/pacientes/{id}", PACIENTE_ID))
                 .andExpect(status().isNoContent())
                 .andExpect(content().string(""));
-        verify(pacienteService).desactivar(PACIENTE_ID, TENANT_ID);
+        verify(pacienteService).desactivar(eq(PACIENTE_ID), eq(actorEsperado()));
     }
 
     @Test
@@ -259,7 +263,7 @@ class PacienteControllerTest {
         perform(post("/api/v1/pacientes/{id}/activar", PACIENTE_ID))
                 .andExpect(status().isNoContent())
                 .andExpect(content().string(""));
-        verify(pacienteService).activar(PACIENTE_ID, TENANT_ID);
+        verify(pacienteService).activar(eq(PACIENTE_ID), eq(actorEsperado()));
     }
 
     // ------------------------------------------------------------------
@@ -269,7 +273,7 @@ class PacienteControllerTest {
     @Test
     @DisplayName("GET anidado con organización inexistente devuelve 404 con ErrorResponse")
     void listarPorOrganizacion_shouldReturn404_whenOrganizacionIsMissing() throws Exception {
-        when(pacienteService.listarPorOrganizacion(TENANT_ID, TENANT_ID, false))
+        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false)))
                 .thenThrow(new ResourceNotFoundException("Organizacion", TENANT_ID));
 
         perform(get("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID))
@@ -283,7 +287,7 @@ class PacienteControllerTest {
     @Test
     @DisplayName("POST con organización inexistente devuelve 404 con ErrorResponse")
     void crear_shouldReturn404_whenOrganizacionIsMissing() throws Exception {
-        when(pacienteService.crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class)))
+        when(pacienteService.crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class)))
                 .thenThrow(new ResourceNotFoundException("Organizacion", TENANT_ID));
 
         perform(post("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
@@ -299,7 +303,7 @@ class PacienteControllerTest {
     @Test
     @DisplayName("GET /pacientes/{id} inexistente devuelve 404 con ErrorResponse")
     void buscarPorId_shouldReturn404_whenMissing() throws Exception {
-        when(pacienteService.buscarPorId(PACIENTE_ID, TENANT_ID))
+        when(pacienteService.buscarPorId(eq(PACIENTE_ID), eq(actorEsperado())))
                 .thenThrow(new ResourceNotFoundException("Paciente", PACIENTE_ID));
 
         perform(get("/api/v1/pacientes/{id}", PACIENTE_ID))
@@ -313,7 +317,7 @@ class PacienteControllerTest {
     @Test
     @DisplayName("PUT /pacientes/{id} inexistente devuelve 404 con ErrorResponse")
     void actualizar_shouldReturn404_whenMissing() throws Exception {
-        when(pacienteService.actualizar(eq(PACIENTE_ID), eq(TENANT_ID), any(PacienteRequest.class)))
+        when(pacienteService.actualizar(eq(PACIENTE_ID), eq(actorEsperado()), any(PacienteRequest.class)))
                 .thenThrow(new ResourceNotFoundException("Paciente", PACIENTE_ID));
 
         perform(put("/api/v1/pacientes/{id}", PACIENTE_ID)
@@ -330,7 +334,7 @@ class PacienteControllerTest {
     @DisplayName("DELETE /pacientes/{id} inexistente devuelve 404 con ErrorResponse")
     void desactivar_shouldReturn404_whenMissing() throws Exception {
         doThrow(new ResourceNotFoundException("Paciente", PACIENTE_ID))
-                .when(pacienteService).desactivar(PACIENTE_ID, TENANT_ID);
+                .when(pacienteService).desactivar(eq(PACIENTE_ID), eq(actorEsperado()));
 
         perform(delete("/api/v1/pacientes/{id}", PACIENTE_ID))
                 .andExpect(status().isNotFound())
@@ -344,7 +348,7 @@ class PacienteControllerTest {
     @DisplayName("POST /pacientes/{id}/activar con id inexistente devuelve 404 con ErrorResponse")
     void activar_shouldReturn404_whenMissing() throws Exception {
         doThrow(new ResourceNotFoundException("Paciente", PACIENTE_ID))
-                .when(pacienteService).activar(PACIENTE_ID, TENANT_ID);
+                .when(pacienteService).activar(eq(PACIENTE_ID), eq(actorEsperado()));
 
         perform(post("/api/v1/pacientes/{id}/activar", PACIENTE_ID))
                 .andExpect(status().isNotFound())
@@ -361,7 +365,7 @@ class PacienteControllerTest {
     @Test
     @DisplayName("POST con el organizacionId del path distinto del tenant del token devuelve 403 y propaga ambos")
     void crear_shouldReturn403_whenPathOrganizacionIsNotTheTokenTenant() throws Exception {
-        when(pacienteService.crear(eq(OTRA_ORGANIZACION_ID), eq(TENANT_ID), any(PacienteRequest.class)))
+        when(pacienteService.crear(eq(OTRA_ORGANIZACION_ID), eq(actorEsperado()), any(PacienteRequest.class)))
                 .thenThrow(new AccessDeniedException(
                         "El organizacionId de la ruta no corresponde al tenant del token"));
 
@@ -372,7 +376,33 @@ class PacienteControllerTest {
 
         // El controller no sustituye el path por el claim ni al revés: entrega los dos y
         // deja que el service aplique el orden de comprobaciones que documenta.
-        verify(pacienteService).crear(eq(OTRA_ORGANIZACION_ID), eq(TENANT_ID), any(PacienteRequest.class));
+        verify(pacienteService).crear(eq(OTRA_ORGANIZACION_ID), eq(actorEsperado()), any(PacienteRequest.class));
+    }
+
+    // ------------------------------------------------------------------
+    // Actor de la petición: el usuario del token, ni el del path ni el del cuerpo
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("POST entrega al service el usuario del token y su organización como actor de la petición")
+    void crear_shouldPassTheTokenSubjectAndTenantAsActor() throws Exception {
+        when(pacienteService.crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class)))
+                .thenReturn(respuesta(PACIENTE_ID, "María López Ramírez", true));
+
+        perform(post("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(CUERPO_PACIENTE_VALIDO))
+                .andExpect(status().isCreated());
+
+        var captor = ArgumentCaptor.forClass(ActorDeLaPeticion.class);
+        verify(pacienteService).crear(eq(TENANT_ID), captor.capture(), any(PacienteRequest.class));
+        assertThat(captor.getValue().usuarioId())
+                .as("la auditoría atribuye el acceso al sub del token, que el cliente no controla")
+                .isEqualTo(UUID.fromString(ClaveRsaDePrueba.ID_USUARIO));
+        assertThat(captor.getValue().organizacionId())
+                .as("y al tenant del claim, que es el que el service contrasta con el path")
+                .isEqualTo(TENANT_ID)
+                .isNotEqualTo(captor.getValue().usuarioId());
     }
 
     // ------------------------------------------------------------------
@@ -382,7 +412,7 @@ class PacienteControllerTest {
     @Test
     @DisplayName("POST devuelve los seis campos de la ficha planos, en camelCase y al mismo nivel")
     void crear_shouldReturnTheSixFichaFields_whenTheRequestBringsThem() throws Exception {
-        when(pacienteService.crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class)))
+        when(pacienteService.crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class)))
                 .thenReturn(respuesta(PACIENTE_ID, "María López Ramírez", true));
 
         perform(post("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
@@ -401,7 +431,7 @@ class PacienteControllerTest {
     @Test
     @DisplayName("POST entrega al service la CURP ya canónica: recortada y en mayúsculas")
     void crear_shouldCanonicalizeTheCurpBeforeCallingTheService() throws Exception {
-        when(pacienteService.crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class)))
+        when(pacienteService.crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class)))
                 .thenReturn(respuesta(PACIENTE_ID, "María López Ramírez", true));
 
         perform(post("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
@@ -410,7 +440,7 @@ class PacienteControllerTest {
                 .andExpect(status().isCreated());
 
         var captor = ArgumentCaptor.forClass(PacienteRequest.class);
-        verify(pacienteService).crear(eq(TENANT_ID), eq(TENANT_ID), captor.capture());
+        verify(pacienteService).crear(eq(TENANT_ID), eq(actorEsperado()), captor.capture());
         assertThat(captor.getValue().curp())
                 .as("la normalización ocurre antes de la validación, en el borde de la API")
                 .isEqualTo(CURP);
@@ -419,7 +449,7 @@ class PacienteControllerTest {
     @Test
     @DisplayName("POST con CURP vacía se acepta y llega al service como nula")
     void crear_shouldAcceptAnEmptyCurp() throws Exception {
-        when(pacienteService.crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class)))
+        when(pacienteService.crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class)))
                 .thenReturn(respuesta(PACIENTE_ID, "María López Ramírez", true));
 
         perform(post("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
@@ -430,7 +460,7 @@ class PacienteControllerTest {
                 .andExpect(status().isCreated());
 
         var captor = ArgumentCaptor.forClass(PacienteRequest.class);
-        verify(pacienteService).crear(eq(TENANT_ID), eq(TENANT_ID), captor.capture());
+        verify(pacienteService).crear(eq(TENANT_ID), eq(actorEsperado()), captor.capture());
         assertThat(captor.getValue().curp())
                 .as("una CURP en blanco es «no se registró»: dos registros así no pueden colisionar")
                 .isNull();
@@ -456,7 +486,7 @@ class PacienteControllerTest {
     @DisplayName("POST con CURP duplicada devuelve 409 con el mensaje del motivo")
     void crear_shouldReturn409_whenTheCurpIsAlreadyUsedInTheOrganization() throws Exception {
         doThrow(new CurpDuplicadaEnOrganizacionException(CURP))
-                .when(pacienteService).crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class));
+                .when(pacienteService).crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class));
 
         perform(post("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -476,7 +506,7 @@ class PacienteControllerTest {
     @DisplayName("si la carrera del alta choca contra la unicidad de la CURP, la respuesta es 409 y no 500")
     void crear_shouldReturn409_whenTheUniqueCurpConstraintWinsTheRace() throws Exception {
         doThrow(violacionDeIntegridad(RESTRICCION_CURP))
-                .when(pacienteService).crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class));
+                .when(pacienteService).crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class));
 
         perform(post("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -490,7 +520,7 @@ class PacienteControllerTest {
     @Test
     @DisplayName("PUT reemplaza los seis campos de la ficha y entrega la CURP canónica")
     void actualizar_shouldReplaceTheSixFichaFields() throws Exception {
-        when(pacienteService.actualizar(eq(PACIENTE_ID), eq(TENANT_ID), any(PacienteRequest.class)))
+        when(pacienteService.actualizar(eq(PACIENTE_ID), eq(actorEsperado()), any(PacienteRequest.class)))
                 .thenReturn(respuesta(PACIENTE_ID, "María López Ramírez", true));
 
         perform(put("/api/v1/pacientes/{id}", PACIENTE_ID)
@@ -501,7 +531,7 @@ class PacienteControllerTest {
                 .andExpect(status().isOk());
 
         var captor = ArgumentCaptor.forClass(PacienteRequest.class);
-        verify(pacienteService).actualizar(eq(PACIENTE_ID), eq(TENANT_ID), captor.capture());
+        verify(pacienteService).actualizar(eq(PACIENTE_ID), eq(actorEsperado()), captor.capture());
         var recibido = captor.getValue();
         assertThat(recibido.curp()).isEqualTo(CURP);
         assertThat(recibido.ocupacion()).isEqualTo("Comerciante");
@@ -691,7 +721,7 @@ class PacienteControllerTest {
     @Test
     @DisplayName("POST con los datos reales de la ficha devuelve 201 (@Pattern los acepta)")
     void crear_shouldReturn201_whenTheRealRecordDataIsSent() throws Exception {
-        when(pacienteService.crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class)))
+        when(pacienteService.crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class)))
                 .thenReturn(respuesta(PACIENTE_ID, "María López Ramírez", true));
 
         // Incluye el domicilio con número de casa, la ocupación con acento y el parentesco que no
@@ -702,13 +732,13 @@ class PacienteControllerTest {
                                 {"nombre":"María López Ramírez","telefono":"9514445566","ocupacion":"Jubilada","domicilio":"Av. Juárez 210, Col. Centro","nombreResponsable":"Rosa Ramírez Silva","telefonoResponsable":"+52 55 5555 8765","parentesco":"Amigo"}
                                 """))
                 .andExpect(status().isCreated());
-        verify(pacienteService).crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class));
+        verify(pacienteService).crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class));
     }
 
     @Test
     @DisplayName("POST con los opcionales en cadena vacía devuelve 201 (@Pattern los deja pasar)")
     void crear_shouldReturn201_whenOptionalFieldsAreEmptyStrings() throws Exception {
-        when(pacienteService.crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class)))
+        when(pacienteService.crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class)))
                 .thenReturn(respuesta(PACIENTE_ID, "Paciente de prueba", true));
 
         perform(post("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
@@ -717,13 +747,13 @@ class PacienteControllerTest {
                                 {"nombre":"Paciente de prueba","telefono":"","ocupacion":"","domicilio":"","nombreResponsable":"","telefonoResponsable":"","parentesco":""}
                                 """))
                 .andExpect(status().isCreated());
-        verify(pacienteService).crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class));
+        verify(pacienteService).crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class));
     }
 
     @Test
     @DisplayName("POST con parentesco de sugerencia y con parentesco libre devuelve 201")
     void crear_shouldReturn201_whenParentescoIsAnyFreeText() throws Exception {
-        when(pacienteService.crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class)))
+        when(pacienteService.crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class)))
                 .thenReturn(respuesta(PACIENTE_ID, "Paciente de prueba", true));
 
         for (String parentesco : List.of("Madre", "Cónyuge", "Vecino", "Institución")) {
@@ -777,7 +807,7 @@ class PacienteControllerTest {
     @DisplayName("POST sin parentesco ni responsable devuelve 201 (S5)")
     void crear_shouldReturn201_whenThereIsNeitherParentescoNorResponsable() throws Exception {
         // El caso normal de un paciente que llega solo al mostrador no puede empezar a rechazarse.
-        when(pacienteService.crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class)))
+        when(pacienteService.crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class)))
                 .thenReturn(respuesta(PACIENTE_ID, "Paciente de prueba", true));
 
         perform(post("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
@@ -786,13 +816,13 @@ class PacienteControllerTest {
                                 {"nombre":"Paciente de prueba"}
                                 """))
                 .andExpect(status().isCreated());
-        verify(pacienteService).crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class));
+        verify(pacienteService).crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class));
     }
 
     @Test
     @DisplayName("POST con teléfono entre paréntesis en el paciente y en el responsable devuelve 201")
     void crear_shouldReturn201_whenTelefonoUsesParentheses() throws Exception {
-        when(pacienteService.crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class)))
+        when(pacienteService.crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class)))
                 .thenReturn(respuesta(PACIENTE_ID, "Paciente de prueba", true));
 
         perform(post("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
@@ -801,7 +831,7 @@ class PacienteControllerTest {
                                 {"nombre":"Paciente de prueba","telefono":"(951) 111 1111","telefonoResponsable":"+52 (55) 5555 8765"}
                                 """))
                 .andExpect(status().isCreated());
-        verify(pacienteService).crear(eq(TENANT_ID), eq(TENANT_ID), any(PacienteRequest.class));
+        verify(pacienteService).crear(eq(TENANT_ID), eq(actorEsperado()), any(PacienteRequest.class));
     }
 
     @Test
@@ -884,9 +914,9 @@ class PacienteControllerTest {
     @Test
     @DisplayName("MEDICO recibe 200 en las dos lecturas y el tenant del claim llega al service")
     void lecturas_shouldReturn200_whenActorIsMedico() throws Exception {
-        when(pacienteService.listarPorOrganizacion(TENANT_ID, TENANT_ID, false)).thenReturn(List.of(
+        when(pacienteService.listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false))).thenReturn(List.of(
                 respuesta(PACIENTE_ID, "María López Ramírez", true)));
-        when(pacienteService.buscarPorId(PACIENTE_ID, TENANT_ID))
+        when(pacienteService.buscarPorId(eq(PACIENTE_ID), eq(actorEsperado())))
                 .thenReturn(respuesta(PACIENTE_ID, "María López Ramírez", true));
 
         mockMvc.perform(get("/api/v1/organizaciones/{organizacionId}/pacientes", TENANT_ID)
@@ -898,8 +928,8 @@ class PacienteControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(PACIENTE_ID.toString()));
 
-        verify(pacienteService).listarPorOrganizacion(TENANT_ID, TENANT_ID, false);
-        verify(pacienteService).buscarPorId(PACIENTE_ID, TENANT_ID);
+        verify(pacienteService).listarPorOrganizacion(eq(TENANT_ID), eq(actorEsperado()), eq(false));
+        verify(pacienteService).buscarPorId(eq(PACIENTE_ID), eq(actorEsperado()));
     }
 
     @Test
@@ -928,6 +958,21 @@ class PacienteControllerTest {
     // ------------------------------------------------------------------
     // Utilidades
     // ------------------------------------------------------------------
+
+    /**
+     * Actor que el controller debe entregar al service en estas pruebas.
+     *
+     * <p>Los dos valores son los del token de la clase: el usuario del claim {@code sub} —que
+     * {@link ClaveRsaDePrueba#ID_USUARIO} publica para poder afirmarlo— y la organización del
+     * claim, que es {@link #TENANT_ID} en los tres tokens. Como {@link ActorDeLaPeticion} es un
+     * {@code record}, se compara por valor: un {@code eq(...)} con este actor falla si el
+     * controller enviara otro usuario, otro tenant o los intercambiara.</p>
+     *
+     * @return el actor esperado de una petición autenticada con los tokens de esta clase
+     */
+    private static ActorDeLaPeticion actorEsperado() {
+        return new ActorDeLaPeticion(UUID.fromString(ClaveRsaDePrueba.ID_USUARIO), TENANT_ID);
+    }
 
     /**
      * Construye la representación de salida que devolvería el service.
