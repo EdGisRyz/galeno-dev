@@ -16,17 +16,11 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Único constructor del cuerpo de error de seguridad ({@code 401} y {@code 403}).
  *
- * <p>Existe porque el mismo {@code ErrorResponse} lo producen tres puntos distintos: el
- * filtro JWT cuando el token no verifica, el {@code AuthenticationEntryPoint} cuando la
- * petición llega sin credenciales y el {@code AccessDeniedHandler} cuando falta
- * autorización. Si cada uno armara su propio cuerpo, el contrato de error se rompería en
- * cuanto uno de los tres cambiara.</p>
- *
- * <p>Los mensajes son constantes públicas a propósito: las pruebas de contrato afirman
- * exactamente estas cadenas y un cambio accidental de redacción debe romperlas.</p>
- *
- * <p>Ninguno de estos mensajes incluye el token recibido, sus claims ni datos de negocio
- * (R-SEG-10): el {@code 401} no reexpone la credencial rechazada.</p>
+ * <p>Lo producen tres puntos distintos —el filtro JWT cuando el token no verifica, el
+ * {@code AuthenticationEntryPoint} sin credenciales y el {@code AccessDeniedHandler} sin
+ * autorización— y, si cada uno armara su cuerpo, el contrato se rompería en cuanto uno cambiara
+ * (ADR-013). Los mensajes son constantes públicas porque las pruebas de contrato afirman
+ * exactamente estas cadenas, y ninguno incluye el token, sus claims ni datos de negocio (ADR-014).</p>
  */
 public final class SecurityErrorResponder {
 
@@ -61,8 +55,8 @@ public final class SecurityErrorResponder {
     }
 
     /**
-     * Escribe la respuesta de error de seguridad completa, con el mismo serializador que
-     * usa el resto de la API.
+     * Escribe la respuesta de error de seguridad completa, con el mismo serializador que usa el resto
+     * de la API.
      *
      * @param peticion   petición que originó el error
      * @param respuesta  respuesta a escribir

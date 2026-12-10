@@ -262,8 +262,8 @@ public final class ClaveRsaDePrueba {
 
         /**
          * Omite por completo el claim {@code exp}: un token así no caduca nunca, y el
-         * backend lo rechaza porque contradice el TTL de 30 minutos (D7) y la ventana de
-         * inactividad HIPAA.
+         * backend lo rechaza porque no admite tokens sin caducidad: la vigencia la fija el
+         * emisor y se valida (ADR-012).
          *
          * @return este constructor
          */

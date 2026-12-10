@@ -334,7 +334,8 @@ en el servidor, lo que rompe el diseño sin sesión.
 
 ## ADR-013 · Autorización: matriz por rol y aislamiento por tenant
 
-**Estado:** Aceptado (29-oct-2026)
+**Estado:** Aceptado (29-oct-2026). Ampliado el 11-dic-2026: la matriz vigente incluye
+`RECEPCIONISTA` y las operaciones añadidas desde entonces.
 
 **Contexto:** Cualquier petición podía leer y mutar recursos de cualquier organización, porque el
 tenant se tomaba de la URL. Leer o modificar por identificador no comprobaba pertenencia: era
@@ -351,17 +352,51 @@ posible acceder a datos de otra clínica con solo conocer un UUID.
 > contradecía el criterio de salida de la feature: un token de la organización A no puede leer ni
 > mutar recursos de B, con ningún rol. No existe un rol de plataforma que justifique la excepción;
 > la única operación sin tenant en la ruta es el alta de organización, tratada aparte.
-- Matriz aplicada a los endpoints actuales:
+- Matriz aplicada a las treinta y siete operaciones de la API. `SecurityConfig` la aplica celda por
+  celda y `AislamientoYMatrizRbacTest` la ejerce en las dos direcciones, permitida y denegada:
 
-| Acción | ADMIN | MEDICO | PACIENTE |
-|---|---|---|---|
-| Crear organización | 403 | 403 | 403 |
-| Leer y modificar su organización | solo la suya | 403 | 403 |
-| Crear, modificar y desactivar consultorios y médicos | su organización | 403 | 403 |
-| Leer consultorios y médicos | su organización | su organización | 403 |
+| Operación | ADMIN | MEDICO | PACIENTE | RECEPCIONISTA |
+|---|---|---|---|---|
+| `POST /organizaciones` | 403 | 403 | 403 | 403 |
+| `GET /organizaciones` | solo la suya | 403 | 403 | 403 |
+| `GET /organizaciones/{id}` | propio tenant | propio tenant | 403 | propio tenant |
+| `PUT|DELETE /organizaciones/{id}` | propio tenant | 403 | 403 | 403 |
+| `POST /organizaciones/{orgId}/consultorios` | propio tenant | 403 | 403 | 403 |
+| `GET /organizaciones/{orgId}/consultorios` | propio tenant | propio tenant | 403 | propio tenant |
+| `GET /consultorios/{id}` | propio tenant | propio tenant | 403 | propio tenant |
+| `PUT|DELETE /consultorios/{id}` | propio tenant | 403 | 403 | 403 |
+| `POST /consultorios/{id}/activar` | propio tenant | 403 | 403 | 403 |
+| `POST /organizaciones/{orgId}/medicos` | propio tenant | 403 | 403 | 403 |
+| `GET /organizaciones/{orgId}/medicos` | propio tenant | propio tenant | 403 | propio tenant |
+| `GET /medicos/{id}` | propio tenant | propio tenant | 403 | propio tenant |
+| `PUT|DELETE /medicos/{id}` | propio tenant | 403 | 403 | 403 |
+| `POST /medicos/{id}/activar` | propio tenant | 403 | 403 | 403 |
+| `POST /medicos/{id}/horarios` | propio tenant | su propia agenda | 403 | 403 |
+| `GET /medicos/{id}/horarios` | propio tenant | su propia agenda | 403 | propio tenant |
+| `GET|PUT|DELETE /horarios/{id}` | propio tenant | su propia agenda | 403 | `GET` sí; `PUT|DELETE` 403 |
+| `GET /medicos/{id}/consultorios` | propio tenant | solo los propios | 403 | propio tenant |
+| `POST /medicos/{id}/consultorios` | propio tenant | 403 | 403 | 403 |
+| `DELETE /medicos/{id}/consultorios/{consultorioId}` | propio tenant | 403 | 403 | 403 |
+| `POST /organizaciones/{orgId}/pacientes` | propio tenant | 403 | 403 | propio tenant |
+| `GET /organizaciones/{orgId}/pacientes` | propio tenant | propio tenant | 403 | propio tenant |
+| `GET /pacientes/{id}` | propio tenant | propio tenant | 403 | propio tenant |
+| `PUT|DELETE /pacientes/{id}` | propio tenant | 403 | 403 | propio tenant |
+| `POST /pacientes/{id}/activar` | propio tenant | 403 | 403 | propio tenant |
+| `POST /organizaciones/{orgId}/usuarios` | propio tenant | 403 | 403 | 403 |
+| `GET /organizaciones/{orgId}/usuarios` | propio tenant | 403 | 403 | 403 |
+| `GET /usuarios/{id}` | propio tenant | 403 | 403 | 403 |
+| `PUT /usuarios/{id}` | propio tenant | 403 | 403 | 403 |
+| `DELETE /usuarios/{id}` | propio tenant | 403 | 403 | 403 |
+| `POST /usuarios/{id}/activar` | propio tenant | 403 | 403 | 403 |
 
-- `PACIENTE` recibe `403` en todos los endpoints actuales porque todavía no existe ningún
-  contrato de paciente; su matriz se define cuando exista.
+> **Ampliación (11-dic-2026).** La tabla anterior tenía una fila por familia y tres roles, y decía que
+> `PACIENTE` no tenía contrato de pacientes. Dejó de describir el código: se reemplaza por la matriz
+> vigente, con `RECEPCIONISTA` y las celdas de horarios y de consultorios asignados. `PACIENTE` sigue
+> sin ninguna celda porque hoy no se emiten tokens con ese rol, no porque falte el contrato.
+
+- `PACIENTE` recibe `403` en las treinta y siete operaciones: el rol existe en el schema y se conserva
+  para una implementación futura, pero no hay cuentas de paciente. Cuando se emitan necesitará sus
+  celdas, incluida la de sus propios datos.
 - La autogestión del médico (editar sus propios datos) **no** se resuelve dentro de la
   actualización de médicos: requiere un endpoint propio con su propio contrato, para no ramificar
   autorización campo por campo en un reemplazo completo.
@@ -369,11 +404,14 @@ posible acceder a datos de otra clínica con solo conocer un UUID.
 **Consecuencias:**
 - (+) Un usuario de una organización no puede leer ni mutar datos de otra.
 - (+) El `404` por identificador no confirma la existencia de recursos ajenos.
-- (-) **El alta de organizaciones queda bloqueada (`403` para todos)** hasta que exista un flujo de
-  alta propio (Sprint 2). Se decidió el 29-oct-2026 al comprobar que, con el aislamiento por tenant
-  aplicado, una organización recién creada queda inalcanzable para todos los roles: el creador
-  recibe `201` y un `Location` que después da `403` en lectura, en alta de hijos y en baja, con la
-  fila activa para siempre. En desarrollo la clínica se siembra por SQL.
+- (-) **El alta de organizaciones queda bloqueada (`403` para todos)** en `POST /organizaciones`.
+  Se decidió el 29-oct-2026 al comprobar que, con el aislamiento por tenant aplicado, una organización
+  recién creada queda inalcanzable para todos los roles: el creador recibe `201` y un `Location` que
+  después da `403` en lectura, en alta de hijos y en baja, con la fila activa para siempre. En
+  desarrollo la clínica se siembra por SQL. La celda sigue cerrada a propósito desde que el alta
+  entra por `POST /api/v1/onboarding/registro-clinica`, que crea la organización y su primer
+  administrador en una transacción (`OnboardingController`, fijado por `OnboardingRutasPublicasTest`;
+  su límite de tasa, en ADR-018).
 - (-) La distinción `403`/`404` obliga a que el manejador de errores conozca las excepciones de
   autorización; si no, el `403` sale con el formato por defecto del framework y rompe el contrato
   de error único.
@@ -1144,7 +1182,9 @@ lo lleva a una forma canónica documentada y lo compara con las constantes de
 
 ## ADR-022 · Comentarios: qué hace el código, por qué el comentario, y el recorte por módulo
 
-**Estado:** Aceptado (10-dic-2026)
+**Estado:** Aceptado (10-dic-2026). Ampliado el 11-dic-2026 con la tanda de `security/`, el traductor
+de errores y los patrones de formato: la regla es la misma, el segundo módulo es más grande y añade el
+caso del ADR propio (ADR-013 para la matriz, ADR-023 para los formatos).
 
 **Contexto:** El backend tiene más líneas de comentario que de código. Medido sobre `src/main/java`
 con un criterio único —línea de comentario es la que pertenece a un bloque `//`, `/* */` o `/** */`,
@@ -1247,31 +1287,64 @@ a 7,925 / 6,313 = **1.26**: el módulo modelo es un 7 % del total de comentarios
 no de resultado. Bajarlo a 0.77 no baja el del backend; lo que fija es **el criterio y el techo**: un
 módulo terminado no debería superar 0.8 con este criterio.
 
-**7. Los módulos que faltan.** Por volumen de comentario, en este orden:
+**6 bis. La segunda tanda: `security/`, el traductor de errores y los formatos.** El mismo criterio,
+antes y después. Seis de estos archivos ya estaban medidos en ADR-022; los otros siete —el resto del
+paquete `security/`— no se habían nombrado, y cinco de ellos estaban por encima de 1.0. El último es
+`PatronesDeFormato`, que la regla de ADR-022 mandaba resolver con un ADR propio.
 
-| Módulo | com / cód | ratio |
+| Archivo | Antes (com/cód) | Después (com/cód) |
 |---|---|---|
-| `Usuario` (controller, service, repository, DTOs, mapper) | 872 / 591 | 1.48 |
-| `HorarioMedico` + `HorarioConsultorio` + `MedicoConsultorio` | 1,268 / 867 | 1.46 |
-| `Medico` | 609 / 502 | 1.21 |
-| `Consultorio` | 574 / 476 | 1.21 |
-| `Organizacion` | 382 / 383 | 1.00 |
-| `SecurityConfig` | 398 / 150 | 2.65 |
-| `JwtAuthenticationFilter` | 128 / 204 | 0.63 |
-| `AuthPublicKey` | 104 / 99 | 1.05 |
-| `TenantAccessGuard` | 89 / 28 | 3.18 |
-| `GlobalExceptionHandler` (más las excepciones de validación) | 799 / 436 | 1.83 |
-| `integracion/{auth,audit}` (puertos y adaptadores) | 400 / 209 | 1.91 |
-| `paginacion/` (`PeticionDePagina`, `ResolutorDePeticionDePagina`, `Pagina`, `CatalogoDeOrden`) | 209 / 243 | 0.86 |
-| `validation/PatronesDeFormato` | 113 / 12 | 9.42 |
+| `security/SecurityConfig.java` | 398 / 150 = 2.65 | 183 / 150 = 1.22 |
+| `security/TenantAccessGuard.java` | 89 / 28 = 3.18 | 45 / 28 = 1.61 |
+| `security/AuthPublicKey.java` | 104 / 99 = 1.05 | 78 / 99 = 0.79 |
+| `security/AuthKeyStartupConfig.java` | 35 / 9 = 3.89 | 18 / 9 = 2.00 |
+| `security/DenyByDefaultAuthorizationManager.java` | 80 / 58 = 1.38 | 67 / 58 = 1.16 |
+| `security/AuthenticatedUser.java` | 33 / 15 = 2.20 | 27 / 15 = 1.80 |
+| `security/ResolutorDeTenant.java` | 44 / 20 = 2.20 | 30 / 20 = 1.50 |
+| `security/JwtAuthenticationFilter.java` | 128 / 204 = 0.63 | 115 / 204 = 0.56 |
+| `security/RestAccessDeniedHandler.java` | 25 / 35 = 0.71 | 22 / 35 = 0.63 |
+| `security/RestAuthenticationEntryPoint.java` | 20 / 25 = 0.80 | 16 / 25 = 0.64 |
+| `security/SecurityErrorResponder.java` | 37 / 33 = 1.12 | 31 / 33 = 0.94 |
+| `validation/PatronesDeFormato.java` | 113 / 12 = 9.42 | 33 / 12 = 2.75 |
+| `exception/GlobalExceptionHandler.java` | 355 / 243 = 1.46 | 279 / 243 = 1.15 |
+| **Tanda** | **1,461 / 931 = 1.57** | **944 / 931 = 1.01** |
 
-Los números son del reparto por nombre de archivo del 10-dic-2026, con el mismo criterio que la
-medición anterior; los de `security/` y `exception/` se dan por archivo o por grupo nombrado para que
-la comparación siguiente sepa qué contar.
+El grupo «`GlobalExceptionHandler` más las excepciones de validación» pasa de 799 / 436 = 1.83 a
+723 / 436 = 1.66: el resto son dieciséis clases de excepción de una línea de código que esta tanda no
+tocó. El backend entero pasa de 7,925 / 6,313 = **1.26** a 7,408 / 6,313 = **1.17**.
 
-`PatronesDeFormato` es el caso extremo y no se resuelve recortando: doce líneas de código con seis
-expresiones regulares explicadas línea por línea. Ahí el destino natural es un ADR de formatos y tres
-líneas por patrón.
+Tres techos que esta tanda no rompe, y por qué:
+
+- **La matriz de autorización vivía en `SecurityConfig`** (35 líneas de tabla) y era el único sitio con
+  la versión vigente: la de ADR-013 se había quedado en tres roles y sin horarios. La tabla se movió a
+  ADR-013, que es su casa, y allí quedó al día; en el código queda el enlace por número. Sin eso,
+  `SecurityConfig` no baja de 1.4.
+- **Los `@param`/`@return` de 21 métodos del traductor son 63 líneas idénticas** (`@param peticion`,
+  `@return respuesta 409 con {@link ErrorResponse}`), y este ADR manda conservarlas. `GlobalExceptionHandler`
+  es el suelo de su propio archivo.
+- **Los archivos de menos de veinte líneas de código** (`AuthKeyStartupConfig` 18/9,
+  `AuthenticatedUser` 27/15, `ResolutorDeTenant` 30/20, `PatronesDeFormato` 33/12) no llegan a 0.8 sin
+  borrar el porqué o el contrato: un Javadoc de tres líneas sobre una clase de nueve ya es 1.0. De
+  `PatronesDeFormato` se encarga ADR-023, y aun así se queda en 2.75 por su tamaño, no por la prosa.
+
+**7. Los módulos: hechos y pendientes.** Por volumen de comentario, en este orden:
+
+| Módulo | com / cód | ratio | Estado (11-dic-2026) |
+|---|---|---|---|
+| `Usuario` (controller, service, repository, DTOs, mapper) | 872 / 591 | 1.48 | pendiente |
+| `HorarioMedico` + `HorarioConsultorio` + `MedicoConsultorio` | 1,268 / 867 | 1.46 | pendiente |
+| `integracion/{auth,audit}` (puertos y adaptadores) | 400 / 209 | 1.91 | pendiente |
+| `Medico` | 609 / 502 | 1.21 | pendiente |
+| `Consultorio` | 574 / 476 | 1.21 | pendiente |
+| `Organizacion` | 382 / 383 | 1.00 | pendiente |
+| `paginacion/` (`PeticionDePagina`, `ResolutorDePeticionDePagina`, `Pagina`, `CatalogoDeOrden`) | 209 / 243 | 0.86 | pendiente |
+| `security/` (los once archivos del paquete) | 993 / 676 | 1.47 | hecho: 632 / 676 = 0.93 |
+| `GlobalExceptionHandler` | 355 / 243 | 1.46 | hecho: 279 / 243 = 1.15 |
+| `validation/PatronesDeFormato` | 113 / 12 | 9.42 | hecho: 33 / 12 = 2.75, con ADR-023 |
+
+Los números de las filas pendientes son del reparto por nombre de archivo del 10-dic-2026 y no han
+cambiado. `security/` se midió entonces solo en cuatro de sus once archivos: los otros siete —80, 44,
+37, 35, 33, 25 y 20 líneas de comentario— también estaban dentro y se recortaron en esta tanda.
 
 **8. El comentario que envejeció se corrige, no se borra.** Cuando el recorte encuentra un comentario
 que contradice al código, la regla no es eliminarlo sino arreglarlo y anotarlo: el comentario falso
@@ -1287,11 +1360,19 @@ mismo cambio y nombrados en el informe de la tarea.
   anotaciones de Jakarta están intactos, y la suite no cambió ni una expectativa.
 - (+) Tres comentarios que mentían quedan corregidos. Uno de ellos describía la matriz de roles al revés
   de como la aplica `SecurityConfig`.
+- (+) La segunda tanda encontró cinco comentarios más que contradecían al código y que ninguna prueba
+  podía detectar: la matriz daba a `MEDICO` y `RECEPCIONISTA` escritura sobre la organización que la
+  cadena les niega, `ROL_MEDICO` decía «solo lee» cuando escribe su agenda, el onboarding se anunciaba
+  como pendiente de un sprint cuando ya existe, el filtro JWT justificaba el `exp` obligatorio con una
+  ventana HIPAA que se había eliminado y con un TTL de 30 minutos cuando el emisor fija 60, y el
+  traductor afirmaba que ninguna restricción declara `message` cuando `PacienteRequest` sí. Los cinco
+  quedan corregidos en su sitio, que es lo que manda el punto 8.
 - (+) El razonamiento largo que vivía en Javadocs ya tiene casa: los ADR. Un ADR se revisa y se fecha;
   un Javadoc de cuarenta líneas no.
 - (-) El ratio del backend apenas se movió (1.32 → 1.26) porque un módulo es un 7 % del total. La
   mejora es real donde importa —el módulo que se lee y se copia— pero el número global solo baja
-  cuando se hagan los ocho módulos que faltan, y eso es trabajo de varias sesiones.
+  cuando se hagan los siete módulos que siguen pendientes, y eso es trabajo de varias sesiones. Tras la
+  segunda tanda está en 1.17.
 - (-) El recorte es una convención, no una regla que el compilador haga cumplir. Nada impide que el
   próximo Javadoc vuelva a tener cuarenta líneas. ArchUnit fija dependencias (ADR-020), no longitudes
   de comentario; si esto se degrada, la defensa es la revisión, con este ADR como referencia.
@@ -1299,3 +1380,54 @@ mismo cambio y nombrados en el informe de la tarea.
   que cuente líneas de comentario, así que el próximo que mida puede usar otro y obtener otro número.
   El criterio queda escrito acá para que la comparación sea posible; automatizarlo es una tarea
   pendiente, no un supuesto.
+
+---
+
+## ADR-023 · Formatos de entrada: qué regla aplica cada patrón
+
+**Estado:** Aceptado (11-dic-2026)
+
+**Contexto:** Los DTO de entrada validan la *forma* de los datos con `@Pattern`. Seis de esas expresiones
+viven en `validation/PatronesDeFormato` porque las comparten médico, paciente, consultorio y usuario; las
+dos que solo usa un campo (`MFO` y la CURP) se declaran en el DTO del paciente. Cada expresión es una
+decisión: qué se considera un nombre, qué un teléfono, qué un correo utilizable. Hasta ahora esa
+decisión estaba explicada línea por línea en el Javadoc del archivo —el ratio de comentario de ese
+archivo era 9.42, el más alto del backend—, que es justo el caso que ADR-022 manda resolver así: el
+razonamiento en un ADR y tres líneas por patrón en el código.
+
+**Decisión:**
+
+- **Son `String` y no `Pattern`.** `@Pattern(regexp = …)` exige una constante de compilación: un método
+  o un `static final Pattern` no sirven como valor de la anotación.
+- **Los patrones opcionales aceptan la cadena vacía (`^$|…`).** `@Pattern` ya se salta `null`, pero un
+  campo opcional de un formulario llega en blanco, y en un campo obligatorio quien rechaza el vacío es
+  `@NotBlank`, con su propio mensaje. Si el patrón también lo rechazara, la respuesta llevaría dos
+  motivos para el mismo campo en un orden que no se controla.
+- **Cada regla tiene una sola definición.** Los DTO referencian estas constantes y no escriben
+  expresiones propias: una copia por módulo es la oportunidad de que una acepte lo que otra rechaza.
+- **Hay un espejo en el frontend.** `frontend/src/lib/patronesDeFormato.ts` repite las reglas porque es
+  otro lenguaje, y `ParidadDePatronesDeFormatoTest` compara los dos lados: una regla que solo se ajusta
+  en un lado deja al formulario aceptando lo que la API rechaza, o al revés.
+
+**Las seis reglas, y por qué son esas:**
+
+| Patrón | Regla | Por qué |
+|---|---|---|
+| `TEXTO_SIN_DIGITOS` | `^[\p{L}\p{M} .,'\-]*$` | Nombres de personas: letras Unicode con acentos, eñe y diéresis, sus marcas combinadas, espacios, punto, guion y apóstrofo. Un número en el nombre de una persona no es parte del nombre. |
+| `TEXTO_SIN_DIGITOS_OPCIONAL` | `^$\|` + la anterior | Especialidad, ocupación o parentesco sin registrar: el mismo criterio para un campo que puede venir vacío. No tiene pareja en el frontend, donde el patrón base ya acepta la cadena vacía. |
+| `NOMBRE_DE_LOCAL` | `^$\|^ *$\|^(?=.*[\p{L}])[\p{L}\p{M} .,'\-0-9]*$` | `Consultorio 2` y `Sala 3` son nombres reales y el patrón de las personas los rechazaba; `454545`, `123` y `---` no son nombres y siguen sin entrar. La anticipación exige al menos una letra y `^ *$` deja que el blanco lo rechace `@NotBlank` con su mensaje. Solo para locales, nunca para personas. |
+| `TELEFONO` | `^$\|^(?=.{7,20}$)(?=.*[0-9])\+?[0-9(][0-9() -]*$` | De 7 a 20 caracteres contando el `+` (`+52 55 5555 9876` son 16), con al menos un dígito: siete paréntesis y guiones no son un teléfono. Los paréntesis se admiten porque `(951) 111 1111` es como se escribe un fijo, y pueden abrir el número. Los separadores son literales y no `\s` porque la clase de espacios de Java y la de JavaScript no coinciden; un tabulador no es separador válido en ninguno de los dos lados. |
+| `CEDULA_PROFESIONAL` | `^$\|^[0-9]{5,10}$` | Solo dígitos, de 5 a 10, opcional. Sustituye al `@Size(max = 30)` de la columna: el patrón ya es más estricto y declarar los dos produciría dos mensajes para el mismo dato. |
+| `CORREO_CUENTA` | ver el código | Es estructural, no la RFC: comprueba lo que hace inutilizable una cuenta (`juan@`), y que la dirección exista es competencia del servicio de identidad. Se aplica **solo** al correo de la cuenta y no al del paciente, que es un contacto opcional sin regla de formato (decisión de producto, 2026-11-05). Acepta mayúsculas porque la normalización a minúsculas ocurre después de validar, punto y `+` porque `laura.mendez@example.com` y `nombre+etiqueta@dominio.com.mx` son correos reales, y no admite espacios en los extremos porque el DTO ya los recortó antes de validar. |
+
+**Consecuencias:**
+
+- (+) El porqué de cada expresión se revisa y se fecha en un ADR; en el código quedan tres líneas por
+  patrón, que es lo que ADR-022 pide para este archivo.
+- (+) La paridad con el frontend deja de ser una promesa: `ParidadDePatronesDeFormatoTest` falla si un
+  lado cambia y el otro no.
+- (-) El espejo sigue siendo una copia: la prueba lo detecta, no lo evita.
+- (-) Los dominios internacionales en forma no ASCII quedan fuera de `CORREO_CUENTA`. No hay ninguno
+  guardado y no es la regla que este borde necesita.
+- (-) Ningún patrón valida que el dato exista de verdad (un teléfono que suene, una cédula registrada):
+  eso es del servicio de identidad o de negocio, no de la forma.

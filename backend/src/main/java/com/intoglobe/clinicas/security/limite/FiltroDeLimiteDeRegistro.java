@@ -55,7 +55,7 @@ import tools.jackson.databind.json.JsonMapper;
  * cliente cuál es contarle cómo está configurado el limitador. El de la cuota global sí la nombra, y
  * nombra la limitación que la hace necesaria (no hay verificación de correo), porque no es un castigo
  * al cliente sino un techo del servicio. El motivo sí queda en el log, con la IP y la ruta, sin cuerpo
- * de la petición (R-SEG-10, ADR-014).</p>
+ * de la petición (ADR-014, ADR-018).</p>
  *
  * <h2>El rechazo también pasa por CORS</h2>
  *

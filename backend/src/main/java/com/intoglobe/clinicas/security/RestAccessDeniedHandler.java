@@ -15,19 +15,16 @@ import jakarta.servlet.http.HttpServletResponse;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Responde {@code 403} con el contrato de error de la API cuando el usuario está
- * autenticado pero no autorizado (R-SEG-03 y R-SEG-05).
+ * Responde {@code 403} con el contrato de error de la API cuando el usuario está autenticado pero no
+ * autorizado (ADR-013).
  *
- * <p>Cubre la denegación que ocurre <em>fuera</em> del controlador, es decir dentro de la
- * cadena de filtros: por ejemplo, una regla de {@code authorizeHttpRequests} que exija un
- * rol. La denegación que se lanza dentro de un controlador —el caso de
- * {@code @PreAuthorize}, que llega en T4— la traduce
- * {@link com.intoglobe.clinicas.exception.GlobalExceptionHandler} al mismo cuerpo; sin ese
- * mapeo Spring respondería con el formato por defecto del framework y rompería el contrato
- * único de error (ADR-013).</p>
+ * <p>Cubre la denegación que ocurre <em>fuera</em> del controlador, dentro de la cadena de filtros: una
+ * regla de {@code authorizeHttpRequests} que exija un rol. La que se lanza dentro —
+ * {@link TenantAccessGuard} y, si algún día se usa, {@code @PreAuthorize}— la traduce
+ * {@link com.intoglobe.clinicas.exception.GlobalExceptionHandler} al mismo cuerpo; sin ese mapeo
+ * Spring respondería con su formato por defecto y rompería el contrato único de error.</p>
  *
- * <p>Registra el evento de autorización con actor, ruta y resultado, sin token ni datos
- * clínicos (R-SEG-10, ADR-014).</p>
+ * <p>Registra el evento con actor, ruta y resultado, sin token ni datos clínicos (ADR-014).</p>
  */
 public class RestAccessDeniedHandler implements AccessDeniedHandler {
 
@@ -56,7 +53,7 @@ public class RestAccessDeniedHandler implements AccessDeniedHandler {
     }
 
     /**
-     * Identifica al actor para el registro de auditoría sin exponer el token.
+     * Identifica al actor para el registro, sin exponer el token.
      *
      * @return identificador y rol del usuario autenticado, o {@code anónimo}
      */

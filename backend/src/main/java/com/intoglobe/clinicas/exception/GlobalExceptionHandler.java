@@ -28,20 +28,17 @@ import com.intoglobe.clinicas.security.SecurityErrorResponder;
 import jakarta.servlet.http.HttpServletRequest;
 
 /**
- * Traduce las excepciones conocidas de la API a {@link ErrorResponse}.
+ * Traduce las excepciones conocidas de la API al {@link ErrorResponse} único de la plataforma. Los
+ * mensajes son resúmenes de negocio en español y nunca incluyen stacktraces ni detalles del parser
+ * de JSON: no se filtra implementación al cliente (ADR-013).
  *
- * <p>Es el único lugar donde se construye el cuerpo de error de la plataforma.
- * Los mensajes son resúmenes de negocio en español y nunca incluyen stacktraces
- * ni detalles internos del parser de JSON, para no filtrar información de
- * implementación al cliente.</p>
- *
- * <p>También traduce las excepciones de autorización de Spring Security
- * ({@link AccessDeniedException} y {@link AuthorizationDeniedException}) a {@code 403} con
- * este mismo cuerpo (R-SEG-05, ADR-013). Son las que lanza una denegación producida
- * <em>dentro</em> de un controlador, que es el caso de {@code @PreAuthorize} en T4. Sin este
- * mapeo Spring respondería con su formato por defecto y rompería el contrato único de
- * error, mientras que la denegación producida en la cadena de filtros la responde
- * {@code RestAccessDeniedHandler} con el mismo cuerpo.</p>
+ * <p><strong>409 es conflicto con el estado, 400 es petición mal formada.</strong> En los conflictos el
+ * mensaje es parte de la regla —dice qué choca y qué hacer—, mientras que el {@code 400} de validación
+ * publica el texto de la restricción o el nombre del campo. También traduce las excepciones de
+ * autorización de Spring Security ({@link AccessDeniedException} y {@link AuthorizationDeniedException})
+ * al mismo {@code 403} de la cadena de filtros: son las que lanza una denegación producida
+ * <em>dentro</em> de un controlador, como la de {@link com.intoglobe.clinicas.security.TenantAccessGuard}.
+ * Sin este mapeo Spring respondería con su formato por defecto.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -69,9 +66,9 @@ public class GlobalExceptionHandler {
 
     /**
      * Restricción de unicidad de la CURP dentro de la organización
-     * ({@code paciente_organizacion_id_curp_key}, migración V8). Es la última frontera de S2: el
-     * servicio comprueba la CURP antes de guardar, pero dos altas simultáneas pueden pasar las dos
-     * la comprobación.
+     * ({@code paciente_organizacion_id_curp_key}, migración V8). Es la última frontera: el servicio
+     * comprueba la CURP antes de guardar, pero dos altas simultáneas pueden pasar las dos la
+     * comprobación.
      */
     private static final String RESTRICCION_CURP_UNICA_POR_ORGANIZACION =
             "paciente_organizacion_id_curp_key";
@@ -90,11 +87,9 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 403 cuando una cuenta intenta darse de baja o cambiarse el rol a sí misma.
-     *
-     * <p>Es la regla R11. No se traduce como {@code AccessDeniedException} porque esa respuesta usa
-     * el mensaje genérico de seguridad, y aquí el motivo debe llegar al cliente: es la única forma de
-     * que entienda que la operación debe hacerla otra cuenta.</p>
+     * Responde 403 cuando una cuenta intenta darse de baja o cambiarse el rol a sí misma. No se traduce
+     * como {@code AccessDeniedException} porque esa respuesta usa el mensaje genérico de seguridad y
+     * aquí el motivo debe llegar al cliente: es la única forma de que entienda que lo haga otra cuenta.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
      * @param peticion  petición que originó el error
@@ -107,12 +102,9 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 409 cuando el correo ya está ocupado dentro de la organización.
-     *
-     * <p>El conflicto no es de sintaxis: la petición está bien formada y lo que choca es el
-     * estado actual de la organización. Por eso 409 y no 400. El mensaje viene de la excepción
-     * porque explica <em>qué</em> correo está ocupado y por qué el mismo correo sí puede existir
-     * en otra organización; se reusa el constructor de respuesta del resto del traductor.</p>
+     * Responde 409 cuando el correo ya está ocupado dentro de la organización: la petición está bien
+     * formada y lo que choca es el estado, y el mensaje explica que el mismo correo sí puede existir
+     * en otra organización.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
      * @param peticion  petición que originó el error
@@ -125,13 +117,8 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 409 cuando la CURP ya está ocupada dentro de la organización (S5).
-     *
-     * <p>Igual que el correo repetido, el conflicto no es de sintaxis: la petición está bien formada
-     * —el formato de la CURP se validó en el DTO— y lo que choca es el estado actual de la
-     * organización. Por eso 409 y no 400. El mensaje viene de la excepción porque explica
-     * <em>qué</em> CURP está ocupada y por qué el mismo paciente sí puede estar registrado en otra
-     * organización.</p>
+     * Responde 409 cuando la CURP ya está ocupada dentro de la organización: como el correo repetido,
+     * el formato lo validó el DTO y lo que choca es el estado.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
      * @param peticion  petición que originó el error
@@ -144,13 +131,9 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 409 cuando la operación dejaría a la organización sin ninguna cuenta
-     * administradora activa.
-     *
-     * <p>Es la regla R8. Igual que el correo repetido, es un conflicto con el estado actual y no
-     * una petición mal formada, y el mensaje propio es parte de la regla: el administrador
-     * necesita saber que se trata de la última administradora y que debe nombrar otra antes de
-     * continuar.</p>
+     * Responde 409 cuando la operación dejaría a la organización sin ninguna cuenta administradora
+     * activa. El mensaje propio es parte de la regla: el administrador necesita saber que es la última
+     * y que debe nombrar otra antes de continuar.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
      * @param peticion  petición que originó el error
@@ -164,13 +147,9 @@ public class GlobalExceptionHandler {
 
     /**
      * Responde 409 cuando la operación intenta retirar de un médico un consultorio que no se puede
-     * retirar.
-     *
-     * <p>Cubre las dos reglas de la asignación de consultorios: el consultorio principal del médico
-     * no se retira, y un consultorio que todavía tiene bloques de horario suyos tampoco —la clave
-     * {@code horario_medico_consultorio_asignado_fkey} de la migración V6 lo impediría con un error
-     * de integridad, que llegaría al cliente como 500—. Como en los demás conflictos, el mensaje es
-     * parte de la regla: dice el motivo y, en el caso de los bloques, cuáles son.</p>
+     * retirar. Cubre las dos reglas: el consultorio principal y el que todavía tiene bloques de horario
+     * suyos —la clave {@code horario_medico_consultorio_asignado_fkey} de la migración V6 lo impediría
+     * con un error de integridad, que llegaría al cliente como 500—.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
      * @param peticion  petición que originó el error
@@ -183,13 +162,9 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 409 cuando se intenta dar de baja el consultorio principal de un médico activo.
-     *
-     * <p>Es la primera mitad de la invariante «un médico activo tiene un consultorio principal
-     * activo» (S6). La petición está bien formada y el consultorio existe: lo que choca es el
-     * estado del médico, así que el conflicto es de negocio y no de validación. El mensaje dice el
-     * motivo y el camino —dar de baja primero al médico—. Si el único médico que lo tiene como
-     * principal está inactivo, la baja se permite; esta excepción no se lanza en ese caso.</p>
+     * Responde 409 cuando se intenta dar de baja el consultorio principal de un médico activo: la
+     * primera mitad de la invariante «un médico activo tiene un consultorio principal activo». Si el
+     * único médico que lo tiene como principal está inactivo, la baja se permite.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
      * @param peticion  petición que originó el error
@@ -202,12 +177,9 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 409 cuando se intenta reactivar un médico cuyo consultorio principal está dado de
-     * baja.
-     *
-     * <p>Es la segunda mitad de la invariante de S6 (S7): sin este rechazo, el estado incoherente
-     * se colaría dando de baja el consultorio de un médico inactivo y reactivando después al
-     * médico. El mensaje indica el camino —reactivar primero el consultorio—.</p>
+     * Responde 409 cuando se intenta reactivar un médico cuyo consultorio principal está dado de baja:
+     * sin este rechazo, el estado incoherente se colaría dando de baja el consultorio de un médico
+     * inactivo y reactivando después al médico.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
      * @param peticion  petición que originó el error
@@ -221,9 +193,8 @@ public class GlobalExceptionHandler {
 
     /**
      * Responde 409 cuando se intenta crear o modificar un bloque de la agenda de un médico dado de
-     * baja (S10). La petición está bien formada y el médico existe: lo que choca es su estado. El
-     * mensaje indica el camino —reactivar al médico—. Borrar un bloque no pasa por aquí: limpiar
-     * datos de un médico que ya no atiende tiene que ser posible.
+     * baja. Borrar un bloque no pasa por aquí: limpiar datos de un médico que ya no atiende tiene que
+     * ser posible.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
      * @param peticion  petición que originó el error
@@ -236,9 +207,8 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 409 cuando se intenta crear un bloque —o moverlo— a un consultorio dado de baja
-     * (S11). La petición está bien formada y el consultorio existe: lo que choca es su estado. El
-     * mensaje indica el camino —reactivar el consultorio—.
+     * Responde 409 cuando se intenta crear un bloque —o moverlo— a un consultorio dado de baja: la
+     * petición está bien formada y el consultorio existe, y lo que choca es su estado.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
      * @param peticion  petición que originó el error
@@ -251,14 +221,10 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 409 cuando el bloque de horario apunta a un consultorio que no está asignado al
-     * médico.
-     *
-     * <p>Es la regla «primero asignar, después agendar»: la petición está bien formada y el
-     * consultorio puede existir en la organización, pero el vínculo con ese médico todavía no
-     * existe. La clave {@code horario_medico_consultorio_asignado_fkey} de la V6 lo impediría
-     * con un error de integridad, que llegaría al cliente como 500; el servicio lo detecta antes
-     * y el mensaje explica qué hacer: asignar el consultorio al médico.</p>
+     * Responde 409 cuando el bloque de horario apunta a un consultorio que no está asignado al médico:
+     * la regla «primero asignar, después agendar». La clave
+     * {@code horario_medico_consultorio_asignado_fkey} de la V6 lo impediría con un error de integridad
+     * que llegaría como 500, y el mensaje dice qué hacer.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
      * @param peticion  petición que originó el error
@@ -271,13 +237,9 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 400 cuando la actualización intenta reasignar el consultorio de un
-     * médico a otro distinto del actual.
-     *
-     * <p>Es una regla de negocio que depende del estado de la base —compara el
-     * consultorio enviado con el persistido—, así que no es expresable con anotaciones
-     * del DTO y necesita su propio caso. Reusa el mismo constructor de respuesta que el
-     * resto del traductor para no abrir un camino paralelo.</p>
+     * Responde 400 cuando la actualización intenta reasignar el consultorio de un médico a otro
+     * distinto del actual: depende del estado de la base —compara el consultorio enviado con el
+     * persistido—, así que no es expresable con anotaciones del DTO.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
      * @param peticion  petición que originó el error
@@ -290,13 +252,8 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 400 cuando el bloque de disponibilidad tiene el rango horario invertido o
-     * vacío.
-     *
-     * <p>Es una regla de negocio que compara dos campos del cuerpo, así que no es
-     * expresable con anotaciones del DTO y necesita su propio caso. Reusa el mismo
-     * constructor de respuesta que el resto del traductor para no abrir un camino
-     * paralelo.</p>
+     * Responde 400 cuando el bloque de disponibilidad tiene el rango horario invertido o vacío: compara
+     * dos campos del cuerpo, así que no es expresable con anotaciones del DTO.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
      * @param peticion  petición que originó el error
@@ -309,11 +266,8 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 400 cuando la duración de consulta no pertenece al conjunto permitido.
-     *
-     * <p>El schema declara el CHECK, pero un choque contra él llegaría al cliente como
-     * error de integridad; este caso traduce la regla a un 400 con el mismo cuerpo que el
-     * resto de errores. Reusa el constructor de respuesta existente.</p>
+     * Responde 400 cuando la duración de consulta no pertenece al conjunto permitido: el schema declara
+     * el CHECK, pero un choque contra él llegaría como error de integridad.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
      * @param peticion  petición que originó el error
@@ -326,11 +280,9 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 400 cuando una cuenta con rol {@code MEDICO} no indica su médico.
-     *
-     * <p>La obligación depende del valor de otro campo del cuerpo, así que no es expresable con
-     * anotaciones del DTO: {@code @NotNull} sobre {@code medicoId} rechazaría también a los roles
-     * que legítimamente no atienden. Reusa el constructor de respuesta del resto del traductor.</p>
+     * Responde 400 cuando una cuenta con rol {@code MEDICO} no indica su médico: la obligación depende
+     * de otro campo del cuerpo, y {@code @NotNull} sobre {@code medicoId} rechazaría también a los
+     * roles que legítimamente no atienden.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
      * @param peticion  petición que originó el error
@@ -343,25 +295,18 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 409 cuando una restricción de unicidad por organización rechazó la escritura.
+     * Responde 409 cuando una restricción de unicidad por organización rechazó la escritura: cubre el
+     * correo de una cuenta ({@code usuario_organizacion_id_email_key}) y la CURP de un paciente
+     * ({@code paciente_organizacion_id_curp_key}). El servicio comprueba las dos antes de escribir,
+     * pero dos peticiones simultáneas pueden pasar la comprobación, y entonces la última palabra la
+     * tiene el esquema: el cliente debe recibir el mismo 409, no un 500.
      *
-     * <p>Cubre las dos unicidades de negocio que el servicio comprueba antes de guardar: el correo
-     * de una cuenta ({@code usuario_organizacion_id_email_key}, R2) y la CURP de un paciente
-     * ({@code paciente_organizacion_id_curp_key}, S2). El servicio comprueba las dos antes de
-     * escribir, pero dos peticiones simultáneas pueden pasar la comprobación: entonces la última
-     * palabra la tiene el esquema y el cliente debe recibir el mismo 409 que en el camino normal, no
-     * un 500 por error de integridad.</p>
-     *
-     * <p><strong>Esta rama es la única de todo el traductor que atiende {@code DataIntegrityViolationException},
-     * y no cambia nada fuera de estos dos módulos:</strong> si la restricción violada es cualquier otra
-     * —una clave foránea, otro {@code UNIQUE}, un {@code CHECK}— la excepción se relanza intacta y
-     * sigue el camino que ya seguía, que es el error del contenedor. Traducirla en bloque a 409 sería
-     * peor: convertiría en conflicto de negocio cualquier fallo de integridad de cualquier módulo.</p>
-     *
-     * <p>El reconocimiento de la restricción se hace sobre el texto del error porque el nombre aparece
-     * en el mensaje de las dos bases que usa el proyecto —PostgreSQL (
-     * {@code duplicate key value violates unique constraint "usuario_organizacion_id_email_key"}) y
-     * H2 en modo PostgreSQL— sin atar el traductor al proveedor de persistencia.</p>
+     * <p><strong>Es la única rama que atiende {@code DataIntegrityViolationException}, y no cambia nada
+     * fuera de estos dos módulos:</strong> si la restricción violada es cualquier otra —una clave
+     * foránea, otro {@code UNIQUE}, un {@code CHECK}— se relanza intacta. Traducirla en bloque a 409
+     * convertiría en conflicto de negocio cualquier fallo de integridad de cualquier módulo. El
+     * reconocimiento se hace sobre el texto del error porque el nombre aparece igual en PostgreSQL y
+     * en H2 en modo PostgreSQL, sin atar el traductor al proveedor.</p>
      *
      * @param excepcion error de integridad lanzado al escribir
      * @param peticion  petición que originó el error
@@ -391,12 +336,8 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 400 cuando el bloque de disponibilidad se solapa con otro del mismo médico
-     * y día.
-     *
-     * <p>Es una regla que depende del estado de la base —compara el bloque enviado con los
-     * ya agendados—, así que no es expresable con anotaciones del DTO. Reusa el mismo
-     * constructor de respuesta que el resto del traductor.</p>
+     * Responde 400 cuando el bloque de disponibilidad se solapa con otro del mismo médico y día: compara
+     * el bloque enviado con los ya agendados, así que no es expresable con anotaciones del DTO.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
      * @param peticion  petición que originó el error
@@ -409,20 +350,15 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 400 con un resumen en español de los campos inválidos.
+     * Responde 400 con un resumen en español de los campos inválidos. Cada entrada es el mensaje que la
+     * restricción declara, si declara uno, o el resumen por código con el nombre del campo. La
+     * diferencia importa: una regla de clase se reporta sobre el nombre de un método
+     * —{@code responsableInformadoCuandoHayParentesco}— y ese texto en la cara de quien consume la API
+     * no dice nada, mientras que una restricción con mensaje propio ya está explicada.
      *
-     * <p>Cada entrada del resumen es el mensaje que la restricción declara, si declara uno, o el
-     * resumen por código que ya usaba este traductor. La diferencia importa: el resumen por código
-     * nombra la propiedad —`El campo curp es inválido`— y sirve mientras el nombre del campo sea un
-     * dato del contrato, pero una regla de clase se reporta sobre el nombre de un método
-     * —`responsableInformadoCuandoHayParentesco`— y ese texto en la cara de quien consume la API no
-     * dice nada. Una restricción que trae su propio mensaje ya está explicada y se publica tal cual.</p>
-     *
-     * <p><strong>Ninguna restricción existente cambia su texto.</strong> Hoy ninguna anotación del
-     * proyecto declara `message`, así que todas siguen cayendo en {@link #MENSAJES_POR_CODIGO}, y
-     * una anotación que declare uno se publica sin el prefijo `El campo …`, porque su texto es una
-     * oración completa. Se comparan el valor y el valor por defecto del atributo: un mensaje
-     * heredado del valor por defecto de la anotación no es una decisión de este proyecto.</p>
+     * <p>Se comparan el valor y el valor por defecto del atributo: un mensaje heredado del default de la
+     * anotación no es una decisión de este proyecto. Solo {@code PacienteRequest} declara {@code message}
+     * hoy (su {@code @AssertTrue} de parentesco); el resto cae en {@link #MENSAJES_POR_CODIGO}.
      *
      * @param excepcion excepción con el resultado del Bean Validation
      * @param peticion  petición que originó el error
@@ -443,10 +379,10 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Texto de una entrada del resumen: el mensaje de la restricción o, si no declara uno, el
-     * resumen por código con el nombre del campo al frente.
+     * Texto de una entrada del resumen: el mensaje de la restricción o, si no declara uno, el resumen
+     * por código con el nombre del campo al frente.
      *
-     * @param error   error de campo del Bean Validation
+     * @param error    error de campo del Bean Validation
      * @param objetivo cuerpo ya deserializado sobre el que se validó, o {@code null}
      * @return texto que se publica para ese campo
      */
@@ -460,16 +396,11 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Mensaje que la restricción declara, o {@code null} si la anotación no declara ninguno.
-     *
-     * <p>Se lee la anotación que corresponde al código del error —que Spring nombra con el tipo de
-     * la restricción, `NotBlank`, `Pattern`, `AssertTrue`— y se compara su valor con el valor por
-     * defecto que la propia anotación declara. Iguales significa que el mensaje es el del framework
-     * y no una decisión del proyecto.</p>
-     *
-     * <p>Los campos anidados o indexados se dejan fuera: la anotación no está en el objeto que
-     * llega aquí y adivinar la ruta no aporta nada. Cualquier fallo de reflexión tampoco interrumpe
-     * la respuesta: se cae al resumen por código, que es el comportamiento anterior.</p>
+     * Mensaje que la restricción declara, o {@code null} si no declara ninguno. Se lee la anotación que
+     * corresponde al código del error —que Spring nombra con el tipo de la restricción— y se compara su
+     * valor con el default de la propia anotación. Los campos anidados o indexados se dejan fuera: la
+     * anotación no está en el objeto que llega aquí. Cualquier fallo de reflexión cae al resumen por
+     * código, que es el comportamiento anterior.
      *
      * @param error    error de campo del Bean Validation
      * @param objetivo cuerpo ya deserializado sobre el que se validó, o {@code null}
@@ -503,13 +434,10 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Anotaciones que la validación puede haber leído para una propiedad.
-     *
-     * <p>Un campo del cuerpo se declara de varias formas y cada una se anota en un lugar distinto:
-     * un atributo de un `record` lleva sus anotaciones en el componente, que javac copia al campo y
-     * al accesor; y una restricción de clase como `@AssertTrue` se escribe sobre el método
-     * `isAlgo()`, de modo que Spring la reporta con el nombre de la propiedad y no del campo. Se
-     * recogen las tres formas para no depender de cómo se declaró cada DTO.</p>
+     * Anotaciones que la validación puede haber leído para una propiedad. Se recogen las tres formas en
+     * que se declara un campo —el componente de un {@code record}, del que javac copia la anotación al
+     * campo y al accesor, y el método {@code isAlgo()} sobre el que se escribe una restricción de
+     * clase— para no depender de cómo se declaró cada DTO.
      *
      * @param tipo  clase del cuerpo validado
      * @param campo nombre del campo o de la propiedad tal como lo reporta Spring
@@ -539,8 +467,8 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 400 cuando el cuerpo no puede leerse: JSON mal formado, enum o
-     * fecha con formato inválido.
+     * Responde 400 cuando el cuerpo no puede leerse: JSON mal formado, enum o fecha con formato
+     * inválido. El detalle del parser no se expone.
      *
      * @param excepcion excepción de lectura del cuerpo (no se expone su detalle)
      * @param peticion  petición que originó el error
@@ -553,8 +481,8 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 400 cuando un parámetro de path no se puede convertir al tipo
-     * esperado, por ejemplo un UUID inválido.
+     * Responde 400 cuando un parámetro de path no se puede convertir al tipo esperado, por ejemplo un
+     * UUID inválido.
      *
      * @param excepcion excepción con el nombre del parámetro inválido
      * @param peticion  petición que originó el error
@@ -568,14 +496,11 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Responde 403 cuando el usuario está autenticado pero no autorizado.
-     *
-     * <p>Cubre tanto {@link AccessDeniedException} como su subtipo
-     * {@link AuthorizationDeniedException}, que es el que envuelve una decisión negativa de
-     * {@code @PreAuthorize}. El mensaje es una constante compartida con
-     * {@code RestAccessDeniedHandler} para que el 403 de la cadena de filtros y el del
-     * controlador sean indistinguibles para el cliente, y no reexpone el detalle de la
-     * regla que falló.</p>
+     * Responde 403 cuando el usuario está autenticado pero no autorizado. Cubre {@link AccessDeniedException}
+     * y su subtipo {@link AuthorizationDeniedException}, que es el que envuelve una decisión negativa de
+     * {@code @PreAuthorize}. El mensaje es la constante compartida con {@code RestAccessDeniedHandler}
+     * para que el 403 de la cadena de filtros y el del controlador sean indistinguibles, y no reexpone el
+     * detalle de la regla que falló.
      *
      * @param excepcion excepción de autorización (no se expone su mensaje)
      * @param peticion  petición que originó el error
@@ -584,7 +509,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({AccessDeniedException.class, AuthorizationDeniedException.class})
     public ResponseEntity<ErrorResponse> manejarAccesoDenegado(
             AccessDeniedException excepcion, HttpServletRequest peticion) {
-        // R-SEG-10: se registra el evento con método y ruta, nunca el token ni sus claims.
+        // Se registra el evento con método y ruta, nunca el token ni sus claims (ADR-014).
         REGISTRO.warn("Acceso denegado en {} {}: {}",
                 peticion.getMethod(), peticion.getRequestURI(), excepcion.getClass().getSimpleName());
         return construir(HttpStatus.FORBIDDEN, SecurityErrorResponder.MENSAJE_ACCESO_DENEGADO, peticion);
@@ -611,10 +536,9 @@ public class GlobalExceptionHandler {
 
     /**
      * Indica si el error de integridad proviene de alguna de las restricciones de unicidad indicadas.
-     *
-     * <p>Recorre la cadena de causas porque el mensaje útil no está en la excepción de Spring, sino en
-     * la de JDBC o en la del proveedor. Los nombres de las restricciones son únicos en el esquema, así
-     * que encontrar uno en la cadena identifica la violación sin ambigüedad.</p>
+     * Recorre la cadena de causas porque el mensaje útil está en la excepción de JDBC o del proveedor, y
+     * los nombres de las restricciones son únicos en el esquema, así que encontrar uno identifica la
+     * violación sin ambigüedad.
      *
      * @param excepcion    error de integridad lanzado al escribir
      * @param restricciones nombres de restricción que se quieren reconocer
