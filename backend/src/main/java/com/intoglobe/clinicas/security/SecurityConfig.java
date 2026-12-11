@@ -90,7 +90,7 @@ import tools.jackson.databind.json.JsonMapper;
  * y el service se conservan intactos para ese flujo; reabrir la celda exige una prueba de que la
  * organización creada es alcanzable.</p>
  *
- * <p>{@code PACIENTE} recibe {@code 403} en las treinta y siete operaciones porque no se emiten
+ * <p>{@code PACIENTE} recibe {@code 403} en las cuarenta y tres operaciones porque no se emiten
  * tokens {@code PACIENTE} —el rol existe en el schema, para una implementación futura—: cuando se
  * emitan necesitarán sus celdas aquí. {@code RECEPCIONISTA} tiene las suyas en la tabla; lo que no
  * tiene es escritura sobre agenda, catálogo, cuentas ni organización, y esas celdas responden
@@ -129,6 +129,9 @@ public class SecurityConfig {
 
     /** Ruta base de las cuentas de usuario pedidas por id y de su reactivación. */
     private static final String RUTA_USUARIOS = "/api/v1/usuarios";
+
+    /** Ruta base de las citas pedidas por id y de sus tres verbos de ciclo de vida. */
+    private static final String RUTA_CITAS = "/api/v1/citas";
 
     /** Ruta base del onboarding público: el alta de una clínica y el catálogo de planes. */
     private static final String RUTA_ONBOARDING = "/api/v1/onboarding";
@@ -280,6 +283,21 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PUT, RUTA_USUARIOS + "/*").hasRole(ROL_ADMIN)
                         .requestMatchers(HttpMethod.DELETE, RUTA_USUARIOS + "/*").hasRole(ROL_ADMIN)
                         .requestMatchers(HttpMethod.POST, RUTA_USUARIOS + "/*/activar").hasRole(ROL_ADMIN)
+                        // Citas: los tres roles de personal operan la agenda de su tenant; la
+                        // propiedad de cada cita y el acotamiento por organización los aplica
+                        // CitaService. PACIENTE no lleva celda: la ausencia la cierra el fallback.
+                        .requestMatchers(HttpMethod.POST, RUTA_ORGANIZACIONES + "/*/citas")
+                        .hasAnyRole(ROL_ADMIN, ROL_MEDICO, ROL_RECEPCIONISTA)
+                        .requestMatchers(HttpMethod.GET, RUTA_MEDICOS + "/*/citas")
+                        .hasAnyRole(ROL_ADMIN, ROL_MEDICO, ROL_RECEPCIONISTA)
+                        .requestMatchers(HttpMethod.GET, RUTA_CITAS + "/*")
+                        .hasAnyRole(ROL_ADMIN, ROL_MEDICO, ROL_RECEPCIONISTA)
+                        .requestMatchers(HttpMethod.PATCH, RUTA_CITAS + "/*/estado")
+                        .hasAnyRole(ROL_ADMIN, ROL_MEDICO, ROL_RECEPCIONISTA)
+                        .requestMatchers(HttpMethod.POST, RUTA_CITAS + "/*/cancelar")
+                        .hasAnyRole(ROL_ADMIN, ROL_MEDICO, ROL_RECEPCIONISTA)
+                        .requestMatchers(HttpMethod.POST, RUTA_CITAS + "/*/reprogramar")
+                        .hasAnyRole(ROL_ADMIN, ROL_MEDICO, ROL_RECEPCIONISTA)
                         // Deny-by-default (ADR-013): lo no declarado queda cerrado; una ruta
                         // inexistente conserva el 401/404.
                         .anyRequest().access(new DenyByDefaultAuthorizationManager(mapeosDeHandler)))

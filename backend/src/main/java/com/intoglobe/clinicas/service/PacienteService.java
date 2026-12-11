@@ -1,12 +1,9 @@
 package com.intoglobe.clinicas.service;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -20,10 +17,10 @@ import com.intoglobe.clinicas.exception.CurpDuplicadaEnOrganizacionException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
 import com.intoglobe.clinicas.integracion.audit.AccionAuditada;
 import com.intoglobe.clinicas.integracion.audit.ActorDeLaPeticion;
+import com.intoglobe.clinicas.integracion.audit.EmisorDeAuditoria;
 import com.intoglobe.clinicas.integracion.audit.EventoDeAuditoria;
 import com.intoglobe.clinicas.integracion.audit.ObjetoAuditado;
 import com.intoglobe.clinicas.integracion.audit.RecursoAuditado;
-import com.intoglobe.clinicas.integracion.audit.RegistroDeAuditoria;
 import com.intoglobe.clinicas.mapper.PacienteMapper;
 import com.intoglobe.clinicas.model.Paciente;
 import com.intoglobe.clinicas.paginacion.CatalogoDeOrden;
@@ -59,16 +56,14 @@ import com.intoglobe.clinicas.security.TenantAccessGuard;
  *
  * <p><strong>Auditoría (ADR-014).</strong> Cada operación con éxito deja un {@link EventoDeAuditoria};
  * un {@code 403} o un {@code 404} no es un acceso concedido y no produce evento. El listado registra
- * <strong>cuántos</strong> registros devolvió, nunca cuáles. El registro es <em>fire-and-forget</em>:
- * si el puerto lanza, la operación ya hecha responde igual y queda un aviso en el log; se emite dentro
- * de la transacción y no espera al {@code commit}, porque esperar haría de la auditoría un punto de
- * fallo de la consulta clínica. Un evento de una transacción que luego no confirma se acepta en
- * ADR-014.</p>
+ * <strong>cuántos</strong> registros devolvió, nunca cuáles. El registro es <em>fire-and-forget</em> y se
+ * emite dentro de la transacción, sin esperar al {@code commit}, porque esperar haría de la auditoría un
+ * punto de fallo de la consulta clínica; un evento de una transacción que luego no confirma se acepta en
+ * ADR-014. El fallo del destino lo absorbe {@link EmisorDeAuditoria}, que es también donde vive el porqué
+ * del aviso.</p>
  */
 @Service
 public class PacienteService {
-
-    private static final Logger LOGGER = LoggerFactory.getLogger(PacienteService.class);
 
     /**
      * Campos y orden por omisión del listado (ADR-019): columnas de la propia tabla, porque ordenar por
@@ -80,14 +75,14 @@ public class PacienteService {
 
     private final PacienteRepository pacienteRepository;
     private final OrganizacionRepository organizacionRepository;
-    private final RegistroDeAuditoria registroDeAuditoria;
+    private final EmisorDeAuditoria emisor;
 
     public PacienteService(PacienteRepository pacienteRepository,
             OrganizacionRepository organizacionRepository,
-            RegistroDeAuditoria registroDeAuditoria) {
+            EmisorDeAuditoria emisor) {
         this.pacienteRepository = pacienteRepository;
         this.organizacionRepository = organizacionRepository;
-        this.registroDeAuditoria = registroDeAuditoria;
+        this.emisor = emisor;
     }
 
     /**
@@ -109,7 +104,8 @@ public class PacienteService {
                 .orElseThrow(() -> new ResourceNotFoundException("Organizacion", organizacionId));
         exigirCurpDisponible(organizacionId, request.curp(), null);
         var guardado = pacienteRepository.save(PacienteMapper.aEntidad(organizacion, request));
-        auditar(actor, AccionAuditada.ALTA_DE_PACIENTE, new ObjetoAuditado.RegistroUnico(guardado.getId()));
+        emisor.emitir(actor, AccionAuditada.ALTA_DE_PACIENTE, RecursoAuditado.PACIENTE,
+                new ObjetoAuditado.RegistroUnico(guardado.getId()));
         return PacienteMapper.aResponse(guardado);
     }
 
@@ -126,7 +122,8 @@ public class PacienteService {
     public PacienteResponse buscarPorId(UUID id, ActorDeLaPeticion actor) {
         var paciente = buscarDelTenant(id, actor.organizacionId());
         var respuesta = PacienteMapper.aResponse(paciente);
-        auditar(actor, AccionAuditada.CONSULTA_DE_PACIENTE, new ObjetoAuditado.RegistroUnico(paciente.getId()));
+        emisor.emitir(actor, AccionAuditada.CONSULTA_DE_PACIENTE, RecursoAuditado.PACIENTE,
+                new ObjetoAuditado.RegistroUnico(paciente.getId()));
         return respuesta;
     }
 
@@ -159,7 +156,7 @@ public class PacienteService {
         var respuestas = pacientes.stream()
                 .map(PacienteMapper::aResponse)
                 .toList();
-        auditar(actor, AccionAuditada.LISTADO_DE_PACIENTES,
+        emisor.emitir(actor, AccionAuditada.LISTADO_DE_PACIENTES, RecursoAuditado.PACIENTE,
                 new ObjetoAuditado.ConjuntoDeRegistros(respuestas.size()));
         return respuestas;
     }
@@ -192,7 +189,7 @@ public class PacienteService {
         var respuestas = pagina.getContent().stream()
                 .map(PacienteMapper::aResponse)
                 .toList();
-        auditar(actor, AccionAuditada.LISTADO_DE_PACIENTES,
+        emisor.emitir(actor, AccionAuditada.LISTADO_DE_PACIENTES, RecursoAuditado.PACIENTE,
                 new ObjetoAuditado.ConjuntoDeRegistros(respuestas.size()));
         return Pagina.desde(pagina, respuestas);
     }
@@ -215,7 +212,8 @@ public class PacienteService {
         exigirCurpDisponible(paciente.getOrganizacion().getId(), request.curp(), paciente);
         PacienteMapper.actualizarEntidad(paciente, request);
         var guardado = pacienteRepository.save(paciente);
-        auditar(actor, AccionAuditada.EDICION_DE_PACIENTE, new ObjetoAuditado.RegistroUnico(guardado.getId()));
+        emisor.emitir(actor, AccionAuditada.EDICION_DE_PACIENTE, RecursoAuditado.PACIENTE,
+                new ObjetoAuditado.RegistroUnico(guardado.getId()));
         return PacienteMapper.aResponse(guardado);
     }
 
@@ -231,7 +229,8 @@ public class PacienteService {
         var paciente = buscarDelTenant(id, actor.organizacionId());
         paciente.desactivar();
         pacienteRepository.save(paciente);
-        auditar(actor, AccionAuditada.BAJA_DE_PACIENTE, new ObjetoAuditado.RegistroUnico(paciente.getId()));
+        emisor.emitir(actor, AccionAuditada.BAJA_DE_PACIENTE, RecursoAuditado.PACIENTE,
+                new ObjetoAuditado.RegistroUnico(paciente.getId()));
     }
 
     /**
@@ -248,30 +247,8 @@ public class PacienteService {
         var paciente = buscarDelTenant(id, actor.organizacionId());
         paciente.activar();
         pacienteRepository.save(paciente);
-        auditar(actor, AccionAuditada.REACTIVACION_DE_PACIENTE,
+        emisor.emitir(actor, AccionAuditada.REACTIVACION_DE_PACIENTE, RecursoAuditado.PACIENTE,
                 new ObjetoAuditado.RegistroUnico(paciente.getId()));
-    }
-
-    /**
-     * <strong>Fire-and-forget.</strong> Toda excepción de ejecución del registrador —destino caído,
-     * timeout, evento no serializable— se queda aquí: la operación ya se hizo y responde igual, y queda un
-     * {@code WARN} con la acción y el recurso, datos del catálogo, más el tipo y el mensaje. Un
-     * {@link Error} de la JVM sí se propaga: enmascararlo mentiría sobre el estado del proceso.
-     *
-     * <p><strong>Por qué no la traza.</strong> El mensaje puede venir de un cliente HTTP el día que exista
-     * el adaptador de plataforma y arrastra parte del cuerpo de la petición. Basta el tipo y el mensaje: al
-     * logger se le pasan cuatro textos y nunca el {@link Throwable}, que es lo que hace que logback
-     * imprima la traza.</p>
-     */
-    private void auditar(ActorDeLaPeticion actor, AccionAuditada accion, ObjetoAuditado objeto) {
-        try {
-            registroDeAuditoria.registrar(new EventoDeAuditoria(actor, accion,
-                    RecursoAuditado.PACIENTE, objeto, Instant.now()));
-        } catch (RuntimeException excepcion) {
-            LOGGER.warn("No se pudo registrar el evento de auditoría {} sobre {} ({}): {} — la operación "
-                    + "ya se realizó y se responde igual", accion, RecursoAuditado.PACIENTE,
-                    excepcion.getClass().getSimpleName(), excepcion.getMessage());
-        }
     }
 
     /**

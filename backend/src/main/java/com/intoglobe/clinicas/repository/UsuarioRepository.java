@@ -88,4 +88,26 @@ public interface UsuarioRepository extends JpaRepository<Usuario, UUID> {
     @Query("SELECT u FROM Usuario u WHERE u.id = :id AND u.organizacion.id = :orgId")
     Optional<Usuario> buscarPorIdYOrganizacion(
             @Param("id") UUID id, @Param("orgId") UUID organizacionId);
+
+    /**
+     * Resuelve el médico al que está vinculada la cuenta autenticada de la petición.
+     *
+     * <p>El claim {@code sub} del token es el {@code auth_user_id} de la cuenta, no su clave primaria, y
+     * el vínculo con el médico vive en la columna {@code usuario.medico_id}: es un dato de la
+     * organización, no una afirmación del emisor del token, así que se lee de la base y acotado por
+     * organización. Una cuenta sin médico —o un {@code sub} que no corresponde a ninguna cuenta del
+     * tenant— devuelve vacío y el servicio falla cerrado.</p>
+     *
+     * <p>La proyección es el identificador y no la entidad: quien decide qué agenda es propia solo
+     * necesita comparar ids, y así no se inicializa el proxy del médico.</p>
+     *
+     * @param authUserId     claim {@code sub} del token: identidad de autenticación de la cuenta
+     * @param organizacionId organización dueña según el token de la petición
+     * @return el id del médico vinculado a esa cuenta, o vacío si la cuenta no existe en esa
+     *         organización o no tiene médico asociado
+     */
+    @Query("SELECT m.id FROM Usuario u JOIN u.medico m WHERE u.authUserId = :authUserId "
+            + "AND u.organizacion.id = :orgId")
+    Optional<UUID> buscarMedicoIdDeLaCuentaAutenticada(
+            @Param("authUserId") UUID authUserId, @Param("orgId") UUID organizacionId);
 }

@@ -24,7 +24,7 @@ import com.intoglobe.clinicas.dto.response.PacienteResponse;
 import com.intoglobe.clinicas.exception.CurpDuplicadaEnOrganizacionException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
 import com.intoglobe.clinicas.integracion.audit.ActorDeLaPeticion;
-import com.intoglobe.clinicas.integracion.audit.RegistroDeAuditoria;
+import com.intoglobe.clinicas.integracion.audit.EmisorDeAuditoria;
 import com.intoglobe.clinicas.model.Organizacion;
 import com.intoglobe.clinicas.model.Paciente;
 import com.intoglobe.clinicas.model.PlanTipo;
@@ -90,7 +90,7 @@ class PacienteServiceTest {
     private OrganizacionRepository organizacionRepository;
 
     @Mock
-    private RegistroDeAuditoria registroDeAuditoria;
+    private EmisorDeAuditoria emisorDeAuditoria;
 
     @InjectMocks
     private PacienteService pacienteService;

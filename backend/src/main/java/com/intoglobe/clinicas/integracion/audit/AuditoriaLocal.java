@@ -19,8 +19,9 @@ import org.slf4j.LoggerFactory;
  * </pre>
  * <p>En un listado el objeto es {@code cantidad=<n>} y la línea no lleva ningún identificador de
  * paciente: solo identificadores, nombres de acción y el instante —ni nombre, ni CURP, ni domicilio,
- * ni teléfono, ni nota, ni token—. De una línea a propósito, para que un colector la lea sin analizar
- * un bloque.</p>
+ * ni teléfono, ni nota, ni token—. Cuando una operación reemplaza a otra, el objeto son los dos
+ * identificadores: {@code registro=&lt;nueva&gt; reemplaza=&lt;original&gt;}. De una línea a propósito,
+ * para que un colector la lea sin analizar un bloque.</p>
  *
  * <p><strong>Logger dedicado</strong> —{@value #NOMBRE_DEL_LOGGER}— para enrutar, conservar o
  * silenciar los eventos sin tocar el nivel del resto de la aplicación. La contrapartida, escrita en
@@ -60,6 +61,8 @@ public final class AuditoriaLocal implements RegistroDeAuditoria {
         var objeto = switch (evento.objeto()) {
             case ObjetoAuditado.RegistroUnico unico -> "registro=" + unico.id();
             case ObjetoAuditado.ConjuntoDeRegistros conjunto -> "cantidad=" + conjunto.cantidad();
+            case ObjetoAuditado.Reemplazo reemplazo -> "registro=" + reemplazo.id()
+                    + " reemplaza=" + reemplazo.idReemplazado();
         };
         return "accion=" + evento.accion()
                 + " recurso=" + evento.recurso()

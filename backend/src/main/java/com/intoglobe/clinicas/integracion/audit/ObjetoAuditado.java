@@ -46,4 +46,22 @@ public sealed interface ObjetoAuditado {
             }
         }
     }
+
+    /**
+     * Un registro nuevo junto al que reemplaza, porque una operación que crea y otra que deja atrás se
+     * entienden juntas: sin el segundo id, la bitácora diría que se reprogramó una cita sin decir cuál.
+     *
+     * @param id            el registro que queda vivo después de la operación
+     * @param idReemplazado el registro que la operación dejó atrás
+     */
+    record Reemplazo(UUID id, UUID idReemplazado) implements ObjetoAuditado {
+
+        /**
+         * Exige los dos identificadores: un reemplazo sin original no cuenta qué sustituyó a qué.
+         */
+        public Reemplazo {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(idReemplazado, "idReemplazado");
+        }
+    }
 }
