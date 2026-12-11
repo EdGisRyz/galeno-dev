@@ -14,5 +14,10 @@ public enum RecursoAuditado {
     /**
      * Una cita enlaza paciente, médico y consultorio: el evento nombra la cita y su id, nunca a las partes.
      */
-    CITA
+    CITA,
+
+    /**
+     * El expediente: el evento nombra la nota por su id, porque su contenido es el dato clínico que no se registra.
+     */
+    NOTA_DE_CONSULTA
 }

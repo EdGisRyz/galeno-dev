@@ -75,10 +75,10 @@ import com.intoglobe.clinicas.security.TenantAccessGuard;
  * de las dos fuentes es 403, y como el vínculo es un dato de la clínica, corregirlo surte efecto sin esperar
  * a que caduque un token.</p>
  *
- * <p><strong>Auditoría (ADR-014).</strong> Cada operación con éxito deja un evento con el actor del token
- * y el id de la cita, salvo la reprogramación, que deja los dos: la nueva y la que reemplaza. La fila guarda
- * solo la categoría de quien cancela, así que el usuario concreto vive aquí; un rechazo no emite y el fallo
- * del destino lo absorbe {@link EmisorDeAuditoria}.</p>
+ * <p><strong>Auditoría (ADR-014).</strong> Cada operación con éxito deja un evento con el actor del token y
+ * el id de la cita, salvo el listado, que deja el conteo de lo expuesto, y la reprogramación, que deja los
+ * dos: la nueva y la que reemplaza. La fila guarda solo la categoría de quien cancela, así que el usuario
+ * concreto vive aquí; un rechazo no emite y el fallo del destino lo absorbe {@link EmisorDeAuditoria}.</p>
  *
  * <p><strong>La franja se interpreta en la zona de la clínica.</strong> El instante se guarda tal cual,
  * pero los bloques están en hora local: compararlos en UTC rechazaría una cita de las 09:00 como de las
@@ -169,6 +169,7 @@ public class CitaService {
     public CitaResponse buscarPorId(UUID id, AuthenticatedUser actor) {
         var cita = buscarDelTenant(id, actor.tenantId());
         exigirAgendaPropia(actor, cita.getMedico().getId());
+        auditar(actor, AccionAuditada.CONSULTA_DE_CITA, new ObjetoAuditado.RegistroUnico(cita.getId()));
         return CitaMapper.aResponse(cita);
     }
 
@@ -179,9 +180,13 @@ public class CitaService {
         exigirRangoDeLaAgenda(desde, hasta);
         var medico = medicoDelTenant(medicoId, actor.tenantId());
         exigirAgendaPropia(actor, medico.getId());
-        return citaRepository.listarPorMedicoYRango(medicoId, actor.tenantId(), desde, hasta).stream()
+        var agenda = citaRepository.listarPorMedicoYRango(medicoId, actor.tenantId(), desde, hasta)
+                .stream()
                 .map(CitaMapper::aResponse)
                 .toList();
+        auditar(actor, AccionAuditada.LISTADO_DE_CITAS,
+                new ObjetoAuditado.ConjuntoDeRegistros(agenda.size()));
+        return agenda;
     }
 
     /**

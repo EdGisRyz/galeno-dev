@@ -46,5 +46,50 @@ public enum AccionAuditada {
     /**
      * Se audita la cita nueva; que reemplace a otra lo registra su {@code cita_origen_id}, no el evento.
      */
-    REPROGRAMACION_DE_CITA
+    REPROGRAMACION_DE_CITA,
+
+    /**
+     * La consulta por id se audita aparte del listado: abre el registro de una atención concreta.
+     */
+    CONSULTA_DE_CITA,
+
+    /**
+     * Una agenda es un acceso masivo, así que se audita por su tamaño y nunca por los id que expuso.
+     */
+    LISTADO_DE_CITAS,
+
+    /**
+     * Documenta una atención que ocurrió; sin este evento, escribir el expediente no dejaría rastro.
+     */
+    ALTA_DE_NOTA_DE_CONSULTA,
+
+    /**
+     * El borrador se edita antes de firmarlo, y esa escritura también accede al expediente.
+     */
+    EDICION_DE_NOTA_DE_CONSULTA,
+
+    /**
+     * Cerrar sella el registro clínico: es el acto que lo vuelve inmutable.
+     */
+    CIERRE_DE_NOTA_DE_CONSULTA,
+
+    /**
+     * La corrección es una fila nueva firmada por otro médico, y el evento deja constancia de quién la firmó.
+     */
+    CORRECCION_DE_NOTA_DE_CONSULTA,
+
+    /**
+     * La lectura por id abre una nota concreta del expediente de un paciente.
+     */
+    CONSULTA_DE_NOTA_DE_CONSULTA,
+
+    /**
+     * El conjunto de notas de una atención: se identifica por la cita, no por las notas que devolvió.
+     */
+    LISTADO_DE_NOTAS_DE_CITA,
+
+    /**
+     * La lectura del expediente completo es masiva: se audita por su tamaño y nunca por los id.
+     */
+    LISTADO_DE_NOTAS_DE_PACIENTE
 }
