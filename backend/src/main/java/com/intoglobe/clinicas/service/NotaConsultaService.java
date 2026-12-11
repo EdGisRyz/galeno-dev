@@ -18,6 +18,11 @@ import com.intoglobe.clinicas.exception.NotaCerradaException;
 import com.intoglobe.clinicas.exception.NotaNoCerradaException;
 import com.intoglobe.clinicas.exception.RangoDeAgendaInvalidoException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
+import com.intoglobe.clinicas.integracion.audit.AccionAuditada;
+import com.intoglobe.clinicas.integracion.audit.ActorDeLaPeticion;
+import com.intoglobe.clinicas.integracion.audit.EmisorDeAuditoria;
+import com.intoglobe.clinicas.integracion.audit.ObjetoAuditado;
+import com.intoglobe.clinicas.integracion.audit.RecursoAuditado;
 import com.intoglobe.clinicas.mapper.NotaConsultaMapper;
 import com.intoglobe.clinicas.model.Cita;
 import com.intoglobe.clinicas.model.EstadoCita;
@@ -58,6 +63,10 @@ import com.intoglobe.clinicas.security.MedicoDelActor;
  *
  * <p><strong>El servicio devuelve el DTO</strong> y no la entidad: la traducción vive en
  * {@link NotaConsultaMapper}, que solo lee identificadores de las asociaciones y nunca las inicializa.</p>
+ *
+ * <p><strong>Auditoría (ADR-014).</strong> Las siete operaciones dejan un evento con el actor del token: las
+ * cinco de escritura y la consulta por id, por el id de la nota; el listado por cita, por el de la cita; y el
+ * listado por paciente, por su conteo. Ninguno lleva contenido clínico y un rechazo no emite.</p>
  */
 @Service
 public class NotaConsultaService {
@@ -82,15 +91,18 @@ public class NotaConsultaService {
     private final PacienteRepository pacienteRepository;
     private final UsuarioRepository usuarioRepository;
     private final MedicoDelActor medicoDelActor;
+    private final EmisorDeAuditoria emisor;
 
     public NotaConsultaService(NotaConsultaRepository notaConsultaRepository,
             CitaRepository citaRepository, PacienteRepository pacienteRepository,
-            UsuarioRepository usuarioRepository, MedicoDelActor medicoDelActor) {
+            UsuarioRepository usuarioRepository, MedicoDelActor medicoDelActor,
+            EmisorDeAuditoria emisor) {
         this.notaConsultaRepository = notaConsultaRepository;
         this.citaRepository = citaRepository;
         this.pacienteRepository = pacienteRepository;
         this.usuarioRepository = usuarioRepository;
         this.medicoDelActor = medicoDelActor;
+        this.emisor = emisor;
     }
 
     /**
@@ -99,7 +111,10 @@ public class NotaConsultaService {
      */
     @Transactional(readOnly = true)
     public NotaConsultaResponse buscarPorId(UUID id, AuthenticatedUser actor) {
-        return NotaConsultaMapper.aResponse(notaDelTenant(id, actor.tenantId()));
+        var nota = notaDelTenant(id, actor.tenantId());
+        auditar(actor, AccionAuditada.CONSULTA_DE_NOTA_DE_CONSULTA,
+                new ObjetoAuditado.RegistroUnico(nota.getId()));
+        return NotaConsultaMapper.aResponse(nota);
     }
 
     /**
@@ -109,9 +124,12 @@ public class NotaConsultaService {
     @Transactional(readOnly = true)
     public List<NotaConsultaResponse> listarPorCita(UUID citaId, AuthenticatedUser actor) {
         var cita = citaDelTenant(citaId, actor.tenantId());
-        return notaConsultaRepository.listarPorCita(cita.getId(), actor.tenantId()).stream()
+        var notas = notaConsultaRepository.listarPorCita(cita.getId(), actor.tenantId()).stream()
                 .map(NotaConsultaMapper::aResponse)
                 .toList();
+        auditar(actor, AccionAuditada.LISTADO_DE_NOTAS_DE_CITA,
+                new ObjetoAuditado.RegistroUnico(cita.getId()));
+        return notas;
     }
 
     /**
@@ -125,10 +143,13 @@ public class NotaConsultaService {
         exigirRangoDelExpediente(desde, hasta);
         var paciente = pacienteRepository.buscarPorIdYOrganizacion(pacienteId, actor.tenantId())
                 .orElseThrow(() -> new ResourceNotFoundException("Paciente", pacienteId));
-        return notaConsultaRepository
+        var expediente = notaConsultaRepository
                 .listarPorPaciente(paciente.getId(), actor.tenantId(), desde, hasta).stream()
                 .map(NotaConsultaMapper::aResponse)
                 .toList();
+        auditar(actor, AccionAuditada.LISTADO_DE_NOTAS_DE_PACIENTE,
+                new ObjetoAuditado.ConjuntoDeRegistros(expediente.size()));
+        return expediente;
     }
 
     /**
@@ -145,6 +166,8 @@ public class NotaConsultaService {
         exigirCitaAtendida(cita);
         var guardada = notaConsultaRepository.saveAndFlush(
                 NotaConsultaMapper.aEntidad(cita, cuentaDelActor(actor), request));
+        auditar(actor, AccionAuditada.ALTA_DE_NOTA_DE_CONSULTA,
+                new ObjetoAuditado.RegistroUnico(guardada.getId()));
         return NotaConsultaMapper.aResponse(guardada);
     }
 
@@ -162,20 +185,30 @@ public class NotaConsultaService {
             throw NotaCerradaException.alEditar();
         }
         NotaConsultaMapper.actualizarContenido(nota, request);
-        return NotaConsultaMapper.aResponse(notaConsultaRepository.save(nota));
+        var guardada = notaConsultaRepository.save(nota);
+        auditar(actor, AccionAuditada.EDICION_DE_NOTA_DE_CONSULTA,
+                new ObjetoAuditado.RegistroUnico(guardada.getId()));
+        return NotaConsultaMapper.aResponse(guardada);
     }
 
     /**
      * Cerrar dos veces devuelve el mismo estado: la marca se escribe una sola vez porque sobre esa fecha se
-     * cuenta la retención del expediente y moverla correría el plazo.
+     * cuenta la retención del expediente y moverla correría el plazo. Por la misma razón el evento se emite
+     * solo cuando el cierre ocurrió, y no en el reintento idempotente.
      */
     @Transactional
     public NotaConsultaResponse cerrar(UUID id, AuthenticatedUser actor) {
         exigirQueElRolEscriba(actor);
         var nota = notaDelTenant(id, actor.tenantId());
         exigirPropiedadDeLaNota(actor, nota);
+        var yaEstabaCerrada = nota.getCerradaEn() != null;
         nota.cerrar(OffsetDateTime.now());
-        return NotaConsultaMapper.aResponse(notaConsultaRepository.save(nota));
+        var guardada = notaConsultaRepository.save(nota);
+        if (!yaEstabaCerrada) {
+            auditar(actor, AccionAuditada.CIERRE_DE_NOTA_DE_CONSULTA,
+                    new ObjetoAuditado.RegistroUnico(guardada.getId()));
+        }
+        return NotaConsultaMapper.aResponse(guardada);
     }
 
     /**
@@ -192,7 +225,18 @@ public class NotaConsultaService {
         exigirQueSeCorrijaUnOriginalCerrado(original);
         var guardada = notaConsultaRepository.saveAndFlush(
                 NotaConsultaMapper.aCorreccion(cuentaDelActor(actor), original, request));
+        auditar(actor, AccionAuditada.CORRECCION_DE_NOTA_DE_CONSULTA,
+                new ObjetoAuditado.RegistroUnico(guardada.getId()));
         return NotaConsultaMapper.aResponse(guardada);
+    }
+
+    /**
+     * El principal HTTP se convierte aquí y no en {@code integracion.audit}: esa frontera de salida no conoce
+     * la seguridad, y hacerla depender de ella cambiaría una decisión de arquitectura, no un detalle.
+     */
+    private void auditar(AuthenticatedUser actor, AccionAuditada accion, ObjetoAuditado objeto) {
+        emisor.emitir(new ActorDeLaPeticion(actor.id(), actor.tenantId()), accion,
+                RecursoAuditado.NOTA_DE_CONSULTA, objeto);
     }
 
     /** El expediente es dato clínico: la matriz de seguridad repite la celda y esta guarda es la que sobrevive. */

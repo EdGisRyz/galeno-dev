@@ -26,6 +26,7 @@ import com.intoglobe.clinicas.exception.NotaCerradaException;
 import com.intoglobe.clinicas.exception.NotaNoCerradaException;
 import com.intoglobe.clinicas.exception.RangoDeAgendaInvalidoException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
+import com.intoglobe.clinicas.integracion.audit.EmisorDeAuditoria;
 import com.intoglobe.clinicas.model.CanceladaPor;
 import com.intoglobe.clinicas.model.Cita;
 import com.intoglobe.clinicas.model.Consultorio;
@@ -129,12 +130,17 @@ class NotaConsultaServiceTest {
     @Mock
     private UsuarioRepository usuarioRepository;
 
+    /** La auditoría se prueba en {@code AuditoriaDeExpedienteTest}; aquí solo se satisface la dependencia. */
+    @Mock
+    private EmisorDeAuditoria emisorDeAuditoria;
+
     private NotaConsultaService notaConsultaService;
 
     @BeforeEach
     void construirElServicio() {
         notaConsultaService = new NotaConsultaService(notaConsultaRepository, citaRepository,
-                pacienteRepository, usuarioRepository, new MedicoDelActor(usuarioRepository));
+                pacienteRepository, usuarioRepository, new MedicoDelActor(usuarioRepository),
+                emisorDeAuditoria);
     }
 
     // ─────────────────────────────────────────
@@ -804,7 +810,14 @@ class NotaConsultaServiceTest {
     /** Alta y corrección insertan, y el flush es lo que deja la fila con su identidad. */
     private void alojarElAlta() {
         when(notaConsultaRepository.saveAndFlush(any(NotaConsulta.class)))
-                .thenAnswer(invocacion -> invocacion.getArgument(0));
+                .thenAnswer(invocacion -> persistidaCon(invocacion.getArgument(0)));
+    }
+
+    /** Simula la identidad que asigna Hibernate al persistir: sin id, el evento no tendría registro que citar. */
+    private static NotaConsulta persistidaCon(NotaConsulta nota) {
+        var espia = spy(nota);
+        lenient().doReturn(NOTA_ID).when(espia).getId();
+        return espia;
     }
 
     private void alojarLaEdicion() {
