@@ -69,6 +69,14 @@ public class NotaConsultaService {
     private static final String MENSAJE_SOLO_EL_MEDICO_ESCRIBE =
             "Solo el médico de la cita escribe el contenido clínico del expediente";
 
+    /**
+     * Una cuenta sin provisionar en la organización no escribe el expediente, y el motivo queda para el
+     * registro: el {@code sub} del token no es el id de ninguna fila de {@code usuario}, así que publicarlo
+     * como recurso inexistente nombraría algo que nadie pidió.
+     */
+    private static final String MENSAJE_CUENTA_SIN_PROVISIONAR =
+            "La cuenta del token no está provisionada en esta organización";
+
     private final NotaConsultaRepository notaConsultaRepository;
     private final CitaRepository citaRepository;
     private final PacienteRepository pacienteRepository;
@@ -233,10 +241,15 @@ public class NotaConsultaService {
         }
     }
 
-    /** Quien firma es la cuenta del token: el autor de una nota no llega nunca en el cuerpo. */
+    /**
+     * Quien firma es la cuenta del token: el autor de una nota no llega nunca en el cuerpo. El {@code sub} se
+     * resuelve por {@code auth_user_id} y no por clave primaria —la misma regla que aplica {@link MedicoDelActor}—,
+     * y una cuenta sin provisionar es un rechazo de permiso: un 404 nombraría como recurso un identificador que
+     * nadie pidió y que no es el id de ninguna fila de {@code usuario}.
+     */
     private Usuario cuentaDelActor(AuthenticatedUser actor) {
-        return usuarioRepository.buscarPorIdYOrganizacion(actor.id(), actor.tenantId())
-                .orElseThrow(() -> new ResourceNotFoundException("Usuario", actor.id()));
+        return usuarioRepository.buscarPorAuthUserIdYOrganizacion(actor.id(), actor.tenantId())
+                .orElseThrow(() -> new AccessDeniedException(MENSAJE_CUENTA_SIN_PROVISIONAR));
     }
 
     /** Un id de otra organización y uno inexistente producen el mismo 404; el acotamiento viaja en el WHERE. */

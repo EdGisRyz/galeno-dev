@@ -87,6 +87,13 @@ class NotaConsultaServiceTest {
     /** Cuenta que firmó la original: puede no ser la que firma la corrección. */
     private static final UUID AUTOR_ID = UUID.fromString("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
 
+    /**
+     * Clave de la fila de la cuenta que firma. Es distinta del claim {@code sub} ({@link #USUARIO_ID}) a
+     * propósito: el {@code sub} es el {@code auth_user_id}, así que simular la cuenta con el sub como clave
+     * primaria reproduciría el defecto en lugar de detectarlo.
+     */
+    private static final UUID CUENTA_ID = UUID.fromString("55555555-5555-4555-8555-555555555555");
+
     private static final OffsetDateTime FECHA_DE_LA_CITA =
             OffsetDateTime.of(2027, 3, 1, 9, 0, 0, 0, ZoneOffset.UTC);
 
@@ -260,7 +267,7 @@ class NotaConsultaServiceTest {
         assertThat(creada.pacienteId()).isEqualTo(PACIENTE_ID);
         assertThat(creada.autorId())
                 .as("el autor sale del token y nunca del cuerpo de la petición")
-                .isEqualTo(USUARIO_ID);
+                .isEqualTo(CUENTA_ID);
         assertThat(creada.contenido()).isEqualTo(CONTENIDO);
         assertThat(creada.cerradaEn())
                 .as("toda nota nace borrador: el cierre lo pide su propio verbo")
@@ -268,7 +275,7 @@ class NotaConsultaServiceTest {
         assertThat(creada.correccionDe())
                 .as("una original no corrige a nadie")
                 .isNull();
-        verify(usuarioRepository).buscarPorIdYOrganizacion(USUARIO_ID, ORGANIZACION_ID);
+        verify(usuarioRepository).buscarPorAuthUserIdYOrganizacion(USUARIO_ID, ORGANIZACION_ID);
         verify(notaConsultaRepository).saveAndFlush(any(NotaConsulta.class));
     }
 
@@ -512,8 +519,13 @@ class NotaConsultaServiceTest {
                 .as("firma quien atiende hoy la cita, aunque no sea el autor del original")
                 .isSameAs(escenario.cuentaDelToken());
         assertThat(escenario.cuentaDelToken().getId())
-                .as("el autor del original es otra cuenta: no se exige autoría")
+                .as("la cuenta que firma tiene clave propia —el sub no es el id de la fila— y no es el autor")
+                .isEqualTo(CUENTA_ID)
+                .isNotEqualTo(USUARIO_ID)
                 .isNotEqualTo(AUTOR_ID);
+        assertThat(escenario.cuentaDelToken().getAuthUserId())
+                .as("lo que el token afirma del actor es su auth_user_id, no su clave primaria")
+                .isEqualTo(USUARIO_ID);
         assertThat(guardada.getContenido()).isEqualTo(CORRECCION);
         assertThat(guardada.getCerradaEn())
                 .as("la corrección nace borrador y se cierra por su propio verbo")
@@ -528,7 +540,9 @@ class NotaConsultaServiceTest {
         assertThat(nueva.citaId())
                 .as("la cita de la corrección se lee de su original")
                 .isEqualTo(CITA_ID);
-        assertThat(nueva.autorId()).isEqualTo(USUARIO_ID);
+        assertThat(nueva.autorId())
+                .as("el autor que viaja al cliente es la cuenta del token, no su sub")
+                .isEqualTo(CUENTA_ID);
         verify(notaConsultaRepository, never()).save(any(NotaConsulta.class));
         verify(notaConsultaRepository).saveAndFlush(any(NotaConsulta.class));
     }
@@ -622,6 +636,34 @@ class NotaConsultaServiceTest {
     }
 
     @Test
+    @DisplayName("una cuenta sin provisionar en la organización no escribe el expediente: 403 y no un 404")
+    void laCuentaSinProvisionarNoEscribeElExpediente() {
+        var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
+        var original = notaCerrada(NOTA_ID, escenario, CONTENIDO);
+        alojarLaCita(escenario.cita());
+        alojarLaNota(NOTA_ID, original);
+        alojarElVinculoDelMedico();
+        when(usuarioRepository.buscarPorAuthUserIdYOrganizacion(USUARIO_ID, ORGANIZACION_ID))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
+                new NotaConsultaRequest(CONTENIDO)))
+                .as("el sub no es el id de ninguna fila de usuario: un 404 nombraría un recurso que "
+                        + "nadie pidió, y el 403 de la plataforma sí dice lo que pasa")
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessageContaining("provisionada")
+                .hasMessageNotContaining(USUARIO_ID.toString());
+        assertThatThrownBy(() -> notaConsultaService.corregir(NOTA_ID, actor(),
+                new CorreccionDeNotaRequest(CORRECCION)))
+                .as("la corrección también la firma la cuenta del token")
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessageContaining("provisionada")
+                .hasMessageNotContaining(USUARIO_ID.toString());
+        afirmarQueNoGuardo();
+        verify(usuarioRepository, never()).buscarPorIdYOrganizacion(any(), any());
+    }
+
+    @Test
     @DisplayName("un rechazo no escribe ni deja a medio escribir el registro")
     void unRechazoNoEscribeNiMutaElRegistro() {
         var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
@@ -684,13 +726,14 @@ class NotaConsultaServiceTest {
             case REAGENDADA -> cita.marcarReagendada();
         }
         return new Escenario(cita, paciente,
-                usuario(organizacion, medico, USUARIO_ID, "medica@prueba.test"),
-                usuario(organizacion, medico, AUTOR_ID, "autora@prueba.test"));
+                usuario(organizacion, medico, CUENTA_ID, USUARIO_ID, "medica@prueba.test"),
+                usuario(organizacion, medico, AUTOR_ID, UUID.randomUUID(), "autora@prueba.test"));
     }
 
-    private static Usuario usuario(Organizacion organizacion, Medico medico, UUID id, String email) {
+    private static Usuario usuario(Organizacion organizacion, Medico medico, UUID id, UUID authUserId,
+            String email) {
         var cuenta = spy(new Usuario(organizacion, medico, "Dra. de pruebas", null, email,
-                RolUsuario.MEDICO, UUID.randomUUID()));
+                RolUsuario.MEDICO, authUserId));
         lenient().doReturn(id).when(cuenta).getId();
         return cuenta;
     }
@@ -752,8 +795,9 @@ class NotaConsultaServiceTest {
                 .thenReturn(Optional.of(MEDICO_ID));
     }
 
+    /** El servicio resuelve la cuenta por el {@code sub} del token contra {@code auth_user_id}. */
     private void alojarLaCuentaDelToken(Usuario cuenta) {
-        when(usuarioRepository.buscarPorIdYOrganizacion(USUARIO_ID, ORGANIZACION_ID))
+        when(usuarioRepository.buscarPorAuthUserIdYOrganizacion(USUARIO_ID, ORGANIZACION_ID))
                 .thenReturn(Optional.of(cuenta));
     }
 
