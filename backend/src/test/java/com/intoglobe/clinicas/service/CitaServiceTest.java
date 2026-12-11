@@ -23,6 +23,7 @@ import org.springframework.security.access.AccessDeniedException;
 import com.intoglobe.clinicas.dto.response.CitaResponse;
 import com.intoglobe.clinicas.exception.AgendaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.CancelacionPorCambioDeEstadoException;
+import com.intoglobe.clinicas.exception.CitaAtendidaEnElFuturoException;
 import com.intoglobe.clinicas.exception.CitaEnElPasadoException;
 import com.intoglobe.clinicas.exception.CitaFueraDeHorarioException;
 import com.intoglobe.clinicas.exception.OperacionDeCitaNoPermitidaParaElRolException;
@@ -128,6 +129,20 @@ class CitaServiceTest {
     private static final OffsetDateTime FUTURA = LocalDate.now(ZONA_DE_LA_CLINICA_ID).plusDays(7)
             .atTime(10, 0).atZone(ZONA_DE_LA_CLINICA_ID).toOffsetDateTime();
     private static final OffsetDateTime PASADA = FUTURA.minusYears(1);
+
+    /**
+     * Instantes derivados del ahora para la regla que compara el inicio con el momento de marcar: fijarlos en
+     * el calendario dejaría la prueba a merced de la fecha en que se ejecute. El margen es de minutos para
+     * que la corrida no caiga del lado contrario.
+     */
+    private static OffsetDateTime yaEmpezo() {
+        return OffsetDateTime.now(ZONA_DE_LA_CLINICA_ID).minusMinutes(30);
+    }
+
+    /** La otra cara del mismo margen: un inicio que todavía no llegó pero es de hoy. */
+    private static OffsetDateTime porEmpezar() {
+        return OffsetDateTime.now(ZONA_DE_LA_CLINICA_ID).plusMinutes(30);
+    }
 
     /** Día de la convención del esquema, {@code 0=Domingo … 6=Sábado}, del día local de la clínica. */
     private static final short DIA = (short) (FUTURA.toLocalDate().getDayOfWeek().getValue() % 7);
@@ -425,6 +440,85 @@ class CitaServiceTest {
             assertThat(escenario.cita().getEstado()).isEqualTo(terminal);
         }
         afirmarQueNoGuardo();
+    }
+
+    @Test
+    @DisplayName("una cita de ayer se marca atendida hoy sin reabrir las reglas del agendamiento")
+    void cambiarEstado_marcaAtendidaUnaCitaDeAyerSinReabrirElAgendamiento() {
+        var escenario = escenarioEn(EstadoCita.CONFIRMADA, PASADA);
+        alojarLaCita(escenario);
+        when(citaRepository.save(any(Cita.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
+
+        var actualizada = citaService.cambiarEstado(CITA_ID, actor("RECEPCIONISTA"),
+                EstadoCita.ATENDIDA);
+
+        assertThat(actualizada.estado()).isEqualTo(EstadoCita.ATENDIDA);
+        assertThat(actualizada.fechaHora().toInstant())
+                .as("cerrar la atención no mueve el instante agendado")
+                .isEqualTo(PASADA.toInstant());
+        verifyNoInteractions(horarioMedicoRepository);
+        verify(citaRepository, never()).contarCitasVivasSolapadas(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("una cita de hoy que ya empezó se marca atendida")
+    void cambiarEstado_marcaAtendidaUnaCitaDeHoyQueYaEmpezo() {
+        var escenario = escenarioEn(EstadoCita.CONFIRMADA, yaEmpezo());
+        alojarLaCita(escenario);
+        when(citaRepository.save(any(Cita.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
+
+        assertThat(citaService.cambiarEstado(CITA_ID, actor("RECEPCIONISTA"), EstadoCita.ATENDIDA)
+                .estado()).isEqualTo(EstadoCita.ATENDIDA);
+    }
+
+    @Test
+    @DisplayName("una cita de hoy cuya hora todavía no llegó no se marca atendida: 409 y la fila no cambia")
+    void cambiarEstado_rechazaAtendidaDeUnaCitaDeHoyQueTodaviaNoEmpieza() {
+        var escenario = escenarioEn(EstadoCita.CONFIRMADA, porEmpezar());
+        alojarLaCita(escenario);
+
+        assertThatThrownBy(() -> citaService.cambiarEstado(CITA_ID, actor("RECEPCIONISTA"),
+                EstadoCita.ATENDIDA))
+                .as("la comparación es contra el instante de inicio, no contra el día")
+                .isInstanceOf(CitaAtendidaEnElFuturoException.class)
+                .hasMessageContaining("todavía no ha empezado")
+                .hasMessageNotContaining(escenario.paciente().getNombre())
+                .hasMessageNotContaining(MOTIVO);
+        assertThat(escenario.cita().getEstado())
+                .as("un rechazo no puede dejar la cita marcada como atendida")
+                .isEqualTo(EstadoCita.CONFIRMADA);
+        afirmarQueNoGuardo();
+    }
+
+    @Test
+    @DisplayName("una cita de mañana no se marca atendida")
+    void cambiarEstado_rechazaAtendidaDeUnaCitaDeManana() {
+        var escenario = escenario(EstadoCita.CONFIRMADA);
+        alojarLaCita(escenario);
+
+        assertThatThrownBy(() -> citaService.cambiarEstado(CITA_ID, actor("ADMIN"),
+                EstadoCita.ATENDIDA))
+                .isInstanceOf(CitaAtendidaEnElFuturoException.class);
+        assertThat(escenario.cita().getEstado()).isEqualTo(EstadoCita.CONFIRMADA);
+        afirmarQueNoGuardo();
+    }
+
+    @Test
+    @DisplayName("NO_ASISTIO y la cancelación siguen disponibles en una cita que no ha llegado")
+    void cambiarEstado_permiteNoAsistioYCancelarUnaCitaFutura() {
+        var noAsistio = escenario(EstadoCita.CONFIRMADA);
+        alojarLaCita(noAsistio);
+        when(citaRepository.save(any(Cita.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
+
+        assertThat(citaService.cambiarEstado(CITA_ID, actor("RECEPCIONISTA"), EstadoCita.NO_ASISTIO)
+                .estado())
+                .as("no presentarse decide algo de una cita que puede no haber empezado")
+                .isEqualTo(EstadoCita.NO_ASISTIO);
+
+        var cancelada = escenario(EstadoCita.CONFIRMADA);
+        alojarLaCita(cancelada);
+        assertThat(citaService.cancelar(CITA_ID, actor("RECEPCIONISTA"), MOTIVO_CANCELACION).estado())
+                .isEqualTo(EstadoCita.CANCELADA);
     }
 
     // ─────────────────────────────────────────
@@ -971,7 +1065,7 @@ class CitaServiceTest {
     @Test
     @DisplayName("el médico registra la atención: marca su cita como ATENDIDA y como NO_ASISTIO")
     void cambiarEstado_permiteAlMedicoRegistrarLaAtencion() {
-        var confirmada = escenario(EstadoCita.CONFIRMADA);
+        var confirmada = escenarioEn(EstadoCita.CONFIRMADA, yaEmpezo());
         alojarLaCita(confirmada);
         alojarElVinculoDelMedico();
         when(citaRepository.save(any(Cita.class)))
@@ -1125,12 +1219,21 @@ class CitaServiceTest {
 
     private Escenario escenario(EstadoCita estado, boolean pacienteActivo, boolean medicoActivo,
             boolean consultorioActivo) {
+        return escenarioEn(estado, FUTURA, pacienteActivo, medicoActivo, consultorioActivo);
+    }
+
+    private Escenario escenarioEn(EstadoCita estado, OffsetDateTime fechaHora) {
+        return escenarioEn(estado, fechaHora, true, true, true);
+    }
+
+    private Escenario escenarioEn(EstadoCita estado, OffsetDateTime fechaHora, boolean pacienteActivo,
+            boolean medicoActivo, boolean consultorioActivo) {
         var organizacion = organizacion(ORGANIZACION_ID);
         var paciente = paciente(organizacion, pacienteActivo);
         var consultorio = consultorio(organizacion, CONSULTORIO_ID, consultorioActivo);
         var medico = medico(organizacion, consultorio, medicoActivo);
         return new Escenario(organizacion, paciente, medico, consultorio,
-                citaEn(estado, organizacion, paciente, medico, consultorio, FUTURA));
+                citaEn(estado, organizacion, paciente, medico, consultorio, fechaHora));
     }
 
     private static Organizacion organizacion(UUID id) {

@@ -19,7 +19,7 @@ import org.springframework.core.env.Environment;
  * real eso dejaría la trazabilidad donde nadie la recoge (ADR-014).</p>
  *
  * <p><strong>Qué exigirá el contrato real</strong>, lo único confirmado hoy por
- * {@code INTEGRACION-STAGING-vitalix.md}: la URL base es {@code audit.service.url} <em>sin</em>
+ * el documento de integración de la plataforma: la URL base es {@code audit.service.url} <em>sin</em>
  * {@code /api/v1}, porque el prefijo de versión es parte del endpoint que falta; la autenticación
  * viaja en {@code X-Api-Key} con la clave de {@code configuracion_tenant.audit_api_key}, que no se
  * registra en claro ni va en un mensaje de error; el envío es <em>fire-and-forget</em> con un tiempo de

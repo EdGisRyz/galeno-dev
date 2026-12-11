@@ -48,7 +48,7 @@ falsas y agotar los nombres disponibles en una tarde. Desde este cambio, no:
   normalizada**, como la normaliza el contenedor: `%61`, `%2D`, `;x=1`, `%3Bx=1`, una barra final o una
   query string consumen cupo igual que la ruta canónica. La primera versión de este cambio comparaba la
   ruta tal como llega (codificada) y cinco variantes crearon cinco organizaciones con el cupo agotado;
-  el caso está en la verificación manual (§4.7) para que nadie tenga que descubrirlo otra vez.
+  el caso está en la verificación manual de este documento, para que nadie tenga que descubrirlo otra vez.
 - **La memoria del limitador tiene techo.** Como mucho se rastrean `maximo-de-ips` IP a la vez (10 000
   por omisión): al llegar, se descarta la entrada menos usada. Un diluvio de IP distintas no puede
   hacer crecer la memoria hasta tumbar el proceso.
@@ -70,7 +70,7 @@ que `correoAdmin` exista ni que su dueño haya pedido el alta. Las consecuencias
 - El correo de otra persona se puede usar para reservar el nombre de una clínica. La unicidad de
   `usuario.email` es global, así que el dueño real del correo no puede registrarse después.
 
-Mientras eso no exista, lo que topa el daño es la cuota global de altas (§1): 100 clínicas nuevas por
+Mientras eso no exista, lo que topa el daño es la cuota global de altas descrita al principio de este documento: 100 clínicas nuevas por
 día como máximo, en lugar de las que un script alcance. No impide que entren filas falsas; impide que
 entren sin freno. Y no distingue una clínica real de una falsa, porque sin verificación de correo no hay
 nada que las distinga.
@@ -89,7 +89,7 @@ crítico del alta. No se implementa aquí.
 
 ### 2.3 Límite global entre instancias
 
-El estado del límite vive en el proceso (ver §5.1). Con varias réplicas, el cupo efectivo es el
+El estado del límite vive en el proceso (ver los límites conocidos, más abajo). Con varias réplicas, el cupo efectivo es el
 configurado multiplicado por el número de réplicas.
 
 ## 3. Por qué la verificación de correo está bloqueada
@@ -100,7 +100,7 @@ Enviar el correo es trabajo del servicio de notificaciones de la plataforma
 - `services/notifications/docs/INTEGRACION.md`, que es donde el propio equipo lo ubica, no está en el
   repositorio ni lo entregó la plataforma.
 - Lo único documentado de notif es que su envío es *fire-and-forget* y que un fallo suyo **no** bloquea
-  la respuesta (`INTEGRACION-STAGING-vitalix.md` §5). Eso sirve para la auditoría, no para la
+  la respuesta (las reglas de la plataforma). Eso sirve para la auditoría, no para la
   verificación: aquí el fallo del envío **sí** tiene que cambiar el desenlace del alta, porque si el
   correo no sale, la clínica queda activa sin que nadie haya demostrado nada.
 
@@ -250,7 +250,7 @@ compartido y una clínica legítima puede recibir `429` si su vecino de red abus
 Y al revés: quien tenga muchas IP disponibles ya no obtiene altas ilimitadas —lo topa la cuota global—,
 pero **sí puede consumir la cuota global del día** y dejar el registro cerrado hasta mañana. Ese es hoy
 el hueco real, y no lo cierra un límite de tasa: lo cierra encarecer el intento individual, es decir un
-captcha (§2.2).
+captcha (ver lo que falta, más arriba).
 
 ### 5.4 La cuota global topa también al cliente legítimo
 
@@ -268,7 +268,7 @@ una lista de correos desechables: sería otro almacén con datos personales y ot
 
 ## 6. Qué se descarta
 
-- **Inventar el envío de correo.** Falta el contrato de notifications; se declara aquí (§3).
+- **Inventar el envío de correo.** Falta el contrato de notifications; queda declarado en el apartado de lo que falta, más arriba.
 - **Guardar las IPs en la base para «tener historial».** Es un dato personal, no hace falta para
   limitar y multiplicaría el coste de una ruta pública. El límite se resuelve en memoria y el rastro
   queda en el log de una línea por rechazo.

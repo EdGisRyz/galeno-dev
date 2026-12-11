@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.intoglobe.clinicas.dto.response.CitaResponse;
 import com.intoglobe.clinicas.exception.AgendaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.CancelacionPorCambioDeEstadoException;
+import com.intoglobe.clinicas.exception.CitaAtendidaEnElFuturoException;
 import com.intoglobe.clinicas.exception.CitaEnElPasadoException;
 import com.intoglobe.clinicas.exception.CitaFueraDeHorarioException;
 import com.intoglobe.clinicas.exception.OperacionDeCitaNoPermitidaParaElRolException;
@@ -75,10 +76,10 @@ import com.intoglobe.clinicas.security.TenantAccessGuard;
  * de las dos fuentes es 403, y como el vínculo es un dato de la clínica, corregirlo surte efecto sin esperar
  * a que caduque un token.</p>
  *
- * <p><strong>Auditoría (ADR-014).</strong> Cada operación con éxito deja un evento con el actor del token
- * y el id de la cita, salvo la reprogramación, que deja los dos: la nueva y la que reemplaza. La fila guarda
- * solo la categoría de quien cancela, así que el usuario concreto vive aquí; un rechazo no emite y el fallo
- * del destino lo absorbe {@link EmisorDeAuditoria}.</p>
+ * <p><strong>Auditoría (ADR-014).</strong> Cada operación con éxito deja un evento con el actor del token y
+ * el id de la cita, salvo el listado, que deja el conteo de lo expuesto, y la reprogramación, que deja los
+ * dos: la nueva y la que reemplaza. La fila guarda solo la categoría de quien cancela, así que el usuario
+ * concreto vive aquí; un rechazo no emite y el fallo del destino lo absorbe {@link EmisorDeAuditoria}.</p>
  *
  * <p><strong>La franja se interpreta en la zona de la clínica.</strong> El instante se guarda tal cual,
  * pero los bloques están en hora local: compararlos en UTC rechazaría una cita de las 09:00 como de las
@@ -169,6 +170,7 @@ public class CitaService {
     public CitaResponse buscarPorId(UUID id, AuthenticatedUser actor) {
         var cita = buscarDelTenant(id, actor.tenantId());
         exigirAgendaPropia(actor, cita.getMedico().getId());
+        auditar(actor, AccionAuditada.CONSULTA_DE_CITA, new ObjetoAuditado.RegistroUnico(cita.getId()));
         return CitaMapper.aResponse(cita);
     }
 
@@ -179,15 +181,23 @@ public class CitaService {
         exigirRangoDeLaAgenda(desde, hasta);
         var medico = medicoDelTenant(medicoId, actor.tenantId());
         exigirAgendaPropia(actor, medico.getId());
-        return citaRepository.listarPorMedicoYRango(medicoId, actor.tenantId(), desde, hasta).stream()
+        var agenda = citaRepository.listarPorMedicoYRango(medicoId, actor.tenantId(), desde, hasta)
+                .stream()
                 .map(CitaMapper::aResponse)
                 .toList();
+        auditar(actor, AccionAuditada.LISTADO_DE_CITAS,
+                new ObjetoAuditado.ConjuntoDeRegistros(agenda.size()));
+        return agenda;
     }
 
     /**
      * Cancelar por esta vía es 400 y no 409 porque es un defecto de protocolo: esa operación exige un motivo
      * que el cambio de estado no transporta. El rol se comprueba antes de la matriz: un {@code MEDICO} que
      * pide otro estado recibe el 403 del rol aunque la arista exista para otro papel.
+     *
+     * <p>Marcar {@code ATENDIDA} exige que el inicio ya haya pasado, porque el expediente documenta la
+     * consulta por ese estado y declararlo por adelantado lo haría documentar una atención inexistente. No
+     * reabre las reglas del agendamiento: una cita de ayer se cierra hoy sin revisar horario ni recursos.</p>
      */
     @Transactional
     public CitaResponse cambiarEstado(UUID id, AuthenticatedUser actor, EstadoCita estado) {
@@ -202,7 +212,10 @@ public class CitaService {
         }
         switch (estado) {
             case CONFIRMADA -> cita.confirmar();
-            case ATENDIDA -> cita.marcarAtendida();
+            case ATENDIDA -> {
+                exigirQueLaCitaYaHayaEmpezado(cita);
+                cita.marcarAtendida();
+            }
             case NO_ASISTIO -> cita.marcarNoAsistio();
             default -> throw TransicionDeEstadoNoPermitidaException.entreEstados(cita.getEstado(),
                     estado);
@@ -258,6 +271,17 @@ public class CitaService {
         auditar(actor, AccionAuditada.REPROGRAMACION_DE_CITA,
                 new ObjetoAuditado.Reemplazo(guardada.getId(), original.getId()));
         return CitaMapper.aResponse(guardada);
+    }
+
+    /**
+     * La comparación es contra el instante de inicio y no contra el día, en el reloj de la clínica: una cita
+     * de hoy cuya hora todavía no llegó tampoco se puede atender. Solo aplica a la atención; no presentarse o
+     * cancelar siguen disponibles sobre una cita futura.
+     */
+    private void exigirQueLaCitaYaHayaEmpezado(Cita cita) {
+        if (cita.getFechaHora().isAfter(OffsetDateTime.now(zonaHoraria))) {
+            throw CitaAtendidaEnElFuturoException.porNoHaberEmpezado(cita.getFechaHora());
+        }
     }
 
     /**

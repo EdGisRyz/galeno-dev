@@ -3,7 +3,7 @@
 **ADR** = Architecture Decision Record (Registro de Decisión de Arquitectura).
 Es una ficha corta que documenta: qué problema había, qué decidimos, qué consecuencias tiene.
 
-Objetivo: que en algún tiempo nadie pregunte "¿por qué hicimos esto así?"
+Objetivo: que en algún tiempo nadie pregunte «¿por qué hicimos esto así?»
 
 ---
 
@@ -59,7 +59,7 @@ Historial limpio: solo commits de Martha y Eduardo desde el 15-sep-2026.
 **Contexto:** Crear org llamada `intoglobe` sin autorización escrita ocuparía
 el namespace de la empresa empleadora.
 
-**Decisión:** En GitHub personal. Nombre del proyecto: "galeno-dev".
+**Decisión:** En GitHub personal. Nombre del proyecto: «galeno-dev».
 
 **Consecuencias:**
 - (+) No ocupa marca ajena sin permiso
@@ -326,7 +326,7 @@ en el servidor, lo que rompe el diseño sin sesión.
   Es la deuda que se acepta a cambio de no mantener una tabla de revocación.
 - (-) **Desvío deliberado, no supuesto vencido:** el frontend cierra a los 30 minutos y el token vive
   60. Se mantiene así porque el requisito de producto es la ventana de inactividad, no la del
-  token; la diferencia no se "arregla" alargando el cierre del cliente.
+  token; la diferencia no se «arregla» alargando el cierre del cliente.
 - (-) Si se exigiera revocación inmediata, haría falta una tabla de sesiones y una migración de
   esquema.
 
@@ -347,8 +347,8 @@ posible acceder a datos de otra clínica con solo conocer un UUID.
 - **`403`** cuando el path no coincide con el claim; **`404`** cuando se pide por identificador un
   recurso de otra organización, para no revelar que existe.
 
-> **Corrección (29-oct-2026, antes del merge):** la redacción original de este ADR decía "salvo
-> para `ADMIN`". Eso contradecía la matriz de abajo, que limita a `ADMIN` a *su* organización, y
+> **Corrección (29-oct-2026, antes del merge):** la redacción original de este ADR decía «salvo
+> para `ADMIN`». Eso contradecía la matriz de abajo, que limita a `ADMIN` a *su* organización, y
 > contradecía el criterio de salida de la feature: un token de la organización A no puede leer ni
 > mutar recursos de B, con ningún rol. No existe un rol de plataforma que justifique la excepción;
 > la única operación sin tenant en la ruta es el alta de organización, tratada aparte.
@@ -469,7 +469,8 @@ del dato.
   auditoría del entorno.
 - (-) El evento se emite dentro de la transacción, después de que la operación devuelve, y no espera
   al `commit`: una transacción que falle después de registrar deja un evento de un acceso que no se
-  confirmó. Se prefiere ese falso positivo a bloquear la respuesta esperando al auditor.- (-) La reactivación **sí** emite evento, con la misma atribución que la baja
+  confirmó. Se prefiere ese falso positivo a bloquear la respuesta esperando al auditor.
+- (-) La reactivación **sí** emite evento, con la misma atribución que la baja
   (`REACTIVACION_DE_PACIENTE`): devuelve el expediente a circulación, así que el par
   baja/reactivación queda completo en la bitácora en lugar de tener el segundo lado en blanco.
   La contrapartida es la de toda la decisión: mientras falte el contrato de la plataforma, ese
@@ -549,8 +550,8 @@ lugar donde se declaran, y respetar dos reglas:
 
 **Contexto:** `configuracion_tenant` guarda cuatro credenciales de integración por organización
 (`notif_api_key`, `storage_api_key`, `payment_api_key`, `audit_api_key`) como `TEXT` en claro. La
-regla de la casa es explícita: **nunca** almacenar una API key en claro (INTEGRACION-STAGING-vitalix
-§5). Hoy ningún código escribe esas columnas —los getters existen para el sprint que las consuma y
+regla de la casa es explícita: **nunca** almacenar una API key en claro (las reglas de la plataforma). Hoy ningún código escribe esas columnas —los getters existen
+para el sprint que las consuma y
 no hay setters ni endpoint—, así que este es el momento de cerrar el hueco: antes de que exista el
 primer dato real y de que haya algo que migrar.
 
@@ -616,6 +617,7 @@ rebanada de JPA no lo carga y tiene que sembrar la llave por sí misma, y dos co
 distintas en la misma JVM se pisan. La salida limpia es dejar que Hibernate construya el converter
 como bean (contenedor de beans de Spring) e inyectarle el cifrado, con lo que el registro desaparece;
 no se hizo en el mismo cambio por tamaño, y queda anotado aquí.
+
 ---
 
 ## ADR-018 · Registro público: tres dimensiones de límite, coincidencia sobre la ruta decodificada y techo del servicio
@@ -769,7 +771,7 @@ seguridad se resuelvan por omisión del lado seguro (R-SEG-09).
   que eso no ocurra en un flujo real; subirlos es una decisión de operación, no de código.
 - (-) Quien reparte sus intentos entre muchas IP (botnet, proxy residencial) ya no obtiene altas
   ilimitadas, pero sigue pudiendo consumir la cuota global del día y dejarla en cero. Ese hueco —encarecer
-  cada intento individual— lo cubre un captcha (§2.2 del documento de limitación), no este ADR.
+  cada intento individual— lo cubre un captcha (el apartado de lo que falta del documento de limitación del registro público), no este ADR.
 - (-) `X-Forwarded-For` mal valorado sigue siendo el riesgo real: si alguien pone
   `app.seguridad.confiar-en-proxy=true` sin un proxy delante, el límite se salta con una cabecera. Está
   dicho en las propiedades, en el ADR y en el documento de limitación, y el valor por omisión es el
@@ -1119,7 +1121,7 @@ de comparar en memoria:
 | `ConsultorioRepository` | `buscarPorIdYOrganizacion` | ya existía; sin cambios |
 | `OrganizacionRepository` | — | no le hace falta: en este módulo la organización **es** el tenant, y el `findById` de `OrganizacionService` corre después de que la guarda demostró que el id del path es el del claim, así que ya estaba acotado por construcción |
 
-**3 bis. Por qué llevar la organización al `WHERE` no mueve el 403 ni el 404.** Son dos
+**3.1. Por qué llevar la organización al `WHERE` no mueve el 403 ni el 404.** Son dos
 decisiones distintas y no se tocan:
 
 - El **`403`** sigue viviendo **solo en la guarda única** y depende de dos valores que no salen de
@@ -1236,6 +1238,12 @@ en el código: va en un ADR y se enlaza por su número (`ADR-021`), que es estab
 - Las referencias internas de proceso (`S#`, `D#`, `H#`, `R-SEG-#`, `L#`, números de requerimiento
   sueltos). Si la referencia aporta algo, se sustituye por el ADR o el documento que la sostiene.
 
+  **Excepción: las migraciones ya aplicadas.** Una migración que se ejecutó en alguna base no se
+  edita, ni siquiera en un comentario: Flyway calcula su suma de comprobación sobre el archivo entero y
+  el arranque valida esa suma, así que cambiar una línea de prosa rompe el despliegue de quien ya la
+  aplicó. La regla rige para el código y para las migraciones **nuevas**; lo que quedó escrito en las
+  anteriores se corrige, si hace falta, cuando esa migración se sustituya por otra, nunca antes.
+
 **3. Qué se conserva.** Todo lo que no está en el código y que alguien necesitaría saber antes de
 cambiarlo. En `paciente` sobrevivieron, comprimidas: por qué la CURP se guarda recortada y en
 mayúsculas y por qué el vacío se guarda como `NULL`; por qué un path de otra organización responde
@@ -1270,7 +1278,7 @@ coincidir:
 - comparar contra `HEAD` la lista de **líneas no comentario** de cada archivo (incluidas las vacías,
   para que ni siquiera la estructura cambie): las siete listas salen idénticas.
 
-**6. La medición del módulo modelo.** `paciente`, antes y después, con el mismo criterio:
+**6.1. Primera tanda: `paciente`, el módulo modelo.** `paciente`, antes y después, con el mismo criterio:
 
 | Archivo | Antes (com/cód) | Después (com/cód) |
 |---|---|---|
@@ -1290,7 +1298,7 @@ a 7,925 / 6,313 = **1.26**: el módulo modelo es un 7 % del total de comentarios
 no de resultado. Bajarlo a 0.77 no baja el del backend; lo que fija es **el criterio y el techo**: un
 módulo terminado no debería superar 0.8 con este criterio.
 
-**6 bis. La segunda tanda: `security/`, el traductor de errores y los formatos.** El mismo criterio,
+**6.2. Segunda tanda: `security/`, el traductor de errores y los formatos.** El mismo criterio,
 antes y después. Seis de estos archivos ya estaban medidos en ADR-022; los otros siete —el resto del
 paquete `security/`— no se habían nombrado, y cinco de ellos estaban por encima de 1.0. El último es
 `PatronesDeFormato`, que la regla de ADR-022 mandaba resolver con un ADR propio.
@@ -1330,7 +1338,7 @@ Tres techos que esta tanda no rompe, y por qué:
   borrar el porqué o el contrato: un Javadoc de tres líneas sobre una clase de nueve ya es 1.0. De
   `PatronesDeFormato` se encarga ADR-023, y aun así se queda en 2.75 por su tamaño, no por la prosa.
 
-**6 ter. La tercera tanda: integraciones, configuración y mapeos (más la paginación, medida).** El
+**6.3. Tercera tanda: integraciones, configuración y mapeos (más la paginación, medida).** El
 mismo criterio, antes y después, sobre los paquetes completos:
 
 | Archivo | Antes (com/cód) | Después (com/cód) |
@@ -1382,7 +1390,7 @@ Tres cosas que esta tanda deja dichas, porque son decisiones y no resultados:
   comentario de clase era la misma frase copiada tres veces; ahora es una, con la razón —no hay librería
   de mapeo— y no la enumeración de lo que la clase no tiene.
 
-**6 quater. La cuarta tanda: los módulos de dominio, el resto de `security/` y el paquete `exception/`.**
+**6.4. Cuarta tanda: los módulos de dominio, el resto de `security/` y el paquete `exception/`.**
 El mismo criterio, antes y después, sobre 55 archivos. Esta tanda cubre lo que las tres anteriores
 dejaron fuera: el límite de tasa y el cifrado completos, los seis controladores y los ocho servicios
 de dominio, los siete repositorios y los DTO que aún tenían prosa, `ConfiguracionTenant`,
@@ -1449,7 +1457,7 @@ del 10-dic, que además sumaba `model/` y `mapper/` y por eso era más alto.
 De la lista de módulos **no queda ninguno pendiente**: las cinco filas que estaban abiertas se
 cerraron en esta tanda y las demás ya lo estaban. «Hecho» no significa 0.8: `Usuario`, `HorarioMedico`
 y `Medico` quedan por encima porque su prosa restante es el contrato público de veinte métodos, y eso
-este ADR manda conservarlo (ver 6 quater). Lo que sigue por encima de 1.0 fuera de la tabla es otra
+este ADR manda conservarlo (ver la cuarta tanda). Lo que sigue por encima de 1.0 fuera de la tabla es otra
 cosa, y se dice para que nadie lo confunda con trabajo pendiente de este ADR:
 
 - **`model/` de dominio.** El paquete está en 0.98 y solo se recortó `ConfiguracionTenant`, el único
@@ -1516,7 +1524,7 @@ mismo cambio y nombrados en el informe de la tarea.
   baja cuando se hacen todos los módulos: tras la segunda tanda quedó en 1.17, tras la tercera en
   1.15 y tras la cuarta en **1.04**, con las cuatro quintas partes del comentario original ya fuera.
   Lo que falta para llegar a 1.0 no es un módulo: son los suelos de contrato y los archivos mínimos
-  que este ADR manda conservar (ver 6 quater y 7).
+  que este ADR manda conservar (ver la cuarta tanda y los pendientes).
 - (-) El recorte es una convención, no una regla que el compilador haga cumplir. Nada impide que el
   próximo Javadoc vuelva a tener cuarenta líneas. ArchUnit fija dependencias (ADR-020), no longitudes
   de comentario; si esto se degrada, la defensa es la revisión, con este ADR como referencia.

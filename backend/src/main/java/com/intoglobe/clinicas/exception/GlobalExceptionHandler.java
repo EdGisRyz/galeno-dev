@@ -104,6 +104,21 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Responde 403 cuando un {@code MEDICO} escribe la nota de la cita de un colega. Tiene mensaje propio
+     * porque el de la agenda nombraría otra cosa: aquí lo que falta no es una cita propia, sino el permiso
+     * sobre el expediente de esa consulta.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 403 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(NotaDeOtroMedicoException.class)
+    public ResponseEntity<ErrorResponse> manejarNotaDeOtroMedico(
+            NotaDeOtroMedicoException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.FORBIDDEN, excepcion.getMessage(), peticion);
+    }
+
+    /**
      * Responde 403 cuando una cuenta intenta darse de baja o cambiarse el rol a sí misma. No se traduce
      * como {@code AccessDeniedException} porque esa respuesta usa el mensaje genérico de seguridad y
      * aquí el motivo debe llegar al cliente: es la única forma de que entienda que lo haga otra cuenta.
@@ -334,12 +349,12 @@ public class GlobalExceptionHandler {
      * pero dos peticiones simultáneas pueden pasar la comprobación, y entonces la última palabra la
      * tiene el esquema: el cliente debe recibir el mismo 409, no un 500.
      *
-     * <p><strong>Es la única rama que atiende {@code DataIntegrityViolationException}, y no cambia nada
-     * fuera de estos dos módulos:</strong> si la restricción violada es cualquier otra —una clave
-     * foránea, otro {@code UNIQUE}, un {@code CHECK}— se relanza intacta. Traducirla en bloque a 409
-     * convertiría en conflicto de negocio cualquier fallo de integridad de cualquier módulo. El
-     * reconocimiento se hace sobre el texto del error porque el nombre aparece igual en PostgreSQL y
-     * en H2 en modo PostgreSQL, sin atar el traductor al proveedor.</p>
+     * <p><strong>Es la única rama que atiende {@code DataIntegrityViolationException} para esas dos
+     * unicidades:</strong> si la restricción violada es cualquier otra —una clave foránea, otro
+     * {@code UNIQUE}, un {@code CHECK}— se relanza intacta. Traducirla en bloque a 409 convertiría en
+     * conflicto de negocio cualquier fallo de integridad de cualquier módulo. El reconocimiento se hace
+     * sobre el texto del error porque el nombre aparece igual en PostgreSQL y en H2 en modo PostgreSQL,
+     * sin atar el traductor al proveedor.</p>
      *
      * @param excepcion error de integridad lanzado al escribir
      * @param peticion  petición que originó el error
@@ -638,6 +653,20 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Responde 400 cuando el expediente se pide sin rango o con el rango invertido. Es rechazo propio y no
+     * el de la agenda: el mensaje habla de las fechas del expediente, no de bloques de horario.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 400 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(RangoDeHistorialInvalidoException.class)
+    public ResponseEntity<ErrorResponse> manejarRangoDeHistorialInvalido(
+            RangoDeHistorialInvalidoException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.BAD_REQUEST, excepcion.getMessage(), peticion);
+    }
+
+    /**
      * Responde 409 cuando agendar tocaría un paciente, un médico o un consultorio dados de baja: la
      * petición está bien formada y el recurso existe, y el mensaje dice cuál reactivar.
      *
@@ -663,6 +692,77 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(TransicionDeEstadoNoPermitidaException.class)
     public ResponseEntity<ErrorResponse> manejarTransicionDeEstadoNoPermitida(
             TransicionDeEstadoNoPermitidaException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 409 cuando se edita una nota ya cerrada: la petición está bien y lo que cambió es el estado del
+     * registro. El mensaje no se limita a negar la edición: dice que la enmienda es otra fila.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 409 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(NotaCerradaException.class)
+    public ResponseEntity<ErrorResponse> manejarNotaCerrada(
+            NotaCerradaException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 409 cuando la nota destino de una corrección no es un original cerrado: el borrador se edita
+     * directamente y una corrección se agrega siempre a su original.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 409 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(NotaNoCerradaException.class)
+    public ResponseEntity<ErrorResponse> manejarNotaNoCerrada(
+            NotaNoCerradaException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 409 cuando la cita ya tiene su nota original. La restricción de la tabla es la garantía y el
+     * servicio traduce su violación aquí para que el cliente lea que la enmienda es una corrección.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 409 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(ConflictoDeNotaOriginalException.class)
+    public ResponseEntity<ErrorResponse> manejarConflictoDeNotaOriginal(
+            ConflictoDeNotaOriginalException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 409 cuando se escribe una nota sobre una cita que no está atendida: una nota documenta una
+     * atención que ocurrió, así que el estado de la cita es una regla propia del alta.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 409 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(CitaNoAtendidaException.class)
+    public ResponseEntity<ErrorResponse> manejarCitaNoAtendida(
+            CitaNoAtendidaException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 409 cuando se marca atendida una cita que todavía no empezó: el estado es válido y lo que no
+     * ha llegado es el momento, y una atención declarada por adelantado deja al expediente documentando una
+     * consulta que no ocurrió.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 409 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(CitaAtendidaEnElFuturoException.class)
+    public ResponseEntity<ErrorResponse> manejarCitaAtendidaEnElFuturo(
+            CitaAtendidaEnElFuturoException excepcion, HttpServletRequest peticion) {
         return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
     }
 

@@ -31,16 +31,20 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import com.intoglobe.clinicas.model.Cita;
 import com.intoglobe.clinicas.model.Consultorio;
 import com.intoglobe.clinicas.model.Medico;
 import com.intoglobe.clinicas.model.MedicoConsultorio;
+import com.intoglobe.clinicas.model.NotaConsulta;
 import com.intoglobe.clinicas.model.Organizacion;
 import com.intoglobe.clinicas.model.Paciente;
 import com.intoglobe.clinicas.model.PlanTipo;
 import com.intoglobe.clinicas.model.RolUsuario;
 import com.intoglobe.clinicas.model.Usuario;
+import com.intoglobe.clinicas.repository.CitaRepository;
 import com.intoglobe.clinicas.repository.ConsultorioRepository;
 import com.intoglobe.clinicas.repository.MedicoRepository;
+import com.intoglobe.clinicas.repository.NotaConsultaRepository;
 import com.intoglobe.clinicas.repository.OrganizacionRepository;
 import com.intoglobe.clinicas.repository.PacienteRepository;
 import com.intoglobe.clinicas.repository.UsuarioRepository;
@@ -73,20 +77,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *   <li><strong>ADMIN</strong>: las veinticinco operaciones permitidas sobre su propio tenant
  *       ({@link #adminOperaLasVeinticincoOperacionesPermitidasSobreSuPropioTenant()}); las seis
  *       rutas de cuentas de usuario sobre su propio tenant
- *       ({@link #adminAdministraLasCuentasDeSuPropioTenant()}); el alta de
+ *       ({@link #adminAdministraLasCuentasDeSuPropioTenant()}); las tres lecturas del expediente de
+ *       su organización, que no escribe
+ *       ({@link #adminLeeElExpedientePeroNoLoEscribe()}); el alta de
  *       organizaciones {@code 403} para los tres roles
  *       ({@link #crearOrganizacionResponde403ParaLosTresRoles()}); y las rutas con el
  *       {@code organizacionId} de otro tenant, todas {@code 403} sin excepción de rol
  *       ({@link #elPathDeOtroTenantResponde403TambienParaAdmin()}).</li>
- *   <li><strong>MEDICO</strong>: las dieciséis operaciones de su tenant permitidas —las siete
+ *   <li><strong>MEDICO</strong>: las veintitrés operaciones de su tenant permitidas —las siete
  *       lecturas de los módulos 02, 03, paciente y su propia organización
  *       ({@link #medicoLeeSuPropioTenant()}, {@link #medicoLeeElNombreDeSuPropiaOrganizacion()}
  *       y {@link #medicoLeePacientesDeSuPropioTenant()}), los cinco endpoints de horarios sobre
  *       su propia agenda ({@link #medicoOperaSuPropiaAgendaDeHorarios()}), la lista de
  *       consultorios asignados a su propio médico
- *       ({@link #medicoLeeLosConsultoriosDeSuPropioMedico()}) y las tres celdas de citas que
- *       conserva: la agenda, la consulta por id y el cambio de estado
- *       ({@link #medicoRegistraLaAtencionDeSuPropiaAgendaDeCitas()})— y las veintisiete
+ *       ({@link #medicoLeeLosConsultoriosDeSuPropioMedico()}), las tres celdas de citas que
+ *       conserva —la agenda, la consulta por id y el cambio de estado
+ *       ({@link #medicoRegistraLaAtencionDeSuPropiaAgendaDeCitas()})— y las siete del expediente
+ *       —alta, las tres lecturas, edición, cierre y corrección
+ *       ({@link #medicoOperaLasSieteCeldasDelExpedienteDeSuPropiaCita()})— y las veintisiete
  *       operaciones restantes {@code 403} ({@link #celdaDenegadaResponde403ConElContratoDeError}).
  *       El alta, la cancelación y la reprogramación de una cita son de administración y recepción,
  *       también sobre la agenda propia; el {@code PATCH} de estado le queda solo para registrar la
@@ -95,7 +103,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *       porque su cuerpo lleva el motivo de negocio:
  *       {@link #medicoNoOperaLaAgendaDeOtroMedico()} y
  *       {@link #medicoSinVinculoNoOperaLaAgenda()}.</li>
- *   <li><strong>PACIENTE</strong>: las cuarenta y tres operaciones {@code 403}
+ *   <li><strong>PACIENTE</strong>: las cincuenta operaciones {@code 403}
  *       ({@link #celdaDenegadaResponde403ConElContratoDeError}).</li>
  *   <li><strong>RECEPCIONISTA</strong>: las veinte celdas que le concede la matriz —la lectura de
  *       la propia organización, las siete lecturas de consultorios, médicos, horarios y
@@ -104,7 +112,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *       extremo con su código de éxito
  *       ({@link #recepcionConsultaConsultoriosDeSuOrganizacion()},
  *       {@link #recepcionistaLeeElNombreDeSuPropiaOrganizacion()} y las demás pruebas
- *       {@code recepcion*}), y las veintitrés operaciones restantes {@code 403}
+ *       {@code recepcion*}), y las treinta operaciones restantes {@code 403}
  *       ({@link #celdaDenegadaResponde403ConElContratoDeError} y
  *       {@link #familiaDenegadaDeRecepcionResponde403}).</li>
  *   <li><strong>IDOR por id</strong>: token de A contra recursos de B en las operaciones por id de
@@ -120,7 +128,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * <p><strong>Las dos rutas públicas del onboarding no son celdas de esta matriz.</strong>
  * {@code POST /api/v1/onboarding/registro-clinica} y {@code GET /api/v1/onboarding/planes} no llevan
- * token ni rol: por eso no aparecen en la tabla de cuarenta y tres operaciones. Que sean las únicas
+ * token ni rol: por eso no aparecen en la tabla de cincuenta operaciones. Que sean las únicas
  * rutas abiertas y que no arrastren ninguna escritura lo prueba
  * {@link OnboardingRutasPublicasTest}; aquí se conserva la celda que la spec nombra,
  * {@code POST /organizaciones} en {@code 403}, sin cambios.</p>
@@ -168,6 +176,10 @@ class AislamientoYMatrizRbacTest {
     private static final String CUERPO_HORARIO_NUEVO = """
             {"diaSemana":3,"horaInicio":"09:00:00","horaFin":"11:00:00","duracionConsulta":30}
             """;
+    /** Duración de la cita sembrada por repositorio: una de las que admite el agendamiento. */
+    private static final short DURACION_DE_LA_CITA = 45;
+    /** Motivo clínico de la cita sembrada: ninguna aserción lo lee, pero la columna no admite nulo. */
+    private static final String MOTIVO_DE_LA_CITA = "Revisión de control";
     /** Bloque de una hora: el borde superior queda en 10:00 para probar la frontera semiabierta. */
     private static final String CUERPO_HORARIO_DE_UNA_HORA = """
             {"diaSemana":3,"horaInicio":"09:00:00","horaFin":"10:00:00","duracionConsulta":30}
@@ -187,6 +199,25 @@ class AislamientoYMatrizRbacTest {
     private static final String CUERPO_USUARIO_ACTUALIZADO = """
             {"email":"cuenta.actualizada@example.com","rol":"PACIENTE","medicoId":null,"nombre":"Recepción Matutina","telefono":null}
             """;
+
+    /** Contenido de la nota original: texto libre, sin secciones, que es lo que esta entrega admite. */
+    private static final String CONTENIDO_DE_LA_NOTA = "Paciente con dolor lumbar de dos semanas";
+
+    /** Contenido del borrador editado; sobrevive al cierre y la corrección no lo reescribe. */
+    private static final String CONTENIDO_DE_LA_NOTA_EDITADA = "Paciente con dolor lumbar de un mes";
+
+    private static final String CONTENIDO_DE_LA_CORRECCION =
+            "Se corrige la evolución: el dolor inició hace un mes y no hace dos semanas";
+
+    private static final String CUERPO_DE_LA_NOTA = """
+            {"contenido":"%s"}
+            """.formatted(CONTENIDO_DE_LA_NOTA);
+    private static final String CUERPO_DE_LA_NOTA_EDITADA = """
+            {"contenido":"%s"}
+            """.formatted(CONTENIDO_DE_LA_NOTA_EDITADA);
+    private static final String CUERPO_DE_LA_CORRECCION = """
+            {"contenido":"%s"}
+            """.formatted(CONTENIDO_DE_LA_CORRECCION);
 
     @Autowired
     private MockMvc mockMvc;
@@ -208,6 +239,12 @@ class AislamientoYMatrizRbacTest {
 
     @Autowired
     private com.intoglobe.clinicas.repository.MedicoConsultorioRepository medicoConsultorioRepository;
+
+    @Autowired
+    private CitaRepository citaRepository;
+
+    @Autowired
+    private NotaConsultaRepository notaConsultaRepository;
 
     private Organizacion organizacionA;
     private Organizacion organizacionB;
@@ -1401,6 +1438,9 @@ class AislamientoYMatrizRbacTest {
                 .content(cuerpoDeAltaDeCita(medicoA.getId(), 10, 0)), tokenAdminA)
                 .andExpect(status().isCreated())
                 .andReturn());
+        // La atención se registra sobre una cita cuyo inicio ya pasó: el alta por HTTP la crearía en el
+        // futuro, que es justo lo que la regla del cambio de estado impide atender.
+        String yaEmpezada = sembrarCitaYaEmpezada(organizacionA, pacienteA, medicoA, consultorioA);
         ejecutar(patch("/api/v1/citas/" + primera + "/estado")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"estado\":\"CONFIRMADA\"}"), tokenAdminA)
@@ -1413,7 +1453,7 @@ class AislamientoYMatrizRbacTest {
                 .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(primera)));
         ejecutar(get("/api/v1/citas/" + primera), tokenMedicoA)
                 .andExpect(status().isOk());
-        ejecutar(patch("/api/v1/citas/" + primera + "/estado")
+        ejecutar(patch("/api/v1/citas/" + yaEmpezada + "/estado")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"estado\":\"ATENDIDA\"}"), tokenMedicoA)
                 .andExpect(status().isOk())
@@ -1714,6 +1754,22 @@ class AislamientoYMatrizRbacTest {
     }
 
     /**
+     * Miércoles anterior en la zona de la clínica: {@code previous} exige un día anterior a hoy, así que el
+     * instante ya pasó aunque la corrida caiga en miércoles.
+     *
+     * @param hora   hora de inicio
+     * @param minuto minuto de inicio
+     * @return instante de inicio en el pasado
+     */
+    private static OffsetDateTime fechaDeLaCitaYaEmpezada(int hora, int minuto) {
+        return LocalDate.now(ZONA_DE_LA_CLINICA)
+                .with(TemporalAdjusters.previous(DayOfWeek.WEDNESDAY))
+                .atTime(hora, minuto)
+                .atZone(ZONA_DE_LA_CLINICA)
+                .toOffsetDateTime();
+    }
+
+    /**
      * Afirma el {@code 403} de propiedad: mismo contrato de error que el resto, con el motivo de negocio
      * del vínculo o de la agenda ajena y sin datos de la cita rechazada.
      *
@@ -1733,20 +1789,477 @@ class AislamientoYMatrizRbacTest {
     }
 
     // ------------------------------------------------------------------
+    // Expediente: las siete celdas de la matriz y el aislamiento de la nota
+    // ------------------------------------------------------------------
+
+    // Las citas que llegan a ATENDIDA se siembran por repositorio con el inicio en el pasado: el alta por
+    // HTTP exige fecha futura y una cita futura no se puede atender. El cambio de estado que las deja
+    // atendidas sí se ejerce por HTTP. Las notas de los casos de aislamiento también van por repositorio,
+    // porque lo que se ejerce ahí es la lectura y la escritura de una nota que ya existe.
+
+    /**
+     * Las siete celdas del expediente con el rol que las escribe: alta sobre la cita atendida, las tres
+     * lecturas, la edición del borrador, el cierre y la corrección. La corrección es una fila nueva, así
+     * que el original conserva el contenido que tenía al cerrarse.
+     *
+     * @throws Exception si una aserción de MockMvc falla
+     */
+    @Test
+    @DisplayName("MEDICO escribe, edita, cierra y corrige el expediente de su propia cita: las siete celdas")
+    void medicoOperaLasSieteCeldasDelExpedienteDeSuPropiaCita() throws Exception {
+        sembrarVinculoDelMedicoA();
+        sembrarHorarioDe(medicoA, tokenAdminA);
+        String cita = sembrarCitaAtendida(organizacionA, pacienteA, medicoA, consultorioA, tokenAdminA);
+        String rutaDeLaCita = "/api/v1/citas/" + cita + "/notas";
+
+        // 1. POST /citas/{citaId}/notas — el autor sale del token y la cita del path.
+        String nota = idDe(ejecutar(post(rutaDeLaCita)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_DE_LA_NOTA), tokenMedicoA)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.citaId").value(cita))
+                .andExpect(jsonPath("$.pacienteId").value(pacienteA.getId().toString()))
+                .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_NOTA))
+                .andExpect(jsonPath("$.cerradaEn").isEmpty())
+                .andExpect(jsonPath("$.correccionDe").isEmpty())
+                .andReturn());
+
+        // 2. GET /citas/{citaId}/notas
+        ejecutar(get(rutaDeLaCita), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(nota)));
+
+        // 3. GET /notas/{id}
+        ejecutar(get("/api/v1/notas/" + nota), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(nota))
+                .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_NOTA));
+
+        // 4. GET /pacientes/{pacienteId}/notas — el expediente del paciente de la cita.
+        ejecutar(expedienteDe(pacienteA), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(nota)));
+
+        // 5. PUT /notas/{id} — solo el borrador se edita.
+        ejecutar(put("/api/v1/notas/" + nota)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_DE_LA_NOTA_EDITADA), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_NOTA_EDITADA))
+                .andExpect(jsonPath("$.cerradaEn").isEmpty());
+
+        // 6. POST /notas/{id}/cerrar
+        ejecutar(post("/api/v1/notas/" + nota + "/cerrar"), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cerradaEn").isNotEmpty());
+
+        // 7. POST /notas/{id}/correcciones — fila nueva enlazada, sin cita propia y en borrador.
+        String correccion = idDe(ejecutar(post("/api/v1/notas/" + nota + "/correcciones")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_DE_LA_CORRECCION), tokenMedicoA)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.correccionDe").value(nota))
+                .andExpect(jsonPath("$.citaId").value(cita))
+                .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_CORRECCION))
+                .andExpect(jsonPath("$.cerradaEn").isEmpty())
+                .andReturn());
+
+        // El original cerrado no se reescribe: conserva el contenido editado y su marca de cierre.
+        ejecutar(get("/api/v1/notas/" + nota), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_NOTA_EDITADA))
+                .andExpect(jsonPath("$.cerradaEn").isNotEmpty())
+                .andExpect(jsonPath("$.correccionDe").isEmpty());
+        ejecutar(get(rutaDeLaCita), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+        assertThat(correccion).isNotEqualTo(nota);
+    }
+
+    /**
+     * S7: la administración lee el expediente de su organización y no lo escribe. Las cuatro escrituras
+     * las corta la cadena, y la nota queda como estaba: sin cambios, sin cierre y sin corrección.
+     *
+     * @throws Exception si una aserción de MockMvc falla
+     */
+    @Test
+    @DisplayName("ADMIN lee el expediente de su organización y recibe 403 al intentar escribirlo")
+    void adminLeeElExpedientePeroNoLoEscribe() throws Exception {
+        Usuario autora = sembrarCuentaDelMedico(organizacionA, medicoA);
+        sembrarHorarioDe(medicoA, tokenAdminA);
+        String cita = sembrarCitaAtendida(organizacionA, pacienteA, medicoA, consultorioA, tokenAdminA);
+        String rutaDeLaCita = "/api/v1/citas/" + cita + "/notas";
+        String rutaDeLaNota = "/api/v1/notas/";
+        String nota = sembrarNotaDeLaCita(cita, autora);
+
+        // Las tres lecturas del expediente: la cita, la nota por id y el paciente.
+        ejecutar(get(rutaDeLaCita), tokenAdminA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(nota)));
+        ejecutar(get(rutaDeLaNota + nota), tokenAdminA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_NOTA));
+        ejecutar(expedienteDe(pacienteA), tokenAdminA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(nota)));
+
+        // Las cuatro escrituras: 403 de rol, no de aislamiento.
+        afirmar403(ejecutar(post(rutaDeLaCita)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_DE_LA_NOTA), tokenAdminA), rutaDeLaCita);
+        afirmar403(ejecutar(put(rutaDeLaNota + nota)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_DE_LA_NOTA_EDITADA), tokenAdminA), rutaDeLaNota + nota);
+        afirmar403(ejecutar(post(rutaDeLaNota + nota + "/cerrar"), tokenAdminA),
+                rutaDeLaNota + nota + "/cerrar");
+        afirmar403(ejecutar(post(rutaDeLaNota + nota + "/correcciones")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_DE_LA_CORRECCION), tokenAdminA),
+                rutaDeLaNota + nota + "/correcciones");
+
+        // Ninguna de las cuatro dejó rastro: sigue siendo un borrador con su contenido y sin corrección.
+        ejecutar(get(rutaDeLaNota + nota), tokenAdminA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_NOTA))
+                .andExpect(jsonPath("$.cerradaEn").isEmpty());
+        ejecutar(get(rutaDeLaCita), tokenAdminA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
+    }
+
+    /**
+     * Una nota de otra organización no existe para este tenant: el 404 sale del {@code WHERE} de la
+     * consulta y llega antes que la propiedad de la cita, así que un médico tampoco la lee ni la escribe
+     * desde su propia clínica.
+     *
+     * @throws Exception si una aserción de MockMvc falla
+     */
+    @Test
+    @DisplayName("La nota de otra organización responde 404: ni se lee ni se escribe desde el tenant ajeno")
+    void laNotaDeOtraOrganizacionResponde404() throws Exception {
+        Usuario autoraB = sembrarCuentaDelMedico(organizacionB, medicoB);
+        sembrarHorarioDe(medicoB, tokenAdminB);
+        String citaB = sembrarCitaAtendida(organizacionB, pacienteB, medicoB, consultorioB, tokenAdminB);
+        String notaB = sembrarNotaDeLaCita(citaB, autoraB);
+        String rutaDeLasNotasB = "/api/v1/citas/" + citaB + "/notas";
+        String rutaDeLaNotaB = "/api/v1/notas/" + notaB;
+        String tokenMedicoA = tokenMedicoDeSuAgenda();
+
+        // La administración de A no alcanza la nota, la cita ni el paciente de B.
+        afirmar404(ejecutar(get(rutaDeLaNotaB), tokenAdminA), rutaDeLaNotaB, "NotaConsulta",
+                UUID.fromString(notaB));
+        afirmar404(ejecutar(get(rutaDeLasNotasB), tokenAdminA), rutaDeLasNotasB, "Cita",
+                UUID.fromString(citaB));
+        afirmar404(ejecutar(expedienteDe(pacienteB), tokenAdminA),
+                "/api/v1/pacientes/" + pacienteB.getId() + "/notas", "Paciente", pacienteB.getId());
+
+        // El médico de A no lee ni escribe la nota de la cita de otra organización.
+        afirmar404(ejecutar(get(rutaDeLaNotaB), tokenMedicoA), rutaDeLaNotaB, "NotaConsulta",
+                UUID.fromString(notaB));
+        afirmar404(ejecutar(put(rutaDeLaNotaB)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_DE_LA_NOTA_EDITADA), tokenMedicoA), rutaDeLaNotaB, "NotaConsulta",
+                UUID.fromString(notaB));
+        afirmar404(ejecutar(post(rutaDeLaNotaB + "/cerrar"), tokenMedicoA), rutaDeLaNotaB + "/cerrar",
+                "NotaConsulta", UUID.fromString(notaB));
+        afirmar404(ejecutar(post(rutaDeLaNotaB + "/correcciones")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_DE_LA_CORRECCION), tokenMedicoA), rutaDeLaNotaB + "/correcciones",
+                "NotaConsulta", UUID.fromString(notaB));
+        afirmar404(ejecutar(post(rutaDeLasNotasB)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_DE_LA_NOTA), tokenMedicoA), rutaDeLasNotasB, "Cita",
+                UUID.fromString(citaB));
+
+        // La nota de B quedó intacta y sin correcciones: ni el contenido ni el cierre se movieron.
+        ejecutar(get(rutaDeLaNotaB), tokenAdminB)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_NOTA))
+                .andExpect(jsonPath("$.cerradaEn").isEmpty());
+        ejecutar(get(rutaDeLasNotasB), tokenAdminB)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
+    }
+
+    /**
+     * La corrección no lleva organización propia: la hereda de su original, que llega por
+     * {@code correccion_de}. Por eso solo se alcanza desde la clínica del original, y desde otra responde
+     * el mismo 404 que una nota inexistente.
+     *
+     * @throws Exception si una aserción de MockMvc falla
+     */
+    @Test
+    @DisplayName("La corrección hereda la organización de su original y no se alcanza desde otra")
+    void laCorreccionHeredaLaOrganizacionDeSuOriginal() throws Exception {
+        Usuario autoraB = sembrarCuentaDelMedico(organizacionB, medicoB);
+        sembrarHorarioDe(medicoB, tokenAdminB);
+        String citaB = sembrarCitaAtendida(organizacionB, pacienteB, medicoB, consultorioB, tokenAdminB);
+        String originalB = sembrarNotaCerradaDeLaCita(citaB, autoraB);
+        String correccionB = sembrarCorreccionDeLaNota(originalB, autoraB);
+        String rutaDeLaCorreccionB = "/api/v1/notas/" + correccionB;
+        String tokenMedicoA = tokenMedicoDeSuAgenda();
+
+        // Desde su organización la corrección se lee y declara la cita y el paciente de la original.
+        ejecutar(get(rutaDeLaCorreccionB), tokenAdminB)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correccionDe").value(originalB))
+                .andExpect(jsonPath("$.citaId").value(citaB))
+                .andExpect(jsonPath("$.pacienteId").value(pacienteB.getId().toString()));
+
+        // Desde A la corrección no existe: no se lee, ni se edita, ni se cierra, ni se corrige.
+        afirmar404(ejecutar(get(rutaDeLaCorreccionB), tokenAdminA), rutaDeLaCorreccionB,
+                "NotaConsulta", UUID.fromString(correccionB));
+        afirmar404(ejecutar(put(rutaDeLaCorreccionB)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_DE_LA_NOTA_EDITADA), tokenMedicoA), rutaDeLaCorreccionB,
+                "NotaConsulta", UUID.fromString(correccionB));
+        afirmar404(ejecutar(post(rutaDeLaCorreccionB + "/cerrar"), tokenMedicoA),
+                rutaDeLaCorreccionB + "/cerrar", "NotaConsulta", UUID.fromString(correccionB));
+        afirmar404(ejecutar(post(rutaDeLaCorreccionB + "/correcciones")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_DE_LA_CORRECCION), tokenMedicoA),
+                rutaDeLaCorreccionB + "/correcciones", "NotaConsulta", UUID.fromString(correccionB));
+
+        // La cadena del original sigue con dos filas y la corrección sin cerrar.
+        ejecutar(get("/api/v1/citas/" + citaB + "/notas"), tokenAdminB)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+        ejecutar(get(rutaDeLaCorreccionB), tokenAdminB)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cerradaEn").isEmpty())
+                .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_CORRECCION));
+    }
+
+    /**
+     * La matriz de S7 del expediente, en tabla y por rol: las siete rutas con {@code PERMITIDA} o
+     * {@code DENEGADA}. El {@code 403} se afirma entero, y una celda permitida solo tiene que no ser
+     * {@code 403}: el código de éxito de cada una lo fijan las pruebas de arriba, aquí se fija el rol.
+     * Ningún cuerpo se valida porque la autorización corre antes.
+     *
+     * @throws Exception si una aserción de MockMvc falla
+     */
+    @Test
+    @DisplayName("MATRIZ S7: las siete celdas del expediente, por rol")
+    void matrizDelExpedienteSegunLaMatrizS7() throws Exception {
+        String cita = UUID.randomUUID().toString();
+        String nota = UUID.randomUUID().toString();
+        String paciente = UUID.randomUUID().toString();
+        var permitidas = new java.util.LinkedHashMap<String, Integer>();
+        var denegadas = new java.util.LinkedHashMap<String, Integer>();
+        int rutas = 0;
+        String tabla = """
+                POST /api/v1/citas/{cita}/notas ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
+                GET /api/v1/citas/{cita}/notas ADMIN=PERMITIDA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
+                GET /api/v1/pacientes/{paciente}/notas ADMIN=PERMITIDA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
+                GET /api/v1/notas/{nota} ADMIN=PERMITIDA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
+                PUT /api/v1/notas/{nota} ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
+                POST /api/v1/notas/{nota}/cerrar ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
+                POST /api/v1/notas/{nota}/correcciones ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
+                """;
+        List<String> rolesEvaluados = new java.util.ArrayList<>();
+        for (String linea : tabla.strip().split("\\n")) {
+            String[] partes = linea.strip().split("\\s+");
+            String metodo = partes[0];
+            String ruta = partes[1].replace("{cita}", cita).replace("{nota}", nota)
+                    .replace("{paciente}", paciente);
+            rutas++;
+            for (int columna = 2; columna < partes.length; columna++) {
+                String[] celda = partes[columna].split("=");
+                String rol = celda[0];
+                rolesEvaluados.add(rol);
+                var resultado = ejecutar(peticion(metodo, ruta,
+                        "GET".equals(metodo) ? null : "{}"), tokenDe(rol));
+                if ("PERMITIDA".equals(celda[1])) {
+                    permitidas.merge(rol, 1, Integer::sum);
+                    assertThat(resultado.andReturn().getResponse().getStatus())
+                            .as("S7 concede %s %s a %s: no puede ser 403", metodo, ruta, rol)
+                            .isNotEqualTo(403);
+                } else {
+                    denegadas.merge(rol, 1, Integer::sum);
+                    afirmar403(resultado, ruta);
+                }
+            }
+        }
+
+        assertThat(rutas).as("la matriz del expediente tiene siete rutas").isEqualTo(7);
+        assertThat(permitidas).as("las dos únicas lecturas que la administración conserva")
+                .containsOnlyKeys(ROL_ADMIN, ROL_MEDICO)
+                .containsEntry(ROL_ADMIN, 3)
+                .containsEntry(ROL_MEDICO, 7);
+        assertThat(denegadas).as("las celdas denegadas del expediente, incluida la escritura de ADMIN")
+                .containsOnlyKeys(ROL_ADMIN, ROL_RECEPCIONISTA, ROL_PACIENTE)
+                .containsEntry(ROL_ADMIN, 4)
+                .containsEntry(ROL_RECEPCIONISTA, 7)
+                .containsEntry(ROL_PACIENTE, 7);
+        assertThat(rolesEvaluados).as("cada fila evalúa los cuatro roles")
+                .hasSize(28)
+                .containsOnly(ROL_ADMIN, ROL_MEDICO, ROL_RECEPCIONISTA, ROL_PACIENTE);
+        afirmarQueNadaCambio("matriz del expediente");
+    }
+
+    /**
+     * Crea un bloque de horario del médico indicado, que es lo que permite agendar sobre él.
+     *
+     * @param medico              médico dueño de la agenda
+     * @param tokenAdministracion token que sí escribe la agenda
+     * @return identificador del bloque creado
+     * @throws Exception si una aserción de MockMvc falla
+     */
+    private String sembrarHorarioDe(Medico medico, String tokenAdministracion) throws Exception {
+        return idDe(ejecutar(post("/api/v1/medicos/" + medico.getId() + "/horarios")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_HORARIO_NUEVO), tokenAdministracion)
+                .andExpect(status().isCreated())
+                .andReturn());
+    }
+
+    /**
+     * Siembra la cuenta médica de la organización, que es el autor de las notas que se leen y se escriben.
+     *
+     * @param organizacion organización de la cuenta
+     * @param medico       médico al que la cuenta está vinculada
+     * @return la cuenta guardada
+     */
+    private Usuario sembrarCuentaDelMedico(Organizacion organizacion, Medico medico) {
+        return usuarioRepository.save(new Usuario(organizacion, medico, medico.getNombre(), null,
+                "medico-" + UUID.randomUUID() + "@prueba.test", RolUsuario.MEDICO,
+                UUID.fromString(ClaveRsaDePrueba.ID_USUARIO)));
+    }
+
+    /**
+     * Siembra una cita del médico y la lleva a {@code ATENDIDA} por el cambio de estado real: es el estado
+     * que el alta de la nota exige, y no un efecto del sembrado.
+     *
+     * @param organizacion        organización de los tres recursos
+     * @param paciente            paciente atendido
+     * @param medico              médico que atiende
+     * @param consultorio         consultorio de la atención
+     * @param tokenAdministracion token que opera la agenda completa
+     * @return identificador de la cita atendida
+     * @throws Exception si una aserción de MockMvc falla
+     */
+    private String sembrarCitaAtendida(Organizacion organizacion, Paciente paciente, Medico medico,
+            Consultorio consultorio, String tokenAdministracion) throws Exception {
+        String cita = sembrarCitaYaEmpezada(organizacion, paciente, medico, consultorio);
+        ejecutar(patch("/api/v1/citas/" + cita + "/estado")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"estado\":\"ATENDIDA\"}"), tokenAdministracion)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("ATENDIDA"));
+        return cita;
+    }
+
+    /**
+     * Siembra la cita que ya ocurrió, confirmada y con el inicio en el pasado: es de donde parte cualquier
+     * operación que exija una atención registrada, y el estado confirmado es el único origen de
+     * {@code ATENDIDA} en la matriz.
+     *
+     * @param organizacion organización de la cita
+     * @param paciente     paciente atendido
+     * @param medico       médico de la agenda
+     * @param consultorio  consultorio de la atención
+     * @return identificador de la cita sembrada
+     */
+    private String sembrarCitaYaEmpezada(Organizacion organizacion, Paciente paciente, Medico medico,
+            Consultorio consultorio) {
+        var cita = new Cita(organizacion, paciente, medico, consultorio,
+                fechaDeLaCitaYaEmpezada(9, 0), DURACION_DE_LA_CITA, MOTIVO_DE_LA_CITA);
+        cita.confirmar();
+        return citaRepository.saveAndFlush(cita).getId().toString();
+    }
+
+    /**
+     * Siembra la nota original en borrador de una cita ya atendida. Los casos de aislamiento siembran la
+     * nota por repositorio porque lo que ejercen es la lectura y la escritura sobre una nota que ya existe;
+     * el alta por HTTP tiene su propia prueba.
+     *
+     * @param citaId cita atendida que se documenta
+     * @param autor  cuenta que firma la nota
+     * @return identificador de la nota sembrada
+     */
+    private String sembrarNotaDeLaCita(String citaId, Usuario autor) {
+        var cita = citaRepository.findById(UUID.fromString(citaId)).orElseThrow();
+        return notaConsultaRepository.saveAndFlush(new NotaConsulta(cita, autor, CONTENIDO_DE_LA_NOTA))
+                .getId().toString();
+    }
+
+    /**
+     * Siembra la nota original ya cerrada, que es el estado del que parte una corrección.
+     *
+     * @param citaId cita atendida que se documenta
+     * @param autor  cuenta que firma la nota
+     * @return identificador de la nota cerrada
+     */
+    private String sembrarNotaCerradaDeLaCita(String citaId, Usuario autor) {
+        var cita = citaRepository.findById(UUID.fromString(citaId)).orElseThrow();
+        var nota = new NotaConsulta(cita, autor, CONTENIDO_DE_LA_NOTA);
+        nota.cerrar(OffsetDateTime.now());
+        return notaConsultaRepository.saveAndFlush(nota).getId().toString();
+    }
+
+    /**
+     * Siembra una corrección de la original indicada: nace sin cita y llega a ella por {@code correccion_de}.
+     *
+     * @param originalId nota original y cerrada
+     * @param autor      cuenta que firma la corrección
+     * @return identificador de la corrección sembrada
+     */
+    private String sembrarCorreccionDeLaNota(String originalId, Usuario autor) {
+        var original = notaConsultaRepository.findById(UUID.fromString(originalId)).orElseThrow();
+        return notaConsultaRepository
+                .saveAndFlush(new NotaConsulta(autor, CONTENIDO_DE_LA_CORRECCION, original))
+                .getId().toString();
+    }
+
+    /**
+     * Lectura del expediente de un paciente con el rango que cubre lo que la prueba acaba de escribir: el
+     * rango es obligatorio y semiabierto, y el instante de creación es el del reloj.
+     *
+     * @param paciente paciente dueño del expediente
+     * @return la petición lista para ejecutarse
+     */
+    private static MockHttpServletRequestBuilder expedienteDe(Paciente paciente) {
+        var ahora = OffsetDateTime.now();
+        return get("/api/v1/pacientes/" + paciente.getId() + "/notas")
+                .param("desde", ahora.minusDays(1).toString())
+                .param("hasta", ahora.plusDays(1).toString());
+    }
+
+    /**
+     * Cuerpo del alta de una cita para los recursos indicados: el sembrado de los dos tenants necesita
+     * paciente y consultorio de cada uno, que el cuerpo de las pruebas de citas fija al tenant A.
+     *
+     * @param paciente    paciente atendido
+     * @param medico      médico que atiende
+     * @param consultorio consultorio de la atención
+     * @param hora        hora de inicio, dentro del bloque sembrado (09:00–11:00)
+     * @param minuto      minuto de inicio
+     * @return cuerpo JSON de la petición
+     */
+    private static String cuerpoDeAltaDeCitaDe(Paciente paciente, Medico medico,
+            Consultorio consultorio, int hora, int minuto) {
+        return """
+                {"pacienteId":"%s","medicoId":"%s","consultorioId":"%s","fechaHora":"%s","motivo":"Revisión de control"}
+                """.formatted(paciente.getId(), medico.getId(), consultorio.getId(),
+                fechaDeCita(hora, minuto));
+    }
+
+    // ------------------------------------------------------------------
     // PACIENTE y MEDICO: celdas denegadas de la matriz
     // ------------------------------------------------------------------
 
     /**
-     * Celdas {@code 403} de la matriz: las cuarenta y tres operaciones para {@code PACIENTE}, las
-     * veintisiete que {@code MEDICO} no tiene permitidas y las veintitrés que {@code RECEPCIONISTA}
+     * Celdas {@code 403} de la matriz: las cincuenta operaciones para {@code PACIENTE}, las
+     * veintisiete que {@code MEDICO} no tiene permitidas y las treinta que {@code RECEPCIONISTA}
      * no tiene, todas con el tenant correcto en el path para que lo que se ejerza sea el rol y no
-     * el aislamiento. Las dieciséis celdas que la matriz concede a {@code MEDICO} no aparecen aquí:
+     * el aislamiento. Las veintitrés celdas que la matriz concede a {@code MEDICO} no aparecen aquí:
      * cuatro se ejercen en {@link #medicoLeeSuPropioTenant()}, una en
      * {@link #medicoLeeElNombreDeSuPropiaOrganizacion()}, dos en
      * {@link #medicoLeePacientesDeSuPropioTenant()}, cinco en
      * {@link #medicoOperaSuPropiaAgendaDeHorarios()}, una en
-     * {@link #medicoLeeLosConsultoriosDeSuPropioMedico()} y tres en
-     * {@link #medicoRegistraLaAtencionDeSuPropiaAgendaDeCitas()}. Las veinte celdas de
+     * {@link #medicoLeeLosConsultoriosDeSuPropioMedico()}, tres en
+     * {@link #medicoRegistraLaAtencionDeSuPropiaAgendaDeCitas()} y siete en
+     * {@link #medicoOperaLasSieteCeldasDelExpedienteDeSuPropiaCita()}. Las veinte celdas de
      * {@code RECEPCIONISTA} tampoco: se ejercen en las pruebas {@code recepcion*}.
      *
      * @return rol, descripción de la operación, método, ruta y cuerpo de cada celda denegada
@@ -1783,10 +2296,10 @@ class AislamientoYMatrizRbacTest {
     }
 
     /**
-     * Las catorce celdas que S3 concede a {@code RECEPCIONISTA}: la lectura de la propia
-     * organización, las siete lecturas de consultorios, médicos, horarios y consultorios
-     * asignados, las dos lecturas de pacientes y las cuatro escrituras de pacientes. La escritura
-     * de la agenda y de los catálogos no está entre ellas.
+     * Las veinte celdas que la matriz concede a {@code RECEPCIONISTA}: las catorce de S3 —la lectura de
+     * la propia organización, las siete lecturas de consultorios, médicos, horarios y consultorios
+     * asignados, las dos lecturas de pacientes y las cuatro escrituras de pacientes— y las seis de citas.
+     * La escritura de la agenda, de los catálogos y del expediente no está entre ellas.
      *
      * @param descripcion descripción de la operación
      * @return {@code true} si la celda está permitida para {@code RECEPCIONISTA}
@@ -1898,19 +2411,38 @@ class AislamientoYMatrizRbacTest {
                         "{\"motivo\":\"La paciente reprogramó por viaje\"}"),
                 Arguments.of(rol, "POST reprogramar cita", "POST",
                         "/api/v1/citas/" + UUID.randomUUID() + "/reprogramar",
-                        cuerpoDeReprogramacionDeCita(9, 30)));
+                        cuerpoDeReprogramacionDeCita(9, 30)),
+                // Expediente: las siete celdas de S7. Denegadas a recepción y a paciente, y a la
+                // administración en todo lo que escribe contenido clínico.
+                Arguments.of(rol, "POST nota de la cita", "POST",
+                        "/api/v1/citas/" + UUID.randomUUID() + "/notas", CUERPO_DE_LA_NOTA),
+                Arguments.of(rol, "GET notas de la cita", "GET",
+                        "/api/v1/citas/" + UUID.randomUUID() + "/notas", null),
+                Arguments.of(rol, "GET expediente del paciente", "GET",
+                        "/api/v1/pacientes/" + UUID.randomUUID() + "/notas", null),
+                Arguments.of(rol, "GET nota por id", "GET",
+                        "/api/v1/notas/" + UUID.randomUUID(), null),
+                Arguments.of(rol, "PUT nota", "PUT",
+                        "/api/v1/notas/" + UUID.randomUUID(), CUERPO_DE_LA_NOTA_EDITADA),
+                Arguments.of(rol, "POST cerrar nota", "POST",
+                        "/api/v1/notas/" + UUID.randomUUID() + "/cerrar", null),
+                Arguments.of(rol, "POST corregir nota", "POST",
+                        "/api/v1/notas/" + UUID.randomUUID() + "/correcciones",
+                        CUERPO_DE_LA_CORRECCION));
     }
 
     /**
-     * Las dieciséis celdas que la matriz concede a {@code MEDICO}: las siete lecturas de su propio
+     * Las veintitrés celdas que la matriz concede a {@code MEDICO}: las siete lecturas de su propio
      * tenant —organización, consultorios, médicos y pacientes—, los cinco endpoints de horarios, la
-     * lista de consultorios asignados a su propio médico y las tres celdas de citas que conserva. Que
-     * las de horarios, la de la asignación y las de citas acaben en {@code 2xx} exige además que el
-     * actor sea el médico dueño de la agenda o de los consultorios, y esa mitad la comprueba el service
-     * contra el vínculo {@code usuario.medico_id} de la cuenta del token; aquí solo se fija que el rol
-     * no es lo que deniega. El alta, la cancelación y la reprogramación de citas no están en la lista:
-     * son de administración y recepción. En el cambio de estado el rol entra, pero el service solo le
-     * deja registrar la atención.
+     * lista de consultorios asignados a su propio médico, las tres celdas de citas que conserva y las
+     * siete del expediente. Que las de horarios, la de la asignación, las de citas y las del expediente
+     * acaben en {@code 2xx} exige
+     * además que el actor sea el médico dueño de la agenda o de la cita —y, en una corrección, de la cita de
+     * su original—, y esa mitad la comprueba el service contra el vínculo {@code usuario.medico_id} de la
+     * cuenta del token; aquí solo se fija que el rol no es lo que deniega. El alta, la cancelación y la
+     * reprogramación de citas no están en la lista: son de administración y recepción. En el cambio de
+     * estado el rol entra, pero el service solo le deja registrar la atención; en el expediente entra entero,
+     * pero el service solo le deja escribir la nota de su propia cita.
      *
      * @param descripcion descripción de la operación
      * @return {@code true} si la celda está permitida para {@code MEDICO}
@@ -1922,7 +2454,9 @@ class AislamientoYMatrizRbacTest {
                 "GET pacientes anidados", "GET paciente por id", "POST horario",
                 "GET horarios anidados", "GET horario por id", "PUT horario", "DELETE horario",
                 "GET consultorios del médico",
-                "GET agenda del médico", "GET cita por id", "PATCH estado de cita")
+                "GET agenda del médico", "GET cita por id", "PATCH estado de cita",
+                "POST nota de la cita", "GET notas de la cita", "GET expediente del paciente",
+                "GET nota por id", "PUT nota", "POST cerrar nota", "POST corregir nota")
                 .contains(descripcion);
     }
 

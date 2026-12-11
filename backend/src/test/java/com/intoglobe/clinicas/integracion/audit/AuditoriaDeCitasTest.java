@@ -55,7 +55,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 /**
- * Auditoría de las cuatro operaciones del ciclo de la cita (S8 de la tarjeta 07, ADR-014).
+ * Auditoría de las seis operaciones del ciclo de la cita (ADR-014).
  *
  * <p>Es lo que hace verdadera la decisión de que la fila de {@code cita} guarde solo la categoría de quien
  * cancela: el usuario concreto, el tenant y el instante quedan aquí. Por eso las pruebas afirman sobre el
@@ -227,6 +227,44 @@ class AuditoriaDeCitasTest {
         assertThat(nueva.citaOrigenId()).isEqualTo(CITA_ID);
     }
 
+    @Test
+    @DisplayName("la consulta por id emite un único evento con la cita leída")
+    void laConsultaPorIdEmiteUnEventoConLaCita() {
+        var escenario = escenario(EstadoCita.CONFIRMADA);
+        alojarLaCita(escenario);
+
+        citaService.buscarPorId(CITA_ID, actor("ADMIN"));
+
+        assertThat(auditoria.eventos()).hasSize(1);
+        var evento = auditoria.eventos().getFirst();
+        assertThat(evento.accion()).isEqualTo(AccionAuditada.CONSULTA_DE_CITA);
+        assertThat(evento.recurso()).isEqualTo(RecursoAuditado.CITA);
+        assertThat(evento.actor()).isEqualTo(new ActorDeLaPeticion(USUARIO_ID, ORGANIZACION_ID));
+        assertThat(evento.objeto()).isEqualTo(new ObjetoAuditado.RegistroUnico(CITA_ID));
+    }
+
+    @Test
+    @DisplayName("el listado de la agenda se audita por el número de citas expuestas, nunca por sus ids")
+    void elListadoDeLaAgendaEmiteElConteo() {
+        var escenario = escenario(EstadoCita.CONFIRMADA);
+        when(medicoRepository.buscarPorIdYOrganizacion(MEDICO_ID, ORGANIZACION_ID))
+                .thenReturn(Optional.of(escenario.medico()));
+        when(citaRepository.listarPorMedicoYRango(MEDICO_ID, ORGANIZACION_ID, FUTURA,
+                FUTURA.plusDays(1))).thenReturn(List.of(escenario.cita(), escenario.cita()));
+
+        citaService.listarPorMedicoYRango(MEDICO_ID, actor("ADMIN"), FUTURA, FUTURA.plusDays(1));
+
+        assertThat(auditoria.eventos()).hasSize(1);
+        var evento = auditoria.eventos().getFirst();
+        assertThat(evento.accion()).isEqualTo(AccionAuditada.LISTADO_DE_CITAS);
+        assertThat(evento.recurso()).isEqualTo(RecursoAuditado.CITA);
+        assertThat(evento.actor()).isEqualTo(new ActorDeLaPeticion(USUARIO_ID, ORGANIZACION_ID));
+        assertThat(evento.objeto())
+                .as("un listado se audita por su tamaño y no por los identificadores de todo un día de agenda")
+                .isEqualTo(new ObjetoAuditado.ConjuntoDeRegistros(2))
+                .isNotInstanceOf(ObjetoAuditado.RegistroUnico.class);
+    }
+
     // ------------------------------------------------------------------
     // Un rechazo no es una operación concedida
     // ------------------------------------------------------------------
@@ -254,6 +292,18 @@ class AuditoriaDeCitasTest {
 
         assertThatThrownBy(() -> citaService.cancelar(CITA_ID, actor("ADMIN"), MOTIVO_CANCELACION))
                 .isInstanceOf(TransicionDeEstadoNoPermitidaException.class);
+
+        assertThat(auditoria.eventos()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("una consulta de una cita ajena responde 404 y no emite evento")
+    void laConsultaDeUnaCitaAjenaNoEmiteEvento() {
+        when(citaRepository.buscarPorIdYOrganizacion(CITA_ID, ORGANIZACION_ID))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> citaService.buscarPorId(CITA_ID, actor("ADMIN")))
+                .isInstanceOf(ResourceNotFoundException.class);
 
         assertThat(auditoria.eventos()).isEmpty();
     }

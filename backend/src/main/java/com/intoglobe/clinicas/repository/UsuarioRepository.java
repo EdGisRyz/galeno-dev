@@ -90,6 +90,23 @@ public interface UsuarioRepository extends JpaRepository<Usuario, UUID> {
             @Param("id") UUID id, @Param("orgId") UUID organizacionId);
 
     /**
+     * Recupera la cuenta autenticada de la petición por el sujeto del token, acotada a su organización.
+     *
+     * <p>El claim {@code sub} es el {@code auth_user_id} de la cuenta, no la clave primaria de la fila: buscarlo
+     * por {@code id} devolvería vacío para cualquier cuenta real y confundiría un {@code sub} que no existe con
+     * un recurso inexistente. Es la hermana de {@link #buscarMedicoIdDeLaCuentaAutenticada}, y la misma regla
+     * que aplica {@link com.intoglobe.clinicas.security.MedicoDelActor}, para que el actor se resuelva con un
+     * solo criterio en todo el backend.</p>
+     *
+     * @param authUserId     claim {@code sub} del token: identidad de autenticación de la cuenta
+     * @param organizacionId organización dueña según el token de la petición
+     * @return la cuenta si existe en esa organización; vacío en cualquier otro caso
+     */
+    @Query("SELECT u FROM Usuario u WHERE u.authUserId = :authUserId AND u.organizacion.id = :orgId")
+    Optional<Usuario> buscarPorAuthUserIdYOrganizacion(
+            @Param("authUserId") UUID authUserId, @Param("orgId") UUID organizacionId);
+
+    /**
      * Resuelve el médico al que está vinculada la cuenta autenticada de la petición.
      *
      * <p>El claim {@code sub} del token es el {@code auth_user_id} de la cuenta, no su clave primaria, y

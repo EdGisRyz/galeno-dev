@@ -75,7 +75,11 @@ import tools.jackson.databind.json.JsonMapper;
  * organización, {@code 403} cuando un token {@code MEDICO} opera la agenda de un colega o su cuenta
  * no tiene médico asociado, y {@code 403} con su propio motivo cuando un {@code MEDICO} intenta en su
  * propia cita un estado que no es la atención: ahí el estado sería válido y lo que falta es el
- * permiso, así que no es el {@code 409} de la matriz. {@code PacienteService} aplica el mismo
+ * permiso, así que no es el {@code 409} de la matriz. {@code NotaConsultaService} aplica el mismo
+ * criterio al expediente: {@code 404} por la nota, la cita o el paciente de otra organización,
+ * {@code 403} cuando un {@code MEDICO} escribe sobre la cita de un colega —en una corrección, sobre
+ * la cita de su original— y lectura sin límite de autor dentro de la organización.
+ * {@code PacienteService} aplica el mismo
  * criterio: {@code 403} si el path no es el del claim (delega en
  * {@link TenantAccessGuard#exigirMismoTenant}) y {@code 404} por
  * un paciente de otra organización, que es la misma respuesta que un identificador inexistente
@@ -95,7 +99,7 @@ import tools.jackson.databind.json.JsonMapper;
  * y el service se conservan intactos para ese flujo; reabrir la celda exige una prueba de que la
  * organización creada es alcanzable.</p>
  *
- * <p>{@code PACIENTE} recibe {@code 403} en las cuarenta y tres operaciones porque no se emiten
+ * <p>{@code PACIENTE} recibe {@code 403} en las cincuenta operaciones porque no se emiten
  * tokens {@code PACIENTE} —el rol existe en el schema, para una implementación futura—: cuando se
  * emitan necesitarán sus celdas aquí. {@code RECEPCIONISTA} tiene las suyas en la tabla; lo que no
  * tiene es escritura sobre agenda, catálogo, cuentas ni organización, y esas celdas responden
@@ -137,6 +141,9 @@ public class SecurityConfig {
 
     /** Ruta base de las citas pedidas por id y de sus tres verbos de ciclo de vida. */
     private static final String RUTA_CITAS = "/api/v1/citas";
+
+    /** Ruta base de la nota de consulta pedida por id, de su cierre y de sus correcciones. */
+    private static final String RUTA_NOTAS = "/api/v1/notas";
 
     /** Ruta base del onboarding público: el alta de una clínica y el catálogo de planes. */
     private static final String RUTA_ONBOARDING = "/api/v1/onboarding";
@@ -304,6 +311,23 @@ public class SecurityConfig {
                         .hasAnyRole(ROL_ADMIN, ROL_RECEPCIONISTA)
                         .requestMatchers(HttpMethod.POST, RUTA_CITAS + "/*/reprogramar")
                         .hasAnyRole(ROL_ADMIN, ROL_RECEPCIONISTA)
+                        // Expediente: el contenido clínico lo escribe solo el médico de la cita —y esa
+                        // mitad la aplica NotaConsultaService contra la cita y el claim—; el ADMIN lee
+                        // el expediente de su organización y no lo escribe, RECEPCIONISTA no entra y
+                        // PACIENTE queda cerrado por el fallback.
+                        .requestMatchers(HttpMethod.POST, RUTA_CITAS + "/*/notas")
+                        .hasRole(ROL_MEDICO)
+                        .requestMatchers(HttpMethod.GET, RUTA_CITAS + "/*/notas")
+                        .hasAnyRole(ROL_ADMIN, ROL_MEDICO)
+                        .requestMatchers(HttpMethod.GET, RUTA_PACIENTES + "/*/notas")
+                        .hasAnyRole(ROL_ADMIN, ROL_MEDICO)
+                        .requestMatchers(HttpMethod.GET, RUTA_NOTAS + "/*")
+                        .hasAnyRole(ROL_ADMIN, ROL_MEDICO)
+                        .requestMatchers(HttpMethod.PUT, RUTA_NOTAS + "/*").hasRole(ROL_MEDICO)
+                        .requestMatchers(HttpMethod.POST, RUTA_NOTAS + "/*/cerrar")
+                        .hasRole(ROL_MEDICO)
+                        .requestMatchers(HttpMethod.POST, RUTA_NOTAS + "/*/correcciones")
+                        .hasRole(ROL_MEDICO)
                         // Deny-by-default (ADR-013): lo no declarado queda cerrado; una ruta
                         // inexistente conserva el 401/404.
                         .anyRequest().access(new DenyByDefaultAuthorizationManager(mapeosDeHandler)))

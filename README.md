@@ -4,7 +4,7 @@ Residencia profesional InToGlobe · ago-2026 a feb-2027 · ITOaxaca
 
 ---
 
-## Prerequisitos
+## Requisitos previos
 
 | Herramienta | Versión         | Nota |
 |---|-----------------|---|
@@ -214,7 +214,7 @@ cd frontend && pnpm run build       # typecheck + build de producción
 ```
 ├── backend/    Spring Boot 4.0.8 · multicapa (controller → service → repository)
 ├── frontend/   Vite 8 + React 19 + TS · multicapa (features/, lib/, store/)
-├── wiremock/   mappings y __files de los 5 mocks (Aun pendiente)
+├── wiremock/   mappings y __files de los 5 mocks (Aún pendiente)
 ├── docs/       documentación técnica
 └── .github/    CI (java + frontend) y dependabot
 ```
