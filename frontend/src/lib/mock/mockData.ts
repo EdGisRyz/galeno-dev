@@ -67,8 +67,9 @@ export const mockClinicRooms: Consultorio[] = [
 ];
 
 // `duracionConsultaMin` no existe en `MedicoResponse`: la duración real vive por bloque en
-// `HorarioMedico.duracionConsulta`. Se conserva aquí solo como atajo mock-only para que la Agenda
-// (sin contrato real de Citas) sugiera una duración al elegir médico — ver AgendaPage.tsx.
+// `HorarioMedico.duracionConsulta`. Se conserva aquí solo como atajo del mock: el alta de cita del
+// contrato no envía la duración, así que el adaptador la hereda del bloque que contiene la hora (o
+// de este valor si la fecha cae fuera de todo bloque).
 export const mockDoctors: (Medico & { duracionConsultaMin?: number })[] = [
   {
     id: 'med-001',
@@ -211,48 +212,51 @@ export const mockPatients: Paciente[] = [
 export const mockAppointments: Cita[] = [
   {
     id: 'apt-001',
-    organizacion_id: 'org-001',
-    paciente_id: 'pac-001',
-    medico_id: 'med-001',
-    consultorio_id: 'room-101',
-    fecha_hora: new Date(new Date().setHours(10, 0, 0, 0)).toISOString(),
-    duracion_min: 30,
+    organizacionId: 'org-001',
+    pacienteId: 'pac-001',
+    medicoId: 'med-001',
+    consultorioId: 'room-101',
+    fechaHora: new Date(new Date().setHours(10, 0, 0, 0)).toISOString(),
+    duracionMin: 30,
     estado: 'CONFIRMADA',
     motivo: 'Seguimiento de control de presión y cefalea intermitente',
-    created_at: new Date('2026-03-10').toISOString(),
-    paciente: mockPatients[0],
-    medico: mockDoctors[0],
-    consultorio: mockClinicRooms[0],
+    motivoCancelacion: null,
+    canceladaEn: null,
+    canceladaPor: null,
+    citaOrigenId: null,
+    createdAt: new Date('2026-03-10').toISOString(),
   },
   {
     id: 'apt-002',
-    organizacion_id: 'org-001',
-    paciente_id: 'pac-002',
-    medico_id: 'med-001',
-    consultorio_id: 'room-101',
-    fecha_hora: new Date(new Date().setHours(11, 0, 0, 0)).toISOString(),
-    duracion_min: 30,
+    organizacionId: 'org-001',
+    pacienteId: 'pac-002',
+    medicoId: 'med-001',
+    consultorioId: 'room-101',
+    fechaHora: new Date(new Date().setHours(11, 0, 0, 0)).toISOString(),
+    duracionMin: 30,
     estado: 'SIN_CONFIRMAR',
     motivo: 'Revisión general y fatiga persistente',
-    created_at: new Date('2026-03-11').toISOString(),
-    paciente: mockPatients[1],
-    medico: mockDoctors[0],
-    consultorio: mockClinicRooms[0],
+    motivoCancelacion: null,
+    canceladaEn: null,
+    canceladaPor: null,
+    citaOrigenId: null,
+    createdAt: new Date('2026-03-11').toISOString(),
   },
   {
     id: 'apt-003',
-    organizacion_id: 'org-001',
-    paciente_id: 'pac-003',
-    medico_id: 'med-002',
-    consultorio_id: 'room-102',
-    fecha_hora: new Date(new Date().setHours(12, 0, 0, 0)).toISOString(),
-    duracion_min: 45,
+    organizacionId: 'org-001',
+    pacienteId: 'pac-003',
+    medicoId: 'med-002',
+    consultorioId: 'room-102',
+    fechaHora: new Date(new Date().setHours(12, 0, 0, 0)).toISOString(),
+    duracionMin: 45,
     estado: 'CONFIRMADA',
     motivo: 'Control de crecimiento de los 6 años y certificado médico',
-    created_at: new Date('2026-03-12').toISOString(),
-    paciente: mockPatients[2],
-    medico: mockDoctors[1],
-    consultorio: mockClinicRooms[1],
+    motivoCancelacion: null,
+    canceladaEn: null,
+    canceladaPor: null,
+    citaOrigenId: null,
+    createdAt: new Date('2026-03-12').toISOString(),
   },
 ];
 

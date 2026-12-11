@@ -7,7 +7,7 @@ export interface AgendaSidebarProps {
   motivos: MotivoCita[];
   onAgregarMotivo: (nombre: string) => void;
   onNuevaCita: () => void;
-  /** ADMIN solo consulta la agenda: no agenda citas (ver `AgendaPage`). */
+  /** Alta de cita: ADMIN y RECEPCIONISTA (ver `permisosDeCita.ts`). */
   puedeAgendar?: boolean;
   /** Solo ADMIN (H18): registra una ausencia sin salir de Agenda. */
   onRegistrarAusencia?: () => void;
@@ -37,27 +37,33 @@ export function AgendaSidebar({
 
   return (
     <div className="space-y-4">
-      {puedeAgendar ? (
+      {puedeAgendar && (
         <Button variant="primary" className="w-full" onClick={onNuevaCita} leftIcon={<Plus className="w-4 h-4 text-[#88BDDC]" />}>
           Nueva Cita
         </Button>
-      ) : onRegistrarAusencia ? (
+      )}
+
+      {onRegistrarAusencia && (
         <div className="space-y-1.5">
           <Button
-            variant="primary"
+            variant="outline"
             className="w-full"
             onClick={onRegistrarAusencia}
-            leftIcon={<CalendarOff className="w-4 h-4 text-[#88BDDC]" />}
+            leftIcon={<CalendarOff className="w-4 h-4" />}
           >
             Registrar Ausencia
           </Button>
-          <p className="text-[11px] text-[#94A3B8] px-1 text-center">
-            Modo de solo lectura: solo recepción y los médicos agendan citas.
-          </p>
+          {puedeAgendar && (
+            <p className="text-[11px] text-[#94A3B8] px-1 text-center">
+              Una ausencia bloquea los huecos del médico en el calendario.
+            </p>
+          )}
         </div>
-      ) : (
+      )}
+
+      {!puedeAgendar && !onRegistrarAusencia && (
         <div className="px-3 py-2.5 rounded-xl bg-[#F1F5F9] text-[#64748B] text-xs text-center">
-          Modo de solo lectura: solo recepción y los médicos agendan citas.
+          Modo de solo lectura: el alta de citas es de recepción y administración.
         </div>
       )}
 

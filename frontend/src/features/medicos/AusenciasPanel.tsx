@@ -64,9 +64,9 @@ export function AusenciasPanel({ medico }: AusenciasPanelProps) {
 
   const citasEnElRango = citas.filter(
     (c) =>
-      c.medico_id === medico.id &&
+      c.medicoId === medico.id &&
       c.estado !== 'CANCELADA' &&
-      citaDentroDelRango(c.fecha_hora, form.fechaInicio, form.fechaFin),
+      citaDentroDelRango(c.fechaHora, form.fechaInicio, form.fechaFin),
   );
 
   const handleSubmit = (e: React.FormEvent) => {

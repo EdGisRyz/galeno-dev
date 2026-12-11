@@ -65,9 +65,9 @@ export function calcularDisponibilidad({
 
   const citasDelDia = citas.filter(
     (c) =>
-      c.medico_id === medicoId &&
+      c.medicoId === medicoId &&
       c.estado !== 'CANCELADA' &&
-      fechaYHoraLocal(c.fecha_hora).fecha === fecha,
+      fechaYHoraLocal(c.fechaHora).fecha === fecha,
   );
 
   const ahora = new Date();
@@ -86,8 +86,8 @@ export function calcularDisponibilidad({
       const fin = aHoraHHmm(cursor + duracion);
 
       const ocupado = citasDelDia.some((c) => {
-        const inicioCita = fechaYHoraLocal(c.fecha_hora).hora;
-        const finCita = aHoraHHmm(aMinutos(inicioCita) + c.duracion_min);
+        const inicioCita = fechaYHoraLocal(c.fechaHora).hora;
+        const finCita = aHoraHHmm(aMinutos(inicioCita) + c.duracionMin);
         return inicio < finCita && inicioCita < fin;
       });
       if (ocupado) continue;

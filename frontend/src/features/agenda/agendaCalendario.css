@@ -41,6 +41,22 @@
   text-decoration: line-through;
 }
 
+/* Estado terminal en el calendario, no solo en el detalle: una cita atendida se ve cumplida, una
+   no asistida se tacha y una reagendada se atenúa porque su horario ya no es el vigente. */
+.agenda-calendario .fc-event.cita-atendida {
+  opacity: 0.85;
+  box-shadow: inset 3px 0 0 #047857;
+}
+
+.agenda-calendario .fc-event.cita-no-asistio {
+  opacity: 0.6;
+  text-decoration: line-through;
+}
+
+.agenda-calendario .fc-event.cita-reagendada {
+  opacity: 0.55;
+}
+
 .agenda-calendario .fc-theme-standard td,
 .agenda-calendario .fc-theme-standard th {
   border-color: var(--fc-border-color);

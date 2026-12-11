@@ -15,13 +15,14 @@ import {
   mockDiagnoses,
   mockPrescriptions,
 } from './mockData';
-import type { Cita, EstadoCita } from '@/features/citas/citas.types';
+import type { CanceladaPor, Cita, EstadoCita } from '@/features/citas/citas.types';
 import type { Paciente } from '@/features/pacientes/pacientes.types';
 import type { Consultorio } from '@/features/consultorios/consultorios.types';
 import type { Medico, HorarioMedico } from '@/features/medicos/medicos.types';
 import type { Usuario } from '@/features/usuarios/usuarios.types';
 import type { Diagnostico } from '@/features/expediente/expediente.types';
 import type { MarcaClinica, SoapNote, Prescription } from '@/types/futuro.types';
+import { fechaYHoraLocal } from '@/lib/fechaLocal';
 
 type MedicoMock = Medico & { duracionConsultaMin?: number };
 
@@ -1332,12 +1333,115 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
     }
 
     // ─────────────────────────────────────────
-    // CITAS & AGENDA
+    // CITAS & AGENDA — las seis rutas del `CitaController`, con el contrato plano en camelCase:
+    // la cita lleva `pacienteId`, `medicoId` y `consultorioId`, nunca las entidades embebidas.
     // ─────────────────────────────────────────
-    if (ruta.includes('/citas') && method === 'get') {
+    const agendaDelMedico = ruta.match(/^\/medicos\/([^/]+)\/citas\/?$/);
+    const citasDeLaOrganizacion = ruta.match(/^\/organizaciones\/([^/]+)\/citas\/?$/);
+    const citaPorId = ruta.match(/^\/citas\/([^/]+)\/?$/);
+    const estadoDeCita = ruta.match(/^\/citas\/([^/]+)\/estado\/?$/);
+    const cancelacionDeCita = ruta.match(/^\/citas\/([^/]+)\/cancelar\/?$/);
+    const reprogramacionDeCita = ruta.match(/^\/citas\/([^/]+)\/reprogramar\/?$/);
+
+    /** Cuerpo de la petición, venga como objeto o como JSON. */
+    const cuerpoDeLaPeticion = () =>
+      typeof config.data === 'string' ? JSON.parse(config.data) : config.data;
+
+    /**
+     * Rechazo con la forma del backend (`ErrorResponse.mensaje`). Se lanza en vez de devolverse
+     * porque el veredicto de estado (`settle`) vive dentro de los adaptadores integrados de Axios:
+     * un `status` 4xx devuelto por un adaptador propio resolvería la promesa y la pantalla nunca
+     * ejercitaría su rama de error en desarrollo.
+     */
+    const rechazo = (status: number, statusText: string, mensaje: string): never => {
+      throw new AxiosError(
+        `Request failed with status code ${status}`,
+        AxiosError.ERR_BAD_REQUEST,
+        config,
+        undefined,
+        { data: { codigo: status, error: statusText, mensaje }, status, statusText, headers: {}, config },
+      );
+    };
+
+    /** Parámetro de la petición, venga en `params` o ya serializado en la URL. */
+    const parametro = (nombre: string): string | null => {
+      const deLaUrl = new URLSearchParams(url.split('?')[1] ?? '').get(nombre);
+      const deParams = (config.params as Record<string, unknown> | undefined)?.[nombre];
+      return typeof deParams === 'string' ? deParams : deLaUrl;
+    };
+
+    /**
+     * Duración que el backend hereda del bloque de horario del médico que contiene el inicio; si la
+     * fecha cae fuera de todo bloque, el atajo del mock. El mock no valida horario ni solapamiento
+     * —eso exige mirar la agenda entera—, igual que el resto de sus simplificaciones documentadas.
+     */
+    const duracionDelBloque = (medicoId: string, fechaHora: string): number => {
+      const { fecha, hora } = fechaYHoraLocal(fechaHora);
+      const diaSemana = new Date(`${fecha}T00:00:00`).getDay();
+      const bloque = horarios.find(
+        (h) =>
+          h.medicoId === medicoId &&
+          h.diaSemana === diaSemana &&
+          h.horaInicio.slice(0, 5) <= hora &&
+          hora < h.horaFin.slice(0, 5),
+      );
+      return bloque?.duracionConsulta ?? medicos.find((m) => m.id === medicoId)?.duracionConsultaMin ?? 30;
+    };
+
+    /** Categoría de quien cancela: el backend la deriva del rol del token, nunca del cuerpo. */
+    const categoriaDeCancelacion = (cfg: InternalAxiosRequestConfig): CanceladaPor => {
+      const header = cfg.headers?.get?.('Authorization') as string | undefined;
+      const payload = header?.replace(/^Bearer\s+/i, '').split('.')[1];
+      if (!payload) return 'ADMIN';
+      try {
+        const rol = JSON.parse(atob(payload)).role;
+        if (rol === 'MEDICO' || rol === 'RECEPCIONISTA' || rol === 'PACIENTE') return rol;
+        return 'ADMIN';
+      } catch {
+        return 'ADMIN';
+      }
+    };
+
+    /** Una cita viva es la que todavía admite cancelación, cambio de estado o reprogramación. */
+    const esCitaViva = (estado: EstadoCita) =>
+      estado === 'SIN_CONFIRMAR' || estado === 'CONFIRMADA';
+
+    const reemplazarCita = (actualizada: Cita) => {
+      appointments = appointments.map((c) => (c.id === actualizada.id ? actualizada : c));
+    };
+
+    const citaDelMock = (id: string) => appointments.find((c) => c.id === id);
+
+    const respuestaCita = (cita: Cita, status = 200, statusText = 'OK') => {
+      config.adapter = async () => ({ data: cita, status, statusText, headers: {}, config });
+      return config;
+    };
+
+    // GET /medicos/{medicoId}/citas?desde=&hasta= — rango semiabierto, ambos extremos obligatorios.
+    if (agendaDelMedico && method === 'get') {
       await delay();
+      const medicoId = agendaDelMedico[1];
+      const desdeMs = Date.parse(parametro('desde') ?? '');
+      const hastaMs = Date.parse(parametro('hasta') ?? '');
+      if (Number.isNaN(desdeMs) || Number.isNaN(hastaMs) || desdeMs >= hastaMs) {
+        return rechazo(
+          400,
+          'Bad Request',
+          'El rango de la agenda es obligatorio: `desde` y `hasta` en ISO-8601, con desde anterior a hasta',
+        );
+      }
+
+      const deLaAgenda = appointments
+        .filter(
+          (c) =>
+            c.medicoId === medicoId &&
+            Date.parse(c.fechaHora) >= desdeMs &&
+            Date.parse(c.fechaHora) < hastaMs,
+        )
+        .sort((a, b) => Date.parse(a.fechaHora) - Date.parse(b.fechaHora));
+
       config.adapter = async () => ({
-        data: [...appointments],
+        data: deLaAgenda,
         status: 200,
         statusText: 'OK',
         headers: {},
@@ -1346,68 +1450,164 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
       return config;
     }
 
-    if (ruta.includes('/citas') && method === 'post') {
+    // GET /citas/{id}
+    if (citaPorId && method === 'get') {
       await delay();
-      const body = typeof config.data === 'string' ? JSON.parse(config.data) : config.data;
-      const paciente = patients.find((p) => p.id === body.paciente_id) || patients[0];
-      const medico = medicos.find((m) => m.id === body.medico_id) || medicos[0];
-      const consultorio = consultorios.find((c) => c.id === body.consultorio_id) || consultorios[0];
+      const cita = citaDelMock(citaPorId[1]);
+      if (!cita) return rechazo(404, 'Not Found', 'Cita no encontrada');
+      return respuestaCita(cita);
+    }
 
-      const newApt: Cita = {
+    // POST /organizaciones/{organizacionId}/citas — 201 + Location. La duración y el estado los
+    // pone el servidor: el cuerpo solo trae paciente, médico, consultorio, inicio y motivo.
+    if (citasDeLaOrganizacion && method === 'post') {
+      await delay();
+      const body = cuerpoDeLaPeticion();
+      if (!body.pacienteId || !body.medicoId || !body.consultorioId || !body.fechaHora) {
+        return rechazo(
+          400,
+          'Bad Request',
+          'El alta de una cita exige pacienteId, medicoId, consultorioId y fechaHora',
+        );
+      }
+
+      const nueva: Cita = {
         id: `apt-${Date.now()}`,
-        organizacion_id: 'org-001',
-        paciente_id: body.paciente_id,
-        medico_id: body.medico_id,
-        consultorio_id: body.consultorio_id,
-        fecha_hora: body.fecha_hora,
-        duracion_min: body.duracion_min || medico.duracionConsultaMin || 30,
+        organizacionId: citasDeLaOrganizacion[1],
+        pacienteId: body.pacienteId,
+        medicoId: body.medicoId,
+        consultorioId: body.consultorioId,
+        fechaHora: body.fechaHora,
+        duracionMin: duracionDelBloque(body.medicoId, body.fechaHora),
         estado: 'SIN_CONFIRMAR',
-        motivo: body.motivo,
-        created_at: new Date().toISOString(),
-        paciente,
-        medico,
-        consultorio,
+        motivo: typeof body.motivo === 'string' ? body.motivo : null,
+        motivoCancelacion: null,
+        canceladaEn: null,
+        canceladaPor: null,
+        citaOrigenId: null,
+        createdAt: new Date().toISOString(),
       };
+      appointments.unshift(nueva);
 
-      appointments.unshift(newApt);
       config.adapter = async () => ({
-        data: newApt,
+        data: nueva,
         status: 201,
         statusText: 'Created',
-        headers: {},
+        headers: { Location: `/api/v1/citas/${nueva.id}` },
         config,
       });
       return config;
     }
 
-    // Cambiar estado de cita (/citas/:id/estado)
-    if (ruta.includes('/citas/') && ruta.includes('/estado') && (method === 'patch' || method === 'put')) {
+    // PATCH /citas/{id}/estado — no cancela y respeta la matriz de transiciones del backend.
+    if (estadoDeCita && method === 'patch') {
       await delay();
-      const match = ruta.match(/\/citas\/([^/]+)\/estado/);
-      const id = match ? match[1] : '';
-      const body = typeof config.data === 'string' ? JSON.parse(config.data) : config.data;
-      const newStatus = body.estado as EstadoCita;
+      const cita = citaDelMock(estadoDeCita[1]);
+      if (!cita) return rechazo(404, 'Not Found', 'Cita no encontrada');
 
-      appointments = appointments.map((apt) =>
-        apt.id === id
-          ? {
-              ...apt,
-              estado: newStatus,
-              // H23: la cancelación trae el motivo ya anexado al `motivo` de la cita — el esquema
-              // real no tiene una columna propia para el motivo de cancelación todavía.
-              motivo: typeof body.motivo === 'string' ? body.motivo : apt.motivo,
-              cancelada_por: newStatus === 'CANCELADA' ? body.cancelada_por || 'ADMIN' : undefined,
-              cancelada_en: newStatus === 'CANCELADA' ? new Date().toISOString() : undefined,
-            }
-          : apt
-      );
+      const { estado } = cuerpoDeLaPeticion();
+      if (estado === 'CANCELADA') {
+        return rechazo(
+          400,
+          'Bad Request',
+          'Una cita no se cancela por el cambio de estado: usa POST /citas/{id}/cancelar con el motivo',
+        );
+      }
 
-      const updated = appointments.find((a) => a.id === id);
+      const aristas: Record<string, EstadoCita[]> = {
+        SIN_CONFIRMAR: ['CONFIRMADA', 'NO_ASISTIO'],
+        CONFIRMADA: ['ATENDIDA', 'NO_ASISTIO'],
+      };
+      if (!(aristas[cita.estado] ?? []).includes(estado)) {
+        return rechazo(409, 'Conflict', `La cita no puede pasar de ${cita.estado} a ${estado}`);
+      }
+
+      // Misma regla que el backend: el expediente documenta una atención que ya ocurrió.
+      if (estado === 'ATENDIDA' && Date.parse(cita.fechaHora) > Date.now()) {
+        return rechazo(
+          409,
+          'Conflict',
+          `La cita no puede marcarse ATENDIDA en ${cita.fechaHora}: todavía no ha empezado. ` +
+            'Marca la atención cuando haya pasado su hora de inicio',
+        );
+      }
+
+      const actualizada: Cita = { ...cita, estado };
+      reemplazarCita(actualizada);
+      return respuestaCita(actualizada);
+    }
+
+    // POST /citas/{id}/cancelar — verbo propio: exige motivo; la fecha y la categoría de quien
+    // cancela las pone el servidor, esta última a partir del rol del token.
+    if (cancelacionDeCita && method === 'post') {
+      await delay();
+      const cita = citaDelMock(cancelacionDeCita[1]);
+      if (!cita) return rechazo(404, 'Not Found', 'Cita no encontrada');
+
+      const { motivo } = cuerpoDeLaPeticion();
+      if (typeof motivo !== 'string' || motivo.trim() === '') {
+        return rechazo(400, 'Bad Request', 'El motivo de la cancelación es obligatorio');
+      }
+      if (!esCitaViva(cita.estado)) {
+        return rechazo(
+          409,
+          'Conflict',
+          `La cita ya terminó su ciclo en ${cita.estado} y no se cancela`,
+        );
+      }
+
+      const cancelada: Cita = {
+        ...cita,
+        estado: 'CANCELADA',
+        motivoCancelacion: motivo,
+        canceladaEn: new Date().toISOString(),
+        canceladaPor: categoriaDeCancelacion(config),
+      };
+      reemplazarCita(cancelada);
+      return respuestaCita(cancelada);
+    }
+
+    // POST /citas/{id}/reprogramar — 201 con la cita NUEVA, enlazada por `citaOrigenId`; la
+    // original pasa a REAGENDADA si seguía viva y conserva su estado terminal si no.
+    if (reprogramacionDeCita && method === 'post') {
+      await delay();
+      const original = citaDelMock(reprogramacionDeCita[1]);
+      if (!original) return rechazo(404, 'Not Found', 'Cita original no encontrada');
+
+      const body = cuerpoDeLaPeticion();
+      if (!body.fechaHora || !body.consultorioId) {
+        return rechazo(400, 'Bad Request', 'La reprogramación exige fechaHora y consultorioId');
+      }
+      if (original.estado === 'CANCELADA' || original.estado === 'REAGENDADA') {
+        return rechazo(409, 'Conflict', `Una cita ${original.estado} no se reprograma`);
+      }
+
+      const nueva: Cita = {
+        id: `apt-${Date.now()}`,
+        organizacionId: original.organizacionId,
+        pacienteId: original.pacienteId,
+        medicoId: original.medicoId,
+        consultorioId: body.consultorioId,
+        fechaHora: body.fechaHora,
+        duracionMin: duracionDelBloque(original.medicoId, body.fechaHora),
+        estado: 'SIN_CONFIRMAR',
+        motivo: original.motivo,
+        motivoCancelacion: null,
+        canceladaEn: null,
+        canceladaPor: null,
+        citaOrigenId: original.id,
+        createdAt: new Date().toISOString(),
+      };
+      appointments.unshift(nueva);
+      if (esCitaViva(original.estado)) {
+        reemplazarCita({ ...original, estado: 'REAGENDADA' });
+      }
+
       config.adapter = async () => ({
-        data: updated,
-        status: 200,
-        statusText: 'OK',
-        headers: {},
+        data: nueva,
+        status: 201,
+        statusText: 'Created',
+        headers: { Location: `/api/v1/citas/${nueva.id}` },
         config,
       });
       return config;

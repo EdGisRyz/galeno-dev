@@ -17,7 +17,7 @@ function esHoy(iso: string): boolean {
 }
 
 export interface AgendaMetricasProps {
-  /** Citas ya recortadas por rol (`citasVisibles`): un MEDICO nunca ve el total de la clínica. */
+  /** Citas de la agenda ya acotada por rol: un MEDICO nunca ve el total de la clínica. */
   citas: Cita[];
   doctors: Medico[];
   patients: Paciente[];
@@ -29,13 +29,14 @@ export interface AgendaMetricasProps {
 /** Métricas de la agenda: panel de la clínica para ADMIN, o resumen del día para quien agenda. */
 export function AgendaMetricas({ citas, doctors, patients, clinicRooms, esAdmin }: AgendaMetricasProps) {
   // "Hoy" es siempre la fecha real, sin importar qué periodo esté viendo el calendario.
-  const citasDeHoy = useMemo(() => citas.filter((apt) => esHoy(apt.fecha_hora)), [citas]);
+  const citasDeHoy = useMemo(() => citas.filter((apt) => esHoy(apt.fechaHora)), [citas]);
 
   const stats = useMemo(() => {
     const confirmadas = citas.filter((a) => a.estado === 'CONFIRMADA').length;
     const sinConfirmar = citas.filter((a) => a.estado === 'SIN_CONFIRMAR').length;
+    const atendidas = citas.filter((a) => a.estado === 'ATENDIDA').length;
     const canceladas = citas.filter((a) => a.estado === 'CANCELADA').length;
-    return { confirmadas, sinConfirmar, canceladas };
+    return { confirmadas, sinConfirmar, atendidas, canceladas };
   }, [citas]);
 
   if (esAdmin) {
@@ -129,6 +130,9 @@ export function AgendaMetricas({ citas, doctors, patients, clinicRooms, esAdmin 
           </span>
           <span className="text-[#B45309]">
             <strong className="tnum">{stats.sinConfirmar}</strong> sin confirmar
+          </span>
+          <span className="text-[#0A4D68]">
+            <strong className="tnum">{stats.atendidas}</strong> atendidas
           </span>
           <span className="text-[#BE123C]">
             <strong className="tnum">{stats.canceladas}</strong> canceladas
