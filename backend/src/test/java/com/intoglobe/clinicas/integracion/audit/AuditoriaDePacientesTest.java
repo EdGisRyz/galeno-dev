@@ -80,7 +80,8 @@ class AuditoriaDePacientesTest {
     @BeforeEach
     void prepararServicio() {
         auditoria = new RegistroDeAuditoriaDePrueba();
-        pacienteService = new PacienteService(pacienteRepository, organizacionRepository, auditoria);
+        pacienteService = new PacienteService(pacienteRepository, organizacionRepository,
+                new EmisorDeAuditoria(auditoria));
     }
 
     // ------------------------------------------------------------------
@@ -255,10 +256,10 @@ class AuditoriaDePacientesTest {
         when(organizacionRepository.findById(organizacion.getId())).thenReturn(Optional.of(organizacion));
         when(pacienteRepository.save(any(Paciente.class))).thenReturn(guardado);
         var servicioConAuditoriaCaida = new PacienteService(pacienteRepository, organizacionRepository,
-                evento -> {
+                new EmisorDeAuditoria(evento -> {
                     throw new IllegalStateException("el servicio de auditoría no responde");
-                });
-        var appender = capturarLogger(PacienteService.class.getName());
+                }));
+        var appender = capturarLogger(EmisorDeAuditoria.class.getName());
 
         try {
             var respuesta = servicioConAuditoriaCaida.crear(organizacion.getId(),
@@ -283,7 +284,7 @@ class AuditoriaDePacientesTest {
                     .as("sin traza completa: el mensaje de un cliente HTTP futuro podría arrastrar parte del payload")
                     .isNull();
         } finally {
-            liberarLogger(PacienteService.class.getName(), appender);
+            liberarLogger(EmisorDeAuditoria.class.getName(), appender);
         }
     }
 
@@ -299,7 +300,7 @@ class AuditoriaDePacientesTest {
         when(organizacionRepository.findById(organizacion.getId())).thenReturn(Optional.of(organizacion));
         when(pacienteRepository.save(any(Paciente.class))).thenReturn(guardado);
         var servicioConRegistroReal = new PacienteService(pacienteRepository, organizacionRepository,
-                new AuditoriaLocal());
+                new EmisorDeAuditoria(new AuditoriaLocal()));
         var appender = capturarLogger(AuditoriaLocal.NOMBRE_DEL_LOGGER);
 
         try {

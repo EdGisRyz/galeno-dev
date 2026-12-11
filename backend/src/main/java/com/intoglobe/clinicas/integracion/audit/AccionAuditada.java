@@ -32,5 +32,19 @@ public enum AccionAuditada {
      * El listado expone el conjunto y no un expediente, así que el acceso es otro y se audita aparte de
      * {@link #CONSULTA_DE_PACIENTE}.
      */
-    LISTADO_DE_PACIENTES
+    LISTADO_DE_PACIENTES,
+
+    ALTA_DE_CITA,
+
+    CAMBIO_DE_ESTADO_DE_CITA,
+
+    /**
+     * La fila guarda la categoría de quien canceló y no su usuario: sin este evento, el «quién» se pierde.
+     */
+    CANCELACION_DE_CITA,
+
+    /**
+     * Se audita la cita nueva; que reemplace a otra lo registra su {@code cita_origen_id}, no el evento.
+     */
+    REPROGRAMACION_DE_CITA
 }

@@ -18,6 +18,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -87,6 +88,22 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Responde 403 cuando un {@code MEDICO} opera sobre la agenda de un colega o su cuenta no tiene médico
+     * asociado. No se traduce como {@code AccessDeniedException} porque esa respuesta usa el mensaje
+     * genérico de seguridad y aquí el motivo debe llegar al cliente: sin él no puede distinguir un permiso
+     * que le falta de un vínculo que su administración debe crear.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 403 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(AgendaDeOtroMedicoException.class)
+    public ResponseEntity<ErrorResponse> manejarAgendaDeOtroMedico(
+            AgendaDeOtroMedicoException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.FORBIDDEN, excepcion.getMessage(), peticion);
+    }
+
+    /**
      * Responde 403 cuando una cuenta intenta darse de baja o cambiarse el rol a sí misma. No se traduce
      * como {@code AccessDeniedException} porque esa respuesta usa el mensaje genérico de seguridad y
      * aquí el motivo debe llegar al cliente: es la única forma de que entienda que lo haga otra cuenta.
@@ -98,6 +115,22 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(OperacionSobreLaPropiaCuentaException.class)
     public ResponseEntity<ErrorResponse> manejarOperacionSobreLaPropiaCuenta(
             OperacionSobreLaPropiaCuentaException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.FORBIDDEN, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 403 cuando un rol pide sobre una cita una operación que no le toca —marcar un estado que no
+     * es la atención, o cualquiera de los verbos del ciclo que no le corresponde—. No es el 409 de
+     * {@link TransicionDeEstadoNoPermitidaException}: el estado pedido puede ser válido para otro rol, y lo
+     * que falta es el permiso, así que el mensaje explica el rol y la operación en lugar de la matriz.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 403 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(OperacionDeCitaNoPermitidaParaElRolException.class)
+    public ResponseEntity<ErrorResponse> manejarOperacionDeCitaNoPermitidaParaElRol(
+            OperacionDeCitaNoPermitidaParaElRolException excepcion, HttpServletRequest peticion) {
         return construir(HttpStatus.FORBIDDEN, excepcion.getMessage(), peticion);
     }
 
@@ -496,6 +529,22 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Responde 400 cuando falta un parámetro de consulta obligatorio. Sin este mapeo el cliente recibiría
+     * el cuerpo de error del framework en vez del contrato de la casa, y el parámetro ausente es un defecto
+     * de la petición —como el de formato inválido— y no un conflicto con el estado.
+     *
+     * @param excepcion excepción con el nombre del parámetro ausente
+     * @param peticion  petición que originó el error
+     * @return respuesta 400 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ErrorResponse> manejarParametroAusente(
+            MissingServletRequestParameterException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.BAD_REQUEST,
+                "El parámetro '" + excepcion.getParameterName() + "' es obligatorio", peticion);
+    }
+
+    /**
      * Responde 403 cuando el usuario está autenticado pero no autorizado. Cubre {@link AccessDeniedException}
      * y su subtipo {@link AuthorizationDeniedException}, que es el que envuelve una decisión negativa de
      * {@code @PreAuthorize}. El mensaje es la constante compartida con {@code RestAccessDeniedHandler}
@@ -513,6 +562,108 @@ public class GlobalExceptionHandler {
         REGISTRO.warn("Acceso denegado en {} {}: {}",
                 peticion.getMethod(), peticion.getRequestURI(), excepcion.getClass().getSimpleName());
         return construir(HttpStatus.FORBIDDEN, SecurityErrorResponder.MENSAJE_ACCESO_DENEGADO, peticion);
+    }
+
+    /**
+     * Responde 400 cuando la cita pedida no cae en ningún bloque de horario del médico: la petición está
+     * bien formada y los recursos están dados de alta, lo que falta es la disponibilidad que le da franja
+     * y duración.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 400 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(CitaFueraDeHorarioException.class)
+    public ResponseEntity<ErrorResponse> manejarCitaFueraDeHorario(
+            CitaFueraDeHorarioException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.BAD_REQUEST, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 400 cuando la fecha de la cita no es futura. El rechazo es de datos y no de estado: los
+     * recursos existen y están activos; lo que no sirve es el instante pedido.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 400 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(CitaEnElPasadoException.class)
+    public ResponseEntity<ErrorResponse> manejarCitaEnElPasado(
+            CitaEnElPasadoException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.BAD_REQUEST, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 400 cuando la cita se solapa con otra cita viva del mismo médico: la comparación es contra
+     * las filas ya agendadas, así que no es expresable con anotaciones del DTO ni con el solapamiento de
+     * bloques de horario, que habla de días y horas locales.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 400 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(SolapamientoDeCitasException.class)
+    public ResponseEntity<ErrorResponse> manejarSolapamientoDeCitas(
+            SolapamientoDeCitasException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.BAD_REQUEST, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 400 cuando se intenta cancelar cambiando el estado. La petición está mal dirigida y no es
+     * que el estado la impida: la cancelación tiene su propio verbo porque exige un motivo que el cambio
+     * de estado no transporta.
+     *
+     * @param excepcion excepción de protocolo con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 400 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(CancelacionPorCambioDeEstadoException.class)
+    public ResponseEntity<ErrorResponse> manejarCancelacionPorCambioDeEstado(
+            CancelacionPorCambioDeEstadoException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.BAD_REQUEST, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 400 cuando la agenda se pide con el rango invertido o vacío: el rango semiabierto no puede
+     * devolver nada y una lista vacía ocultaría que el cliente invirtió los extremos.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 400 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(RangoDeAgendaInvalidoException.class)
+    public ResponseEntity<ErrorResponse> manejarRangoDeAgendaInvalido(
+            RangoDeAgendaInvalidoException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.BAD_REQUEST, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 409 cuando agendar tocaría un paciente, un médico o un consultorio dados de baja: la
+     * petición está bien formada y el recurso existe, y el mensaje dice cuál reactivar.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 409 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(RecursoInactivoParaCitaException.class)
+    public ResponseEntity<ErrorResponse> manejarRecursoInactivoParaCita(
+            RecursoInactivoParaCitaException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 409 cuando el estado actual de la cita no admite la operación: una arista fuera de la
+     * matriz, cualquier cambio sobre una cita terminal y la reprogramación de una cita muerta o ya
+     * reemplazada. Es el mismo hecho —el ciclo de la cita ya pasó por ahí— en los tres casos.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 409 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(TransicionDeEstadoNoPermitidaException.class)
+    public ResponseEntity<ErrorResponse> manejarTransicionDeEstadoNoPermitida(
+            TransicionDeEstadoNoPermitidaException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
     }
 
     /**

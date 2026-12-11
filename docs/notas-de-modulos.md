@@ -23,6 +23,11 @@ código; **no sustituyen la review humana ni la review externa**.
   transacción para la organización y su administrador, y las notas del módulo al final de este
   archivo. Verificación de esta tarea: backend **921 tests**, frontend **267 tests**, `build` y
   `lint` sin errores.
+- Módulo `cita`: alcance **COMPLETO** en backend —seis rutas, migración `V12` y auditoría de las cuatro
+  acciones del ciclo—; la interfaz sigue sobre el mock hasta que haya una tarea de adaptación aparte. La
+  matriz de la tarjeta quedó alineada con el código: el médico lee su agenda y solo registra la atención.
+  Verificación de esta tarea: backend **1278 tests**, 0 fallos, 0 errores, 0 omitidos. Notas al final de
+  este archivo.
 - Módulo `usuario` (cuentas del personal): alcance **COMPLETO** para el alta administrativa. El
   alta y la edición piden **nombre completo (obligatorio) y teléfono (opcional)**, se persisten en las
   columnas de la V10 —sin migración nueva—, `UsuarioResponse` los devuelve y la lista muestra el
@@ -1642,3 +1647,337 @@ validación a medias.
 - [ ] Confirmé que las únicas migraciones nuevas son la V10 y que no se tocó ninguna anterior.
 - [ ] Confirmé que la contraseña no viaja y que la pantalla explica con qué entrar.
 - [ ] Confirmé que la deuda de abuso (S9) está declarada y **no** resuelta.
+
+---
+
+## cita
+
+Módulo 07, el primero de la fase H5. Cubre el ciclo de la cita —alta, consulta, agenda por médico, cambio
+de estado, cancelación con motivo y reprogramación— y **no** el expediente ni la nota clínica (módulo 08),
+ni pagos, adjuntos, notificaciones o interfaz. La fuente de negocio es la tarjeta 07 v2, revisada y
+aprobada el 2026-12-10; lo que sigue dice qué se decidió, por qué y qué queda abierto o sin verificar.
+
+### Alcance: seis rutas y la migración V12
+
+| Método | Ruta | Respuesta |
+|---|---|---|
+| `POST` | `/api/v1/organizaciones/{organizacionId}/citas` | 201 + `Location: /api/v1/citas/{id}` |
+| `GET` | `/api/v1/medicos/{medicoId}/citas?desde=…&hasta=…` | 200 (agenda del médico, rango semiabierto obligatorio) |
+| `GET` | `/api/v1/citas/{id}` | 200 |
+| `PATCH` | `/api/v1/citas/{id}/estado` | 200 |
+| `POST` | `/api/v1/citas/{id}/cancelar` | 200 |
+| `POST` | `/api/v1/citas/{id}/reprogramar` | 201 + `Location` de la cita nueva |
+
+La colección cuelga de su dueño inmediato y el ítem va plano (ADR-005): el alta cuelga de la
+**organización** —una cita toca paciente, médico y consultorio, y ninguno es su dueño único—, la agenda del
+**médico** —como `/medicos/{id}/horarios`— y los cuatro verbos del ciclo sobre el ítem.
+`V12__cita_estado_atendida_cancelacion_y_origen.sql` es la única migración del módulo: amplía los dos
+`CHECK` (estado y `cancelada_por`), agrega `motivo_cancelacion` y `cita_origen_id`, y es **aditiva en
+datos** —solo acepta valores nuevos y añade columnas nulables, sin reescribir una sola fila—. Los `CHECK`
+se reemplazan con `DROP` + `ADD` porque ni PostgreSQL ni H2 los amplían en sitio.
+
+### Decisión 1 — `ATENDIDA` llega por migración aditiva, no como estado derivado
+
+**Contexto.** El `CHECK` de V1 cerraba el ciclo en cinco valores y una cita atendida solo podía quedar como
+`CONFIRMADA`: la agenda no distinguía una consulta que ocurrió de una que sigue pendiente.
+
+**Decisión.** Sexto valor en el `CHECK`, columna nueva ninguna, y `EstadoCita` como espejo exacto del
+`CHECK` **en el orden en que la migración lo declara**. `ATENDIDA` lo escribe `PATCH /estado`; nada lo
+deduce.
+
+**Por qué no un estado derivado.** Derivarlo de la fecha (`fecha_hora` en el pasado ⇒ atendida) marcaría
+como atendida toda cita que nadie registró, que es justo la que hay que ver; y derivarlo de una columna
+nueva (`atendida_en`) obligaría a repetir la regla en cada lectura, en cada respuesta y en cada listado.
+El `CHECK` es la fuente de verdad del conjunto de estados y la migración aditiva lo amplía sin tocar filas:
+una cita `CONFIRMADA` de ayer no cambia de estado por migrar.
+[Probada: `CitaRepositoryTest.migracion_shouldWidenBothChecksAndAddTheTwoNullableColumns` y
+`CitaServiceTest` (el cambio `CONFIRMADA → ATENDIDA` y el rechazo de las aristas que no salen de la matriz).]
+
+### Decisión 2 — Los terminales son inmutables, y por dos caminos distintos
+
+**Contexto.** `ATENDIDA`, `NO_ASISTIO`, `CANCELADA` y `REAGENDADA` cierran el ciclo: la cita ya ocurrió, ya
+se canceló o ya fue reemplazada.
+
+**Decisión.** La matriz de transiciones es un mapa cuyas **claves son los orígenes**: los terminales no
+figuran como origen, y un estado ausente devuelve el conjunto vacío en vez de admitir una arista por
+omisión. `PATCH /estado` con `CANCELADA` responde **400 en cualquier estado** —esa arista solo la ejecuta
+`POST /{id}/cancelar`, que exige un motivo que el cambio de estado no transporta— y cualquier otra arista
+fuera de la matriz responde **409**. Cancelar una cita muerta y reprogramar una cancelada o ya reagendada
+responden **409** sin tocar la fila. `REPROGRAMAR` sí admite una original **atendida** o **no asistida**: la
+cita nueva se crea y la original **se queda tal cual**, que es la otra mitad de la decisión 3.
+
+**Por qué.** Un estado terminal no es un estado más: es el registro de lo que pasó. Permitir volver atrás
+borraría la historia que el expediente va a necesitar, y el 400 del `PATCH` no es un tecnicismo —cancelar
+sin motivo deja una fila que no explica nada a quien tenía la cita—. El 409 en cambio dice «la petición
+está bien, el recurso ya no admite esto». [Probada: `CitaServiceTest` (las cuatro aristas rechazadas, el
+`CANCELADA` por `PATCH` y la reprogramación de una terminal) y `CitaControllerTest` (400 y 409 con
+`ErrorResponse`).]
+
+### Decisión 3 — Reprogramar crea una cita nueva enlazada; la original no se mueve
+
+**Contexto.** Cuatro tablas referencian `cita` y el expediente cuelga de ella: mover `fecha_hora` en la fila
+reescribe lo que ocurrió y deja al expediente apuntando a una consulta que cambió de día.
+
+**Decisión.** `POST /{id}/reprogramar` crea otra fila con `cita_origen_id` hacia la original. Paciente,
+médico y motivo se **copian** del origen —el cliente solo elige fecha y consultorio— y la duración se hereda
+del bloque de horario de la fecha nueva. La original pasa a `REAGENDADA` si estaba viva (`SIN_CONFIRMAR` o
+`CONFIRMADA`) y se queda tal cual si ya era terminal. `fecha_hora` es `updatable = false` en la entidad y
+`cita_origen_id` se fija en el constructor: el vínculo no se puede corregir después sin reescribir la
+cadena de atenciones.
+
+**Por qué.** La fila original *es* el registro de lo que pasó; la nueva es la cita vigente. `cita_origen_id`
+**no es única** a propósito: la cadena de reemplazos es un árbol —una cita no asistida puede volver a
+reprogramarse— y una restricción única habría convertido el árbol en una lista. [Probada:
+`CitaServiceTest` (crea la nueva, deja la original `REAGENDADA` sin moverla y conserva intacta una terminal)
+y `CitaRepositoryTest` (el vínculo persiste, la columna es nulable y un origen inexistente viola la FK).
+Que el vínculo no sea único es una decisión de la migración —declara la FK y ningún `UNIQUE`—, no una
+aserción de las pruebas.]
+
+### Decisión 4 — El motivo de la cancelación tiene columna propia
+
+**Decisión.** `motivo_cancelacion` (`TEXT`, nulable, V12), separada de `motivo`, que sigue siendo el motivo
+clínico de la consulta y que la cancelación **no toca**. El cuerpo de la cancelación lleva un único campo
+obligatorio (`@NotBlank`) y sin límite de longitud, porque la columna es `TEXT`.
+
+**Por qué.** Concatenar la razón de la baja dentro de `motivo` mezclaba dos datos con dueños distintos: el
+motivo clínico lo escribe quien agenda y sobrevive a la cancelación; la razón de la baja la escribe quien
+cancela y solo tiene sentido con `cancelada_en` y `cancelada_por`. Una columna compartida impediría además
+leer «por qué se canceló» sin parsear texto libre. [Probada: `CitaServiceTest` («escribe su motivo, la
+fecha y la categoría sin tocar el motivo clínico») y `CitaRepositoryTest` (la columna existe y es nulable
+tras migrar).]
+
+### Decisión 5 — La fila guarda la categoría; la bitácora, el usuario
+
+**Contexto.** `cancelada_por` guardaba tres categorías (`PACIENTE`, `ADMIN`, `MEDICO`) y el mostrador no
+tenía ninguna: una cancelación de recepción se guardaba como `ADMIN` y **la fila mentía sobre el papel de
+quien canceló**.
+
+**Decisión.**
+
+- V12 amplía el `CHECK` con **`RECEPCIONISTA`** y el enum `CanceladaPor` es su espejo exacto. **No** se
+  agrega `cancelada_por_usuario_id`.
+- La categoría se deriva **del rol del token**, nunca del cuerpo; un rol sin categoría en el `CHECK`
+  responde **403** con su propio mensaje, no revienta como `IllegalArgumentException` y llega como 500.
+- El usuario concreto vive en la **bitácora** (ADR-014): `AccionAuditada` y `RecursoAuditado` se
+  extendieron con las cuatro acciones del ciclo —alta, cambio de estado, cancelación y reprogramación— y
+  cada operación con éxito emite un evento con actor, tenant, recurso e identificador. La reprogramación
+  emite **un** evento, por la cita nueva, con la reemplazada como segundo id (`ObjetoAuditado.Reemplazo`):
+  sin él, la bitácora diría que se reprogramó una cita sin decir cuál. Un rechazo no emite, y el fallo del
+  destino lo absorbe `EmisorDeAuditoria`.
+- La categoría `MEDICO` del `CHECK` **se conserva** aunque hoy ninguna ruta la produzca: la cancelación es
+  del mostrador y la administración (decisión 9), y el valor queda para el día que el médico cancele la
+  suya. `CitaService` la sigue derivando del rol porque esa función es una tabla de rol a categoría y no una
+  regla de autorización; retirarla dejaría el enum y el `CHECK` sin su espejo.
+
+**Por qué.** Dos preguntas distintas, dos sitios: la fila responde **qué papel** canceló —lo que se lee en
+la agenda y en el reporte— y la bitácora responde **quién** —lo que se consulta cuando hay que reconstruir
+un hecho—. Duplicar la identidad de la cuenta en la fila habría dejado dos verdades sobre el mismo hecho y
+un `JOIN` a `usuario` en cada lectura de agenda. [Probada: `AuditoriaDeCitasTest` (11 casos: las cuatro
+acciones, el rechazo que no emite, el 404 y el 403 que no emiten, el registrador que falla sin romper la
+operación y la línea sin datos del paciente ni motivos), `CitaServiceTest` (la categoría sale del rol y el
+rol sin categoría responde como permiso denegado) y `CitaRepositoryTest` (el `CHECK` ampliado acepta
+`RECEPCIONISTA`).]
+
+### Decisión 6 — 400 para los datos, 409 para el estado del recurso
+
+| Respuesta | Casos |
+|---|---|
+| **400** | fecha que no es futura; fecha fuera de todo bloque de horario del médico; solapamiento con otra cita viva; rango de agenda invertido o vacío; `CANCELADA` por `PATCH /estado`; motivo vacío; formato inválido |
+| **409** | paciente, médico o consultorio dados de baja; transición fuera de la matriz, incluidas todas las que parten de un estado terminal; cancelar una cita que ya terminó su ciclo; reprogramar una cancelada o ya reagendada |
+
+**Por qué.** La misma regla que fijaron los módulos 02 a 05: el 400 dice «la petición está mal» y el 409
+dice «la petición está bien y el recurso no admite esto ahora». Poner 409 en el solapamiento o en la fecha
+pasada obligaría al cliente a distinguir un conflicto transitorio de un error suyo; poner 400 en un
+consultorio dado de baja le pediría corregir un cuerpo que ya está correcto. El orden de las
+comprobaciones también es contractual: fecha → bloque → solapamiento → recursos activos, porque el bloque
+es el que dicta la duración que el solapamiento necesita, y porque un fallo de datos no debe depender de
+lecturas de estado. [Probada: `CitaControllerTest` (cada status con su `ErrorResponse`) y
+`CitaServiceTest` (los seis rechazos **sin guardar**).]
+
+### Decisión 7 — La franja se interpreta en la zona de la clínica
+
+**Decisión.** El instante se guarda tal cual, pero al buscar el bloque de horario que lo contiene se
+convierte a la zona de la clínica (`app.citas.zona-horaria`, por omisión `America/Mexico_City` en la
+configuración versionada) y el día de la semana se traduce a la convención del esquema, `0=Domingo …
+6=Sábado`. La propiedad ausente toma la zona del despliegue; la propiedad **en blanco o inválida aborta el
+arranque** en vez de caer a UTC, y el mensaje nombra la propiedad y la decisión.
+
+**Por qué.** Los bloques de horario están en hora local, en `TIME` sin zona: compararlos contra el instante
+en UTC rechazaría una cita de las 09:00 como si fuera de las 15:00, y con el horario de verano la misma
+cita caería en el bloque equivocado dos veces al año. Una zona mal escrita es un error de despliegue, no un
+caso de negocio: degradar a UTC en silencio produciría una agenda corrida sin que nada falle. La conversión
+vive en el servicio y no en el DTO porque un record de transporte no conoce la configuración del
+despliegue. [Probada: `CitaServiceTest` («la franja se interpreta en la zona de la clínica y respeta su
+horario de verano», «sin la propiedad… zona del despliegue» y «una zona horaria inválida o en blanco aborta
+la construcción»).]
+
+### Decisión 8 — Precedencia del médico: claim → vínculo → 403
+
+**Contexto.** El rol `MEDICO` dice qué puede hacer, no **a qué médico** pertenece: sin eso, cualquier médico
+podría operar la agenda de un colega.
+
+**Decisión.** Una sola función resuelve al médico del actor con precedencia declarada: el claim `medicoId`
+del token —lo que ya comparan horarios y consultorios asignados—, y si no viene, `usuario.medico_id` acotado
+a la organización; sin ninguna de las dos fuentes, **403** con su propio mensaje. El orden de las capas es
+tenant del path (403, sin leer la base) → pertenencia del recurso (**404**, nunca 403, para no confirmar que
+existe en otra clínica) → propiedad de la agenda (403).
+
+**Por qué.** La resolución por claim es una decisión de autorización y el vínculo es un dato de la clínica:
+corregirlo surte efecto sin esperar a que caduque un token, y el emisor de staging todavía no confirma que
+emita el claim. El 404 antes del 403 es deliberado: un 403 sobre un id ajeno confirmaría su existencia. Y
+sin ninguna fuente se falla cerrado en vez de asumir que el médico es el primero de la organización.
+[Probada: `CitaServiceTest` («el claim manda sobre el vínculo de la base», «con claim, la agenda de otro
+médico sigue respondiendo 403 sin consultar la base», «un médico sin vínculo… 403 con su propio mensaje») y
+`AislamientoYMatrizRbacTest` (las celdas de los tres roles contra la cadena y la base).]
+
+### Decisión 9 — El médico registra la atención; el ciclo lo decide el mostrador
+
+**Contexto.** La tarjeta fija la matriz: `ADMIN` y `RECEPCIONISTA` operan la agenda completa, `MEDICO` lee
+la suya y **solo** marca `ATENDIDA`/`NO_ASISTIO`, y `PACIENTE` queda cerrado. La primera implementación le
+dio al médico las seis operaciones sobre su propia agenda: leer y registrar, pero también agendar,
+confirmar, cancelar y reprogramar.
+
+**Decisión.** Dos capas, cada una donde puede decidir:
+
+| Verbo | `ADMIN` | `RECEPCIONISTA` | `MEDICO` |
+|---|---|---|---|
+| `POST /organizaciones/{id}/citas` | sí | sí | **403** |
+| `GET /medicos/{id}/citas` | sí | sí | solo la suya |
+| `GET /citas/{id}` | sí | sí | solo las suyas |
+| `PATCH /citas/{id}/estado` | toda la matriz | toda la matriz | solo `ATENDIDA`/`NO_ASISTIO`, solo las suyas |
+| `POST /citas/{id}/cancelar` | sí | sí | **403** |
+| `POST /citas/{id}/reprogramar` | sí | sí | **403** |
+
+- La **cadena** cierra el alta, la cancelación y la reprogramación a `ADMIN` y `RECEPCIONISTA`; la agenda,
+  la consulta por id y el cambio de estado siguen con los tres roles.
+- El **servicio** cierra el estado: un `MEDICO` que pide otro destino en su propia cita recibe **403** con
+  `OperacionDeCitaNoPermitidaParaElRolException`, cuyo mensaje nombra los dos estados que sí registra.
+- La propiedad se comprueba antes que el rol (decisión 8): el 403 de una cita de un colega es el de la
+  **agenda**, no el del rol, con su propio motivo.
+
+**Por qué 403 y no el 409 de la matriz.** El estado pedido puede ser válido —`CONFIRMADA` lo es para
+administración y recepción—, así que lo que falta no es una arista sino el permiso: un 409 diría «el recurso
+no admite esto» y mandaría a corregir el estado en lugar de la cuenta. Y por qué en el servicio y no solo en
+la cadena: la celda del `PATCH` es compartida por los tres roles, así que la única capa que puede distinguir
+**qué estado** pide un médico es el servicio, que es donde ya vive la propiedad de la agenda.
+
+**Consecuencia asumida, y deliberada.** Como `SIN_CONFIRMAR → CONFIRMADA` deja de ser una operación del
+médico, marcar `ATENDIDA` exige que la cita esté confirmada antes. La agenda del médico registra lo que
+ocurrió; no mueve la cita de estado por su cuenta.
+
+Se evaluó permitir `SIN_CONFIRMAR → ATENDIDA` para el médico, porque hoy nadie más que administración o
+recepción confirma, y se decidió **no** hacerlo (2026-12-10): en la fase siguiente **el paciente confirma su
+propia cita**, y con ese rol activo la matriz estricta deja de ser un hueco y pasa a ser el flujo correcto —
+el paciente confirma, el médico registra la atención. Abrir la arista ahora obligaría a cerrarla después, y
+el cambio de criterio quedaría en el historial como una corrección en vez de como una decisión. [Probada: `CitaControllerTest` (403 al agendar,
+cancelar y reprogramar, sin llegar al servicio, y 403 con el motivo del rol al pedir `CONFIRMADA` y
+`CANCELADA`), `CitaServiceTest` (el médico marca `ATENDIDA` y `NO_ASISTIO` en la suya; cualquier otro
+destino lanza el tipo del rol sin guardar) y `AislamientoYMatrizRbacTest` (las tres celdas del médico de
+extremo a extremo, las tres denegadas y los conteos de la matriz).]
+
+### Lo que queda abierto o sin verificar
+
+- **La interfaz sigue usando el mock.** Este módulo entrega el contrato real documentado en Swagger; la
+  pantalla se adapta en una tarea aparte. No es un olvido y no se declara hecho.
+- **`MEDICO` sin claim y sin vínculo recibe 403.** Es el fallo cerrado de la decisión 8. La contraparte es
+  que **horarios y consultorios todavía no aplican esa precedencia**: esos dos resuelven al médico **solo**
+  por el claim, así que un usuario con rol `MEDICO` recibe 403 sobre su propia agenda cuando el emisor no
+  emite el claim —niega de más, no de menos—. Queda declarado en el **backlog transversal** («Precedencia del
+  médico en horarios y consultorios», 2026-12-10) con el arreglo propuesto: extraer la resolución a un
+  componente compartido y que los tres servicios lo usen. **No se toca aquí**: son dos módulos cerrados con
+  su propia matriz de pruebas.
+- **El margen de solapamiento es de un día y la comprobación es de aplicación.** `MARGEN_DE_SOLAPAMIENTO`
+  (24 h) amplía la ventana de la consulta y el predicado de intervalo se completa en Java sobre ese conjunto
+  acotado: la garantía de no-solapamiento **no vive en el esquema**. La base tampoco limita `duracion_min`
+  (`SMALLINT NOT NULL`, sin `CHECK`), así que la duración heredada del bloque es la única que acota; un
+  `INSERT` directo puede dejar una cita de cualquier tamaño. El margen de un día cubre una agenda diaria
+  —un bloque no cruza el día—, no una cita que excediera ese margen. Ítem declarado para el endurecimiento.
+- **La migración solo se ha probado en H2 en modo PostgreSQL, no en PostgreSQL real.** El caso que la
+  ejercita (`CitaRepositoryTest.migracion_shouldWidenBothChecksAndAddTheTwoNullableColumns`) corre sobre H2
+  con `ddl-auto=validate`, que detecta divergencias de mapeo pero no el comportamiento del motor. El `DROP`
+  + `ADD` de los dos `CHECK` sobre una tabla con datos es exactamente la clase de sentencia donde los dos
+  motores pueden divergir; la validación contra PostgreSQL queda pendiente.
+
+### Medición del ratio de comentarios (ADR-022)
+
+Mismo criterio del ADR —línea de comentario es la que pertenece a un bloque `//`, `/* */` o `/** */`,
+incluidos sus delimitadores y sus líneas en blanco; línea de código es toda línea no vacía que no sea
+comentario— aplicado a los 21 archivos de producción del módulo, y **esta vez también a la migración** (en
+un `.sql` el comentario es la línea que pertenece a un bloque `--`):
+
+| Archivo | Comentario / código | Ratio |
+|---|---|---|
+| `controller/CitaController.java` | 26 / 175 | 0.15 |
+| `service/CitaService.java` | 106 / 300 | 0.35 |
+| `model/Cita.java` | 49 / 155 | 0.32 |
+| `repository/CitaRepository.java` | 20 / 40 | 0.50 |
+| `mapper/CitaMapper.java` | 7 / 38 | 0.18 |
+| `dto/request/CancelacionDeCitaRequest.java` | 7 / 9 | **0.78** |
+| `exception/OperacionDeCitaNoPermitidaParaElRolException.java` | 13 / 14 | **0.93** |
+| `model/CanceladaPor.java` | 5 / 7 | **0.71** |
+| `model/EstadoCita.java` | 6 / 9 | **0.67** |
+| `resources/db/migration/V12__…sql` | 8 / 10 | **0.80** |
+| **Módulo sin la migración** | **296 / 958** | **0.31** |
+| **Módulo con la migración** | **304 / 968** | **0.31** |
+
+Las nueve clases de excepción, los cinco DTO y el resto de los archivos quedan por debajo de 0.6 (de 0.08 a
+0.46), y en el código nuevo no hay **ninguna referencia interna de proceso**: ni un `S#`, `D#` ni `H#`.
+
+La verificación independiente había medido **681 / 902 = 0.755** antes del recorte y **0.286** después; esta
+medición de cierre, aplicada a los veintiún archivos de producción más la migración, da 0.31. Los valores
+coinciden dentro de la diferencia de conjunto contado —el criterio es el mismo— y ninguno se acerca al techo
+de 0.6, que es lo que el módulo tenía que cumplir.
+
+**Qué archivos quedan por encima de 0.6 y por qué.** Los cinco son mínimos, y el techo no viene de la prosa
+sino del tamaño: **un Javadoc de contrato de tres o cuatro líneas ya supera 1.0 en un archivo de siete a diez
+líneas de código**. Es el mismo suelo que ADR-022 declara para los archivos de menos de veinte líneas, con la
+diferencia de que aquí no hay prosa que recortar:
+
+- `CancelacionDeCitaRequest` (7/9): el Javadoc dice por qué el motivo es obligatorio, por qué no tiene
+  límite de longitud y **quién pone la fecha y la categoría**. Es el contrato del cuerpo, no una narración;
+  borrarlo deja un record de un campo cuyo `@Schema` ya no explica por qué el servidor ignora lo que el
+  cliente mande.
+- `OperacionDeCitaNoPermitidaParaElRolException` (13/14): el Javadoc de la clase existe para lo único que el
+  tipo tiene que decir —el estado sería válido y lo que falta es el permiso, así que es 403 y no el 409 de la
+  matriz—, y el de la fábrica es `@param`/`@return`, que ADR-022 manda conservar. En catorce líneas de código
+  no queda margen: el mensaje de la excepción es su valor.
+- `CanceladaPor` (5/7) y `EstadoCita` (6/9): la mitad del valor de esos dos enums es **decir que son espejo
+  exacto de un `CHECK`** y que no se agrega una constante sin migrar el constraint. Sin esa frase, el enum
+  parece una lista de nombres y el siguiente valor que alguien agregue romperá el `INSERT` en producción y
+  no en la suite.
+- `V12` (8/10): los cuatro comentarios explican **por qué** cada bloque existe —qué mentía antes, por qué el
+  vínculo no es único, por qué se reemplazan los `CHECK` en lugar de ampliarlos—. Un archivo de migración
+  sin ese porqué es más caro de revisar que de leer.
+
+### Verificación registrada
+
+- Backend: `cd backend && ./mvnw -q test` → salida **0**. Reportes de `target/surefire-reports/`: **94
+  archivos XML, todos de esta corrida** (ninguno obsoleto: los 94 con fecha del 2026-12-11, hora local),
+  **1278 tests**, 0 fallos, 0 errores, 0 omitidos, 94 clases. `-q` **no** imprime `BUILD SUCCESS`: no se
+  inventa esa línea.
+- Del módulo: **102 tests** —`CitaControllerTest` 34, `CitaServiceTest` 45, `CitaRepositoryTest` 12 y
+  `AuditoriaDeCitasTest` 11— más las celdas de `AislamientoYMatrizRbacTest`, que pasó a **160**
+  invocaciones.
+- Corrida enfocada de esta alineación: `cd backend && ./mvnw -q
+  -Dtest='CitaControllerTest,CitaServiceTest,AislamientoYMatrizRbacTest,*Arquitectura*' test` → salida **0**,
+  **258 tests** en **8 clases**, 0 fallos. Las tres clases de citas, corridas contra el código anterior,
+  daban **239 tests con 5 fallos y 2 errores**: la matriz le concedía al médico las seis celdas y el
+  `PATCH` le dejaba cualquier estado.
+- La **verificación independiente** cubrió permisos, zona horaria, migración y contrato, y es la que sostiene
+  las afirmaciones de estas notas sobre autorización, franja horaria y esquema; la medición de la suite y del
+  ratio es la del cierre documental.
+- Los tests cursan sobre **H2 en modo PostgreSQL**. H2 **no** prueba PostgreSQL: ver el límite declarado
+  arriba sobre la migración.
+
+### Checklist de lectura
+
+- [ ] Confirmé que el alcance son seis rutas y la migración `V12`, y que la interfaz sigue en el mock.
+- [ ] Confirmé que `ATENDIDA` llega por migración aditiva y que la fila original de una reprogramación no se mueve.
+- [ ] Confirmé que la categoría de quien cancela va en la fila y el usuario en la bitácora, sin columna de usuario.
+- [ ] Confirmé el reparto 400/409 y el orden de las comprobaciones.
+- [ ] Confirmé que la franja se interpreta en la zona de la clínica y que una zona inválida aborta el arranque.
+- [ ] Confirmé la precedencia claim → vínculo → 403 y que el 404 va antes que el 403.
+- [ ] Confirmé que la precedencia no está aplicada en horarios y consultorios y que eso remite al backlog transversal.
+- [ ] Confirmé la matriz final: `ADMIN` y `RECEPCIONISTA` con las seis, `MEDICO` con agenda, consulta y solo `ATENDIDA`/`NO_ASISTIO`, y el 403 del rol distinto del 409 de la matriz.
+- [ ] Confirmé que la migración solo está probada en H2 y que el 403 por rol lleva su mensaje, no el genérico de seguridad.
+- [ ] Confirmé que los conteos y el ratio salen de la corrida y del criterio de ADR-022, y que los cinco archivos por encima de 0.6 son los mínimos declarados.

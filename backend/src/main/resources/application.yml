@@ -131,3 +131,21 @@ app:
   paginacion:
     tamano-por-omision: ${APP_PAGINACION_TAMANO_POR_OMISION:50}
     tamano-maximo: ${APP_PAGINACION_TAMANO_MAXIMO:200}
+
+  # =====================================================
+  # Zona horaria de la agenda de citas
+  # =====================================================
+  # Los bloques de `horario_medico` (hora_inicio, hora_fin) y la duración de cada consulta están en hora
+  # LOCAL de la clínica, mientras que la cita se guarda como instante con desplazamiento. Para decidir si
+  # una cita cae en un bloque hay que convertir el instante a la zona de la clínica: sin esa conversión,
+  # una cita de las 09:00 se compara como 15:00 y se rechaza como fuera de horario.
+  #
+  # El instante guardado NO cambia: sigue siendo el mismo momento. Lo que cambia es cómo se lee para
+  # buscar la franja, así que un despliegue en otra zona solo necesita esta propiedad.
+  #
+  # Cualquier valor que no sea una zona IANA (`America/Mexico_City`, `Europe/Madrid`) —incluida la
+  # propiedad en blanco— aborta el arranque: es la misma regla del límite del registro público y de la
+  # paginación. Una errata no puede degradar en silencio a UTC, porque todos los horarios de la clínica
+  # se leerían corridos sin que nadie se entere hasta que una cita cayera fuera de su bloque.
+  citas:
+    zona-horaria: ${APP_CITAS_ZONA_HORARIA:America/Mexico_City}

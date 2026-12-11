@@ -5,10 +5,14 @@ package com.intoglobe.clinicas.integracion.audit;
  *
  * <p>Se nombra por su tipo y nunca por su contenido —«se consultó un paciente», no «se consultó a
  * María López, con domicilio en…»— y, igual que {@link AccionAuditada}, es un catálogo cerrado para que
- * no haya un campo donde quepa el dato clínico. Hoy solo hay pacientes porque es el primer módulo con
- * información de paciente, el disparador que ADR-014 esperaba.</p>
+ * no haya un campo donde quepa el dato clínico.</p>
  */
 public enum RecursoAuditado {
 
-    PACIENTE
+    PACIENTE,
+
+    /**
+     * Una cita enlaza paciente, médico y consultorio: el evento nombra la cita y su id, nunca a las partes.
+     */
+    CITA
 }
