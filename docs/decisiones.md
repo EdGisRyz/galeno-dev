@@ -1119,7 +1119,7 @@ de comparar en memoria:
 | `ConsultorioRepository` | `buscarPorIdYOrganizacion` | ya existía; sin cambios |
 | `OrganizacionRepository` | — | no le hace falta: en este módulo la organización **es** el tenant, y el `findById` de `OrganizacionService` corre después de que la guarda demostró que el id del path es el del claim, así que ya estaba acotado por construcción |
 
-**3 bis. Por qué llevar la organización al `WHERE` no mueve el 403 ni el 404.** Son dos
+**3.1. Por qué llevar la organización al `WHERE` no mueve el 403 ni el 404.** Son dos
 decisiones distintas y no se tocan:
 
 - El **`403`** sigue viviendo **solo en la guarda única** y depende de dos valores que no salen de
@@ -1270,7 +1270,7 @@ coincidir:
 - comparar contra `HEAD` la lista de **líneas no comentario** de cada archivo (incluidas las vacías,
   para que ni siquiera la estructura cambie): las siete listas salen idénticas.
 
-**6. La medición del módulo modelo.** `paciente`, antes y después, con el mismo criterio:
+**6.1. Primera tanda: `paciente`, el módulo modelo.** `paciente`, antes y después, con el mismo criterio:
 
 | Archivo | Antes (com/cód) | Después (com/cód) |
 |---|---|---|
@@ -1290,7 +1290,7 @@ a 7,925 / 6,313 = **1.26**: el módulo modelo es un 7 % del total de comentarios
 no de resultado. Bajarlo a 0.77 no baja el del backend; lo que fija es **el criterio y el techo**: un
 módulo terminado no debería superar 0.8 con este criterio.
 
-**6 bis. La segunda tanda: `security/`, el traductor de errores y los formatos.** El mismo criterio,
+**6.2. Segunda tanda: `security/`, el traductor de errores y los formatos.** El mismo criterio,
 antes y después. Seis de estos archivos ya estaban medidos en ADR-022; los otros siete —el resto del
 paquete `security/`— no se habían nombrado, y cinco de ellos estaban por encima de 1.0. El último es
 `PatronesDeFormato`, que la regla de ADR-022 mandaba resolver con un ADR propio.
@@ -1330,7 +1330,7 @@ Tres techos que esta tanda no rompe, y por qué:
   borrar el porqué o el contrato: un Javadoc de tres líneas sobre una clase de nueve ya es 1.0. De
   `PatronesDeFormato` se encarga ADR-023, y aun así se queda en 2.75 por su tamaño, no por la prosa.
 
-**6 ter. La tercera tanda: integraciones, configuración y mapeos (más la paginación, medida).** El
+**6.3. Tercera tanda: integraciones, configuración y mapeos (más la paginación, medida).** El
 mismo criterio, antes y después, sobre los paquetes completos:
 
 | Archivo | Antes (com/cód) | Después (com/cód) |
@@ -1382,7 +1382,7 @@ Tres cosas que esta tanda deja dichas, porque son decisiones y no resultados:
   comentario de clase era la misma frase copiada tres veces; ahora es una, con la razón —no hay librería
   de mapeo— y no la enumeración de lo que la clase no tiene.
 
-**6 quater. La cuarta tanda: los módulos de dominio, el resto de `security/` y el paquete `exception/`.**
+**6.4. Cuarta tanda: los módulos de dominio, el resto de `security/` y el paquete `exception/`.**
 El mismo criterio, antes y después, sobre 55 archivos. Esta tanda cubre lo que las tres anteriores
 dejaron fuera: el límite de tasa y el cifrado completos, los seis controladores y los ocho servicios
 de dominio, los siete repositorios y los DTO que aún tenían prosa, `ConfiguracionTenant`,
@@ -1449,7 +1449,7 @@ del 10-dic, que además sumaba `model/` y `mapper/` y por eso era más alto.
 De la lista de módulos **no queda ninguno pendiente**: las cinco filas que estaban abiertas se
 cerraron en esta tanda y las demás ya lo estaban. «Hecho» no significa 0.8: `Usuario`, `HorarioMedico`
 y `Medico` quedan por encima porque su prosa restante es el contrato público de veinte métodos, y eso
-este ADR manda conservarlo (ver 6 quater). Lo que sigue por encima de 1.0 fuera de la tabla es otra
+este ADR manda conservarlo (ver 6.4). Lo que sigue por encima de 1.0 fuera de la tabla es otra
 cosa, y se dice para que nadie lo confunda con trabajo pendiente de este ADR:
 
 - **`model/` de dominio.** El paquete está en 0.98 y solo se recortó `ConfiguracionTenant`, el único
@@ -1516,7 +1516,7 @@ mismo cambio y nombrados en el informe de la tarea.
   baja cuando se hacen todos los módulos: tras la segunda tanda quedó en 1.17, tras la tercera en
   1.15 y tras la cuarta en **1.04**, con las cuatro quintas partes del comentario original ya fuera.
   Lo que falta para llegar a 1.0 no es un módulo: son los suelos de contrato y los archivos mínimos
-  que este ADR manda conservar (ver 6 quater y 7).
+  que este ADR manda conservar (ver 6.4 y 7).
 - (-) El recorte es una convención, no una regla que el compilador haga cumplir. Nada impide que el
   próximo Javadoc vuelva a tener cuarenta líneas. ArchUnit fija dependencias (ADR-020), no longitudes
   de comentario; si esto se degrada, la defensa es la revisión, con este ADR como referencia.

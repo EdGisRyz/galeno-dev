@@ -486,7 +486,7 @@ con su badge de estado y ofrece «Reactivar» en lugar de «Desactivar» (S9). [
 `ConsultoriosPage.reactivar.test.tsx` (la pantalla pide el listado con el parámetro y la fila
 inactiva trae su botón) y `AislamientoYMatrizRbacTest` (de punta a punta contra la base).]
 
-### Decisión 1 bis — La baja no deja a un médico activo sin consultorio principal (S6)
+### Decisión 1.1 — La baja no deja a un médico activo sin consultorio principal (S6)
 
 **Contexto.** `medico.consultorio_id` es la referencia por defecto de la agenda y de las citas de
 un médico. `desactivar()` no comprobaba nada, así que se podía dar de baja el consultorio
@@ -786,7 +786,7 @@ consultorio de un médico **inactivo** dejaría abierta la puerta que la baja de
 principal cierra. [Probada: `MedicoServiceTest` (bloqueado y permitido),
 `MedicoControllerTest` (409 con `ErrorResponse`) y `AislamientoYMatrizRbacTest`.]
 
-### Decisión 1 bis — La clave de la asignación NO lleva `ON DELETE CASCADE`
+### Decisión 1.1 — La clave de la asignación NO lleva `ON DELETE CASCADE`
 
 **Contexto.** La V6 agregó `horario_medico_consultorio_asignado_fkey`, que exige que el par
 `(medico_id, consultorio_id)` de un bloque exista en `medico_consultorio`. Esa clave podría
