@@ -7,7 +7,7 @@ mitad de datos (`AUTH_PUBLIC_KEY`).
 
 Este documento existe para que nadie confunda «el sistema no crea cuentas reales contra la
 plataforma» con un defecto del backend o con un problema de configuración de su entorno. No hay
-código que escribir todavía: **falta el contrato**, no la gana.
+código que escribir todavía: **falta el contrato**, no las ganas.
 
 ## 1. Qué falta
 

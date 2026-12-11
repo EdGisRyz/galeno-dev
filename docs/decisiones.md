@@ -469,7 +469,8 @@ del dato.
   auditoría del entorno.
 - (-) El evento se emite dentro de la transacción, después de que la operación devuelve, y no espera
   al `commit`: una transacción que falle después de registrar deja un evento de un acceso que no se
-  confirmó. Se prefiere ese falso positivo a bloquear la respuesta esperando al auditor.- (-) La reactivación **sí** emite evento, con la misma atribución que la baja
+  confirmó. Se prefiere ese falso positivo a bloquear la respuesta esperando al auditor.
+- (-) La reactivación **sí** emite evento, con la misma atribución que la baja
   (`REACTIVACION_DE_PACIENTE`): devuelve el expediente a circulación, así que el par
   baja/reactivación queda completo en la bitácora en lugar de tener el segundo lado en blanco.
   La contrapartida es la de toda la decisión: mientras falte el contrato de la plataforma, ese
@@ -616,6 +617,7 @@ rebanada de JPA no lo carga y tiene que sembrar la llave por sí misma, y dos co
 distintas en la misma JVM se pisan. La salida limpia es dejar que Hibernate construya el converter
 como bean (contenedor de beans de Spring) e inyectarle el cifrado, con lo que el registro desaparece;
 no se hizo en el mismo cambio por tamaño, y queda anotado aquí.
+
 ---
 
 ## ADR-018 · Registro público: tres dimensiones de límite, coincidencia sobre la ruta decodificada y techo del servicio
@@ -1449,7 +1451,7 @@ del 10-dic, que además sumaba `model/` y `mapper/` y por eso era más alto.
 De la lista de módulos **no queda ninguno pendiente**: las cinco filas que estaban abiertas se
 cerraron en esta tanda y las demás ya lo estaban. «Hecho» no significa 0.8: `Usuario`, `HorarioMedico`
 y `Medico` quedan por encima porque su prosa restante es el contrato público de veinte métodos, y eso
-este ADR manda conservarlo (ver 6.4). Lo que sigue por encima de 1.0 fuera de la tabla es otra
+este ADR manda conservarlo (ver la cuarta tanda). Lo que sigue por encima de 1.0 fuera de la tabla es otra
 cosa, y se dice para que nadie lo confunda con trabajo pendiente de este ADR:
 
 - **`model/` de dominio.** El paquete está en 0.98 y solo se recortó `ConfiguracionTenant`, el único
@@ -1516,7 +1518,7 @@ mismo cambio y nombrados en el informe de la tarea.
   baja cuando se hacen todos los módulos: tras la segunda tanda quedó en 1.17, tras la tercera en
   1.15 y tras la cuarta en **1.04**, con las cuatro quintas partes del comentario original ya fuera.
   Lo que falta para llegar a 1.0 no es un módulo: son los suelos de contrato y los archivos mínimos
-  que este ADR manda conservar (ver 6.4 y 7).
+  que este ADR manda conservar (ver la cuarta tanda y los pendientes).
 - (-) El recorte es una convención, no una regla que el compilador haga cumplir. Nada impide que el
   próximo Javadoc vuelva a tener cuarenta líneas. ArchUnit fija dependencias (ADR-020), no longitudes
   de comentario; si esto se degrada, la defensa es la revisión, con este ADR como referencia.

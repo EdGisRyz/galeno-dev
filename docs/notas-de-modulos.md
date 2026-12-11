@@ -36,7 +36,7 @@ código; **no sustituyen la review humana ni la review externa**.
   `build` y `lint` sin errores.
 - Módulo `consultorio`: alcance **COMPLETO** (dominio, repositorio, DTOs, mapper,
   service, controller, tests y notas). Es el molde de los módulos 3-10. Rutas
-  anidadas para colección y planas para ítem: desviación justificada de GAL-001 sección 5.8.
+  anidadas para colección y planas para ítem: desviación justificada de la convención de rutas del proyecto.
 - Módulo `medico`: alcance **COMPLETO**. **Cierra los 3 modelos de la rama**
   (`Organizacion`, `Consultorio`, `Medico`). Misma convención de rutas. Incluye la
   primera excepción de negocio del proyecto que responde **400** y la primera
@@ -298,7 +298,7 @@ versión** (la gestiona el BOM). Ninguna otra dependencia fue tocada.
 
 ## configuracion-tenant
 
-Módulo 01 en **alcance parcial** según GAL-001 sección 6: entidad, repositorio y tests de
+Módulo 01 en **alcance parcial** por decisión de alcance: entidad, repositorio y tests de
 integración. **No** hay DTO, mapper, service ni controller: leer las API keys por
 organización pertenece a un sprint distinto. La tabla no tiene `activo` ni
 `updated_at`, así que el módulo no define borrado lógico ni auditoría de modificación.
@@ -361,7 +361,7 @@ decir manipulando campos privados.
 **Por qué.** Sin una vía legítima de poblar sus columnas, la entidad no es usable ni
 testeable sin trampas. El precedente está en el módulo 00, cuyo constructor de
 negocio ya incluía el campo opcional `subscriptionId`. Este ajuste se aplicó el
-2026-10-14 con aprobación humana explícita (`Modulo_01_Configuracion_Tenant.md` sección 9/R10).
+2026-10-14 con aprobación humana explícita (la tarjeta del módulo 01, regla R10).
 
 ### Duda abierta
 
@@ -434,7 +434,7 @@ fase de seguridad del backend. **Tests verdes no equivalen a review aprobada.**
 
 ## consultorio
 
-Módulo 02 con alcance **COMPLETO** (GAL-001 sección 6): dominio, repositorio, tests de
+Módulo 02 con alcance **COMPLETO**: dominio, repositorio, tests de
 integración, DTOs, mapper, service, tests unitarios, controller, tests MVC y estas
 notas. Es el molde de los módulos 3-10.
 
@@ -600,21 +600,21 @@ por algo que solo él conoce.
 
 ### Desviaciones deliberadas respecto del plan
 
-- **GAL-001 sección 7 (slicing).** La tarjeta define 3 unidades; el módulo se commitea en **4**.
+- **Reparto en unidades.** La tarjeta define 3 unidades; el módulo se commitea en **4**.
   Se separó `test(consultorio): el proxy LAZY no se inicializa al leer el id` porque el
   test que cierra ese invariante es de **integración** (vive en
   `ConsultorioRepositoryTest`, archivo de la unidad de dominio) y no encajaba en el
   mensaje `contratos y servicio con tests unitarios`. Separarlo mantiene cada unidad con
   un propósito único y deja el invariante visible en el historial. El caso está
   sancionado por sección 6, dentro del «mínimo 3» que exige el repositorio.
-- **GAL-001 sección 5.8** dicta `@RequestMapping("/api/v1/<recurso>")`. Este módulo usa **dos
+- **Convención de rutas del proyecto:** `@RequestMapping("/api/v1/<recurso>")`. Este módulo usa **dos
   rutas base**: la colección cuelga de la organización y el ítem va plano. Se adoptó
   ADR-005 (*recursos anidados con ID*) porque el tenant es contexto real de la
   colección, porque deja el `organizacionId` del path como el lugar natural para
   validar el `tenantId` del token cuando llegue el JWT (una comprobación por request
   en lugar de un query param falsificable) y porque decidirlo **antes de que exista un
   consumidor** evita necesitar `/api/v2` después.
-- **GAL-001 sección 4.1** muestra el `@Query` del repositorio **sin `ORDER BY`**. Aquí sí lo
+- **Convención de consultas del proyecto:** el `@Query` del repositorio no lleva `ORDER BY`. Aquí sí lo
   lleva, porque sección 3 de la tarjeta exige «ordenados por nombre» y el caso 4 de sección 6 lo
   afirma. El snippet del plan ilustra la regla (nombre en español + `@Query`
   explícito, sin name-derivation), no el texto exacto de la consulta; el módulo 00 ya
@@ -701,7 +701,7 @@ modelo durante el módulo 01. **Tests verdes no equivalen a review aprobada.**
 
 - [ ] Confirmé que la sección tiene **4 decisiones** y **1 duda**.
 - [ ] Confirmé que la duda (tenant con JWT) queda abierta y con la hipótesis marcada como tal.
-- [ ] Confirmé que las desviaciones respecto de GAL-001 sección 4.1 y sección 5.8 están justificadas, no silenciadas.
+- [ ] Confirmé que las desviaciones de las convenciones de consultas y de rutas están justificadas, no silenciadas.
 - [ ] Confirmé que los 4 riesgos declarados están declarados y que se dice que documentarlos no los resuelve.
 - [ ] Confirmé que la aserción tautológica está declarada y que su cobertura real vive en el test de repositorio.
 - [ ] Confirmé que este módulo **no** tiene review nativa aprobada.
@@ -711,7 +711,7 @@ modelo durante el módulo 01. **Tests verdes no equivalen a review aprobada.**
 
 ## medico
 
-Módulo 03 con alcance **COMPLETO** (GAL-001 sección 6). **Cierra los 3 modelos de la rama**
+Módulo 03 con alcance **COMPLETO**. **Cierra los 3 modelos de la rama**
 (`Organizacion`, `Consultorio`, `Medico`).
 
 Expone seis endpoints bajo `/api/v1`, con la convención de rutas del proyecto (**la
@@ -1008,7 +1008,7 @@ externa (ADR-016) y sigue sin existir flujo de alta de organizaciones.
 
 ## horario-medico
 
-Módulo 04 con alcance **COMPLETO** (GAL-001 sección 6). Tarjeta `Modulo_04_Horario_Medico.md`
+Módulo 04 con alcance **COMPLETO**. Tarjeta del módulo 04.
 en v2, aprobada por Eduardo el 2026-11-03. Es el primer módulo cuya autorización se decidió
 **antes** de escribir el controller, después de que el módulo 03 mostrara el costo de
 decidirla al final.
