@@ -22,6 +22,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 import com.intoglobe.clinicas.dto.response.CitaResponse;
 import com.intoglobe.clinicas.exception.AgendaDeOtroMedicoException;
+import com.intoglobe.clinicas.exception.OperacionDeCitaNoPermitidaParaElRolException;
 import com.intoglobe.clinicas.exception.CancelacionPorCambioDeEstadoException;
 import com.intoglobe.clinicas.exception.CitaEnElPasadoException;
 import com.intoglobe.clinicas.exception.RangoDeAgendaInvalidoException;
@@ -557,27 +558,18 @@ class CitaControllerTest {
     }
 
     @Test
-    @DisplayName("MEDICO entra en las seis rutas de citas y su rol llega al service")
-    void todasLasRutas_shouldAllowMedico() throws Exception {
-        when(citaService.crear(eq(TENANT_ID), any(AuthenticatedUser.class), eq(PACIENTE_ID),
-                eq(MEDICO_ID), eq(CONSULTORIO_ID), any(OffsetDateTime.class), eq(MOTIVO)))
-                .thenReturn(respuesta(CITA_ID, EstadoCita.SIN_CONFIRMAR));
+    @DisplayName("MEDICO entra en la agenda, la consulta por id y el cambio de estado de su propia cita")
+    void todasLasRutas_shouldAllowMedicoEnLasCeldasDeSuAgenda() throws Exception {
         when(citaService.listarPorMedicoYRango(eq(MEDICO_ID), any(AuthenticatedUser.class),
                 any(OffsetDateTime.class), any(OffsetDateTime.class)))
                 .thenReturn(List.of());
         when(citaService.buscarPorId(eq(CITA_ID), any(AuthenticatedUser.class)))
                 .thenReturn(respuesta(CITA_ID, EstadoCita.CONFIRMADA));
         when(citaService.cambiarEstado(eq(CITA_ID), any(AuthenticatedUser.class),
+                eq(EstadoCita.ATENDIDA))).thenReturn(respuesta(CITA_ID, EstadoCita.ATENDIDA));
+        when(citaService.cambiarEstado(eq(CITA_ID), any(AuthenticatedUser.class),
                 eq(EstadoCita.NO_ASISTIO))).thenReturn(respuesta(CITA_ID, EstadoCita.NO_ASISTIO));
-        when(citaService.cancelar(eq(CITA_ID), any(AuthenticatedUser.class), eq(MOTIVO_CANCELACION)))
-                .thenReturn(cancelada(CITA_ID));
-        when(citaService.reprogramar(eq(CITA_ID), any(AuthenticatedUser.class),
-                any(OffsetDateTime.class), eq(CONSULTORIO_ID))).thenReturn(reprogramada(CITA_NUEVA_ID));
 
-        perform(post("/api/v1/organizaciones/{organizacionId}/citas", TENANT_ID)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(CUERPO_ALTA), TOKEN_MEDICO)
-                .andExpect(status().isCreated());
         perform(get("/api/v1/medicos/{medicoId}/citas", MEDICO_ID)
                         .param("desde", DESDE)
                         .param("hasta", HASTA), TOKEN_MEDICO)
@@ -586,20 +578,58 @@ class CitaControllerTest {
                 .andExpect(status().isOk());
         perform(patch("/api/v1/citas/{id}/estado", CITA_ID)
                         .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"estado\":\"ATENDIDA\"}"), TOKEN_MEDICO)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("ATENDIDA"));
+        perform(patch("/api/v1/citas/{id}/estado", CITA_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"estado\":\"NO_ASISTIO\"}"), TOKEN_MEDICO)
                 .andExpect(status().isOk());
-        perform(post("/api/v1/citas/{id}/cancelar", CITA_ID)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(CUERPO_CANCELACION), TOKEN_MEDICO)
-                .andExpect(status().isOk());
-        perform(post("/api/v1/citas/{id}/reprogramar", CITA_ID)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(CUERPO_REPROGRAMACION), TOKEN_MEDICO)
-                .andExpect(status().isCreated());
 
         var actor = ArgumentCaptor.forClass(AuthenticatedUser.class);
-        verify(citaService).cancelar(eq(CITA_ID), actor.capture(), eq(MOTIVO_CANCELACION));
+        verify(citaService).cambiarEstado(eq(CITA_ID), actor.capture(), eq(EstadoCita.NO_ASISTIO));
         afirmarActor(actor.getValue(), "MEDICO", TENANT_ID);
+    }
+
+    @Test
+    @DisplayName("MEDICO recibe 403 al agendar, cancelar y reprogramar, también en su propia agenda")
+    void lasRutasDelCiclo_shouldReturn403_whenActorIsMedico() throws Exception {
+        afirmar403(perform(post("/api/v1/organizaciones/{organizacionId}/citas", TENANT_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(CUERPO_ALTA), TOKEN_MEDICO),
+                "/api/v1/organizaciones/" + TENANT_ID + "/citas");
+        afirmar403(perform(post("/api/v1/citas/{id}/cancelar", CITA_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(CUERPO_CANCELACION), TOKEN_MEDICO),
+                "/api/v1/citas/" + CITA_ID + "/cancelar");
+        afirmar403(perform(post("/api/v1/citas/{id}/reprogramar", CITA_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(CUERPO_REPROGRAMACION), TOKEN_MEDICO),
+                "/api/v1/citas/" + CITA_ID + "/reprogramar");
+        verifyNoInteractions(citaService);
+    }
+
+    @Test
+    @DisplayName("MEDICO recibe 403 con el motivo del rol al pedir CONFIRMADA o CANCELADA en su propia cita")
+    void cambiarEstado_shouldReturn403WithTheRoleReason_whenTheMedicoAsksForAnotherState()
+            throws Exception {
+        when(citaService.cambiarEstado(eq(CITA_ID), any(AuthenticatedUser.class),
+                eq(EstadoCita.CONFIRMADA)))
+                .thenThrow(OperacionDeCitaNoPermitidaParaElRolException
+                        .paraElRolMedico(EstadoCita.CONFIRMADA));
+        when(citaService.cambiarEstado(eq(CITA_ID), any(AuthenticatedUser.class),
+                eq(EstadoCita.CANCELADA)))
+                .thenThrow(OperacionDeCitaNoPermitidaParaElRolException
+                        .paraElRolMedico(EstadoCita.CANCELADA));
+
+        afirmar403DeRol(perform(patch("/api/v1/citas/{id}/estado", CITA_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"estado\":\"CONFIRMADA\"}"), TOKEN_MEDICO),
+                "/api/v1/citas/" + CITA_ID + "/estado", "CONFIRMADA");
+        afirmar403DeRol(perform(patch("/api/v1/citas/{id}/estado", CITA_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"estado\":\"CANCELADA\"}"), TOKEN_MEDICO),
+                "/api/v1/citas/" + CITA_ID + "/estado", "CANCELADA");
     }
 
     @Test
@@ -648,29 +678,11 @@ class CitaControllerTest {
      * @throws Exception si una aserción de MockMvc falla
      */
     @Test
-    @DisplayName("MEDICO sobre la agenda de un colega recibe 403 con el motivo, en el alta y en las cuatro rutas del ítem")
+    @DisplayName("MEDICO sobre la agenda de un colega recibe 403 con el motivo en las tres rutas que su rol tiene")
     void lasRutasDeCitas_shouldReturn403WithThePropertyReason_whenTheMedicoOperatesAFellowAgenda()
             throws Exception {
-        when(citaService.crear(eq(TENANT_ID), any(AuthenticatedUser.class), eq(PACIENTE_ID),
-                eq(MEDICO_ID), eq(CONSULTORIO_ID), any(OffsetDateTime.class), eq(MOTIVO)))
-                .thenThrow(AgendaDeOtroMedicoException.porAgendaAjena());
-        when(citaService.buscarPorId(eq(CITA_ID), any(AuthenticatedUser.class)))
-                .thenThrow(AgendaDeOtroMedicoException.porAgendaAjena());
-        when(citaService.cambiarEstado(eq(CITA_ID), any(AuthenticatedUser.class),
-                eq(EstadoCita.CONFIRMADA))).thenThrow(AgendaDeOtroMedicoException.porAgendaAjena());
-        when(citaService.cancelar(eq(CITA_ID), any(AuthenticatedUser.class), eq(MOTIVO_CANCELACION)))
-                .thenThrow(AgendaDeOtroMedicoException.porAgendaAjena());
-        when(citaService.reprogramar(eq(CITA_ID), any(AuthenticatedUser.class),
-                any(OffsetDateTime.class), eq(CONSULTORIO_ID)))
-                .thenThrow(AgendaDeOtroMedicoException.porAgendaAjena());
-        when(citaService.listarPorMedicoYRango(eq(MEDICO_ID), any(AuthenticatedUser.class),
-                any(OffsetDateTime.class), any(OffsetDateTime.class)))
-                .thenThrow(AgendaDeOtroMedicoException.porAgendaAjena());
+        cuandoElMedicoOperaUnaAgendaAjena();
 
-        afirmar403DePropiedad(perform(post("/api/v1/organizaciones/{organizacionId}/citas", TENANT_ID)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(CUERPO_ALTA), TOKEN_MEDICO),
-                "/api/v1/organizaciones/" + TENANT_ID + "/citas");
         afirmar403DePropiedad(perform(get("/api/v1/medicos/{medicoId}/citas", MEDICO_ID)
                         .param("desde", DESDE)
                         .param("hasta", HASTA), TOKEN_MEDICO),
@@ -681,37 +693,44 @@ class CitaControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"estado\":\"CONFIRMADA\"}"), TOKEN_MEDICO),
                 "/api/v1/citas/" + CITA_ID + "/estado");
-        afirmar403DePropiedad(perform(post("/api/v1/citas/{id}/cancelar", CITA_ID)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(CUERPO_CANCELACION), TOKEN_MEDICO),
-                "/api/v1/citas/" + CITA_ID + "/cancelar");
-        afirmar403DePropiedad(perform(post("/api/v1/citas/{id}/reprogramar", CITA_ID)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(CUERPO_REPROGRAMACION), TOKEN_MEDICO),
-                "/api/v1/citas/" + CITA_ID + "/reprogramar");
     }
 
     /**
-     * Una cuenta {@code MEDICO} sin médico asociado falla cerrado con su propio mensaje, en las seis rutas:
-     * el cliente tiene que poder distinguir «no es tuya» de «no tienes agenda asignada».
+     * El service levanta el 403 de propiedad en las tres rutas que el rol {@code MEDICO} conserva: la
+     * agenda, la consulta por id y el cambio de estado. Las otras tres las corta la cadena antes de
+     * llegar, así que no se pueden ejercer con este token.
+     */
+    private void cuandoElMedicoOperaUnaAgendaAjena() {
+        when(citaService.buscarPorId(eq(CITA_ID), any(AuthenticatedUser.class)))
+                .thenThrow(AgendaDeOtroMedicoException.porAgendaAjena());
+        when(citaService.cambiarEstado(eq(CITA_ID), any(AuthenticatedUser.class),
+                eq(EstadoCita.CONFIRMADA))).thenThrow(AgendaDeOtroMedicoException.porAgendaAjena());
+        when(citaService.listarPorMedicoYRango(eq(MEDICO_ID), any(AuthenticatedUser.class),
+                any(OffsetDateTime.class), any(OffsetDateTime.class)))
+                .thenThrow(AgendaDeOtroMedicoException.porAgendaAjena());
+    }
+
+    /**
+     * Una cuenta {@code MEDICO} sin médico asociado falla cerrado con su propio mensaje: el cliente tiene
+     * que poder distinguir «no es tuya» de «no tienes agenda asignada».
      *
      * @throws Exception si una aserción de MockMvc falla
      */
     @Test
-    @DisplayName("MEDICO sin vínculo recibe 403 con el motivo del vínculo en las seis rutas")
+    @DisplayName("MEDICO sin vínculo recibe 403 con el motivo del vínculo")
     void lasRutasDeCitas_shouldReturn403WithTheLinkReason_whenTheMedicoHasNoLink() throws Exception {
-        when(citaService.crear(eq(TENANT_ID), any(AuthenticatedUser.class), eq(PACIENTE_ID),
-                eq(MEDICO_ID), eq(CONSULTORIO_ID), any(OffsetDateTime.class), eq(MOTIVO)))
-                .thenThrow(AgendaDeOtroMedicoException.porFaltaDeVinculo());
         when(citaService.buscarPorId(eq(CITA_ID), any(AuthenticatedUser.class)))
                 .thenThrow(AgendaDeOtroMedicoException.porFaltaDeVinculo());
+        when(citaService.cambiarEstado(eq(CITA_ID), any(AuthenticatedUser.class),
+                eq(EstadoCita.NO_ASISTIO)))
+                .thenThrow(AgendaDeOtroMedicoException.porFaltaDeVinculo());
 
-        afirmar403DePropiedad(perform(post("/api/v1/organizaciones/{organizacionId}/citas", TENANT_ID)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(CUERPO_ALTA), TOKEN_MEDICO),
-                "/api/v1/organizaciones/" + TENANT_ID + "/citas");
         afirmar403DePropiedad(perform(get("/api/v1/citas/{id}", CITA_ID), TOKEN_MEDICO),
                 "/api/v1/citas/" + CITA_ID);
+        afirmar403DePropiedad(perform(patch("/api/v1/citas/{id}/estado", CITA_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"estado\":\"NO_ASISTIO\"}"), TOKEN_MEDICO),
+                "/api/v1/citas/" + CITA_ID + "/estado");
     }
 
     @Test
@@ -849,6 +868,29 @@ class CitaControllerTest {
                 .andExpect(jsonPath("$.mensaje").value(org.hamcrest.Matchers.anyOf(
                         org.hamcrest.Matchers.is(MENSAJE_AGENDA_AJENA),
                         org.hamcrest.Matchers.containsString("vinculada"))))
+                .andExpect(jsonPath("$.ruta").value(ruta));
+    }
+
+    /**
+     * Afirma el contrato del {@code 403} del rol: mismo cuerpo que el resto de errores, con el motivo que
+     * nombra la operación denegada y los dos estados que el rol sí registra.
+     *
+     * @param resultado resultado de la petición
+     * @param ruta      ruta esperada en el campo {@code ruta} del cuerpo
+     * @param estado    estado que el cuerpo pidió
+     * @throws Exception si una aserción de MockMvc falla
+     */
+    private static void afirmar403DeRol(ResultActions resultado, String ruta, String estado)
+            throws Exception {
+        resultado
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.codigo").value(403))
+                .andExpect(jsonPath("$.error").value("Forbidden"))
+                .andExpect(jsonPath("$.mensaje").value(org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("solo registra la atención"),
+                        org.hamcrest.Matchers.containsString("ATENDIDA"),
+                        org.hamcrest.Matchers.containsString(estado))))
                 .andExpect(jsonPath("$.ruta").value(ruta));
     }
 

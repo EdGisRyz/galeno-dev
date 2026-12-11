@@ -18,6 +18,7 @@ import com.intoglobe.clinicas.exception.AgendaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.CancelacionPorCambioDeEstadoException;
 import com.intoglobe.clinicas.exception.CitaEnElPasadoException;
 import com.intoglobe.clinicas.exception.CitaFueraDeHorarioException;
+import com.intoglobe.clinicas.exception.OperacionDeCitaNoPermitidaParaElRolException;
 import com.intoglobe.clinicas.exception.RangoDeAgendaInvalidoException;
 import com.intoglobe.clinicas.exception.RecursoInactivoParaCitaException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
@@ -54,6 +55,13 @@ import com.intoglobe.clinicas.security.TenantAccessGuard;
  * existe en otra clínica—, propiedad de la agenda si el actor es médico —403, y por eso un recurso ajeno
  * responde 404 antes que 403— y las reglas del agendamiento. La agenda comprueba el rango antes de
  * resolver al médico porque un rango invertido es un defecto de la petición, no del recurso.</p>
+ *
+ * <p><strong>Tres rechazos que no se confunden.</strong> Un 409 dice que la arista no existe en la
+ * matriz; un 403 con el motivo de la agenda dice que la cita es de otro médico o que la cuenta no tiene
+ * agenda; y un 403 con el motivo del rol dice que ese rol no registra ese estado —el estado sería
+ * válido y lo que falta es el permiso—. El {@code MEDICO} solo marca {@code ATENDIDA} y
+ * {@code NO_ASISTIO} en las suyas; confirmar, cancelar y reprogramar son de administración y
+ * recepción.</p>
  *
  * <p>La duración no se recibe: se copia del bloque de horario que contiene el inicio, que es el dueño de
  * la franja y del tamaño de cada consulta. La cita histórica no se reescribe: cancelar es un estado con
@@ -177,12 +185,14 @@ public class CitaService {
 
     /**
      * Cancelar por esta vía es 400 y no 409 porque es un defecto de protocolo: esa operación exige un motivo
-     * que el cambio de estado no transporta.
+     * que el cambio de estado no transporta. El rol se comprueba antes de la matriz: un {@code MEDICO} que
+     * pide otro estado recibe el 403 del rol aunque la arista exista para otro papel.
      */
     @Transactional
     public CitaResponse cambiarEstado(UUID id, AuthenticatedUser actor, EstadoCita estado) {
         var cita = buscarDelTenant(id, actor.tenantId());
         exigirAgendaPropia(actor, cita.getMedico().getId());
+        exigirEstadoQueElRolRegistra(actor, estado);
         if (estado == EstadoCita.CANCELADA) {
             throw CancelacionPorCambioDeEstadoException.noPermitida();
         }
@@ -265,6 +275,20 @@ public class CitaService {
         }
         if (!medicoDelActor(actor).equals(medicoId)) {
             throw AgendaDeOtroMedicoException.porAgendaAjena();
+        }
+    }
+
+    /**
+     * El {@code MEDICO} registra la atención y no decide el ciclo: cualquier otro destino es 403 aunque la
+     * arista exista. Va antes del 400 de {@code CANCELADA} y del 409 de la matriz porque el permiso no
+     * depende de lo que el cuerpo pida.
+     */
+    private static void exigirEstadoQueElRolRegistra(AuthenticatedUser actor, EstadoCita estado) {
+        if (!ROL_MEDICO.equals(actor.role())) {
+            return;
+        }
+        if (estado != EstadoCita.ATENDIDA && estado != EstadoCita.NO_ASISTIO) {
+            throw OperacionDeCitaNoPermitidaParaElRolException.paraElRolMedico(estado);
         }
     }
 

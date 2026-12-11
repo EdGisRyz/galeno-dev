@@ -119,6 +119,22 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Responde 403 cuando un rol pide sobre una cita una operación que no le toca —marcar un estado que no
+     * es la atención, o cualquiera de los verbos del ciclo que no le corresponde—. No es el 409 de
+     * {@link TransicionDeEstadoNoPermitidaException}: el estado pedido puede ser válido para otro rol, y lo
+     * que falta es el permiso, así que el mensaje explica el rol y la operación en lugar de la matriz.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 403 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(OperacionDeCitaNoPermitidaParaElRolException.class)
+    public ResponseEntity<ErrorResponse> manejarOperacionDeCitaNoPermitidaParaElRol(
+            OperacionDeCitaNoPermitidaParaElRolException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.FORBIDDEN, excepcion.getMessage(), peticion);
+    }
+
+    /**
      * Responde 409 cuando el correo ya está ocupado dentro de la organización: la petición está bien
      * formada y lo que choca es el estado, y el mensaje explica que el mismo correo sí puede existir
      * en otra organización.

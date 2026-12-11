@@ -25,6 +25,7 @@ import com.intoglobe.clinicas.exception.AgendaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.CancelacionPorCambioDeEstadoException;
 import com.intoglobe.clinicas.exception.CitaEnElPasadoException;
 import com.intoglobe.clinicas.exception.CitaFueraDeHorarioException;
+import com.intoglobe.clinicas.exception.OperacionDeCitaNoPermitidaParaElRolException;
 import com.intoglobe.clinicas.exception.RangoDeAgendaInvalidoException;
 import com.intoglobe.clinicas.exception.RecursoInactivoParaCitaException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
@@ -341,10 +342,10 @@ class CitaServiceTest {
     void cambiarEstado_aplicaLaAristaYConservaElRestoDeLaCita() {
         var escenario = escenario(EstadoCita.SIN_CONFIRMAR);
         alojarLaCita(escenario);
-        alojarElVinculoDelMedico();
         when(citaRepository.save(any(Cita.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
-        var actualizada = citaService.cambiarEstado(CITA_ID, actor("MEDICO"), EstadoCita.CONFIRMADA);
+        var actualizada = citaService.cambiarEstado(CITA_ID, actor("RECEPCIONISTA"),
+                EstadoCita.CONFIRMADA);
 
         assertThat(actualizada.estado()).isEqualTo(EstadoCita.CONFIRMADA);
         assertThat(actualizada.id()).isEqualTo(CITA_ID);
@@ -362,10 +363,10 @@ class CitaServiceTest {
                 escenario.medico(), escenario.consultorio(), PASADA);
         when(citaRepository.buscarPorIdYOrganizacion(CITA_ID, ORGANIZACION_ID))
                 .thenReturn(Optional.of(pasada));
-        alojarElVinculoDelMedico();
         when(citaRepository.save(any(Cita.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
 
-        var actualizada = citaService.cambiarEstado(CITA_ID, actor("MEDICO"), EstadoCita.CONFIRMADA);
+        var actualizada = citaService.cambiarEstado(CITA_ID, actor("RECEPCIONISTA"),
+                EstadoCita.CONFIRMADA);
 
         assertThat(actualizada.estado()).isEqualTo(EstadoCita.CONFIRMADA);
         assertThat(actualizada.fechaHora().toInstant()).isEqualTo(PASADA.toInstant());
@@ -913,6 +914,50 @@ class CitaServiceTest {
 
         afirmarQueNoGuardo();
         verifyNoInteractions(consultorioRepository, horarioMedicoRepository);
+    }
+
+    @Test
+    @DisplayName("el médico registra la atención: marca su cita como ATENDIDA y como NO_ASISTIO")
+    void cambiarEstado_permiteAlMedicoRegistrarLaAtencion() {
+        var confirmada = escenario(EstadoCita.CONFIRMADA);
+        alojarLaCita(confirmada);
+        alojarElVinculoDelMedico();
+        when(citaRepository.save(any(Cita.class)))
+                .thenAnswer(invocacion -> invocacion.getArgument(0));
+        assertThat(citaService.cambiarEstado(CITA_ID, actor(ROL_MEDICO), EstadoCita.ATENDIDA).estado())
+                .as("cerrar la consulta que atendió es exactamente lo que la agenda del médico registra")
+                .isEqualTo(EstadoCita.ATENDIDA);
+
+        var sinConfirmar = escenario(EstadoCita.SIN_CONFIRMAR);
+        alojarLaCita(sinConfirmar);
+        assertThat(citaService.cambiarEstado(CITA_ID, actor(ROL_MEDICO), EstadoCita.NO_ASISTIO).estado())
+                .as("dejar constancia de que el paciente no llegó tampoco decide el ciclo")
+                .isEqualTo(EstadoCita.NO_ASISTIO);
+    }
+
+    @Test
+    @DisplayName("el médico no confirma ni cancela su propia cita: lo que falta es el permiso, no la arista")
+    void cambiarEstado_rechazaAlMedicoLosEstadosQueNoSonLaAtencion() {
+        var confirmar = escenario(EstadoCita.SIN_CONFIRMAR);
+        alojarLaCita(confirmar);
+        alojarElVinculoDelMedico();
+
+        assertThatThrownBy(() -> citaService.cambiarEstado(CITA_ID, actor(ROL_MEDICO),
+                EstadoCita.CONFIRMADA))
+                .as("confirmar la cita es de administración y recepción, no del médico que la atiende")
+                .isInstanceOf(OperacionDeCitaNoPermitidaParaElRolException.class)
+                .hasMessageContaining("solo registra la atención");
+        var cancelar = escenario(EstadoCita.SIN_CONFIRMAR);
+        alojarLaCita(cancelar);
+        assertThatThrownBy(() -> citaService.cambiarEstado(CITA_ID, actor(ROL_MEDICO),
+                EstadoCita.CANCELADA))
+                .as("cancelar por el cambio de estado ya era 400; al médico se le niega antes por el rol")
+                .isInstanceOf(OperacionDeCitaNoPermitidaParaElRolException.class)
+                .hasMessageContaining("ATENDIDA");
+
+        assertThat(confirmar.cita().getEstado()).isEqualTo(EstadoCita.SIN_CONFIRMAR);
+        assertThat(cancelar.cita().getMotivoCancelacion()).isNull();
+        afirmarQueNoGuardo();
     }
 
     @Test

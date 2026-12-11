@@ -78,15 +78,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *       ({@link #crearOrganizacionResponde403ParaLosTresRoles()}); y las rutas con el
  *       {@code organizacionId} de otro tenant, todas {@code 403} sin excepción de rol
  *       ({@link #elPathDeOtroTenantResponde403TambienParaAdmin()}).</li>
- *   <li><strong>MEDICO</strong>: las diecinueve operaciones de su tenant permitidas —las siete
+ *   <li><strong>MEDICO</strong>: las dieciséis operaciones de su tenant permitidas —las siete
  *       lecturas de los módulos 02, 03, paciente y su propia organización
  *       ({@link #medicoLeeSuPropioTenant()}, {@link #medicoLeeElNombreDeSuPropiaOrganizacion()}
  *       y {@link #medicoLeePacientesDeSuPropioTenant()}), los cinco endpoints de horarios sobre
  *       su propia agenda ({@link #medicoOperaSuPropiaAgendaDeHorarios()}), la lista de
  *       consultorios asignados a su propio médico
- *       ({@link #medicoLeeLosConsultoriosDeSuPropioMedico()}) y las seis celdas de citas de su
- *       propia agenda ({@link #medicoOperaSuPropiaAgendaDeCitas()})— y las veinticuatro
+ *       ({@link #medicoLeeLosConsultoriosDeSuPropioMedico()}) y las tres celdas de citas que
+ *       conserva: la agenda, la consulta por id y el cambio de estado
+ *       ({@link #medicoRegistraLaAtencionDeSuPropiaAgendaDeCitas()})— y las veintisiete
  *       operaciones restantes {@code 403} ({@link #celdaDenegadaResponde403ConElContratoDeError}).
+ *       El alta, la cancelación y la reprogramación de una cita son de administración y recepción,
+ *       también sobre la agenda propia; el {@code PATCH} de estado le queda solo para registrar la
+ *       atención, y esa mitad la aplica {@code CitaService}.
  *       La propiedad sobre la agenda —{@code 403} sobre la de un colega— no cabe en esa tabla
  *       porque su cuerpo lleva el motivo de negocio:
  *       {@link #medicoNoOperaLaAgendaDeOtroMedico()} y
@@ -1300,7 +1304,7 @@ class AislamientoYMatrizRbacTest {
     }
 
     // ------------------------------------------------------------------
-    // Citas: las seis celdas de la matriz y la propiedad de la agenda
+    // Citas: las celdas de la matriz y la propiedad de la agenda
     // ------------------------------------------------------------------
 
     /**
@@ -1373,17 +1377,91 @@ class AislamientoYMatrizRbacTest {
     }
 
     /**
-     * Las seis celdas de citas con el rol {@code MEDICO}: el vínculo cuenta-médico de la base lo deja
-     * operar su propia agenda de extremo a extremo.
+     * Las tres celdas de citas del rol {@code MEDICO}: lee la agenda, consulta la cita por id y registra
+     * la atención. El alta, la cancelación y la reprogramación las corta la cadena; el estado que no es
+     * la atención lo rechaza el servicio con su propio motivo.
      *
      * @throws Exception si una aserción de MockMvc falla
      */
     @Test
-    @DisplayName("MEDICO con vínculo opera las seis celdas de su propia agenda")
-    void medicoOperaSuPropiaAgendaDeCitas() throws Exception {
+    @DisplayName("MEDICO con vínculo lee su agenda y registra la atención de su propia cita")
+    void medicoRegistraLaAtencionDeSuPropiaAgendaDeCitas() throws Exception {
         sembrarVinculoDelMedicoA();
+        sembrarHorarioDelMedicoA();
+        String rutaAlta = "/api/v1/organizaciones/" + organizacionA.getId() + "/citas";
+        String rutaAgenda = "/api/v1/medicos/" + medicoA.getId() + "/citas";
 
-        ejercerLasSeisCeldasDeCitas(tokenMedicoA, ROL_MEDICO);
+        String primera = idDe(ejecutar(post(rutaAlta)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(cuerpoDeAltaDeCita(medicoA.getId(), 9, 0)), tokenAdminA)
+                .andExpect(status().isCreated())
+                .andReturn());
+        String segunda = idDe(ejecutar(post(rutaAlta)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(cuerpoDeAltaDeCita(medicoA.getId(), 10, 0)), tokenAdminA)
+                .andExpect(status().isCreated())
+                .andReturn());
+        ejecutar(patch("/api/v1/citas/" + primera + "/estado")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"estado\":\"CONFIRMADA\"}"), tokenAdminA)
+                .andExpect(status().isOk());
+
+        ejecutar(get(rutaAgenda)
+                .param("desde", fechaDeCita(0, 0).minusDays(1).toString())
+                .param("hasta", fechaDeCita(0, 0).plusDays(1).toString()), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(primera)));
+        ejecutar(get("/api/v1/citas/" + primera), tokenMedicoA)
+                .andExpect(status().isOk());
+        ejecutar(patch("/api/v1/citas/" + primera + "/estado")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"estado\":\"ATENDIDA\"}"), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("ATENDIDA"));
+        ejecutar(patch("/api/v1/citas/" + segunda + "/estado")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"estado\":\"NO_ASISTIO\"}"), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("NO_ASISTIO"));
+
+        afirmar403DeRol(ejecutar(patch("/api/v1/citas/" + segunda + "/estado")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"estado\":\"CONFIRMADA\"}"), tokenMedicoA),
+                "/api/v1/citas/" + segunda + "/estado", "CONFIRMADA");
+        afirmar403(ejecutar(post("/api/v1/citas/" + primera + "/cancelar")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"motivo\":\"La paciente reprogramó por viaje\"}"), tokenMedicoA),
+                "/api/v1/citas/" + primera + "/cancelar");
+        afirmar403(ejecutar(post("/api/v1/citas/" + segunda + "/reprogramar")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(cuerpoDeReprogramacionDeCita(9, 30)), tokenMedicoA),
+                "/api/v1/citas/" + segunda + "/reprogramar");
+        afirmar403(ejecutar(post(rutaAlta)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(cuerpoDeAltaDeCita(medicoA.getId(), 10, 30)), tokenMedicoA),
+                rutaAlta);
+    }
+
+    /**
+     * Afirma el {@code 403} del rol: mismo contrato de error que el resto, con el motivo que nombra el
+     * estado pedido y los dos que el rol sí registra.
+     *
+     * @param resultado resultado de la petición
+     * @param ruta      ruta esperada en el campo {@code ruta} del cuerpo
+     * @param estado    estado que el cuerpo pidió
+     * @throws Exception si una aserción de MockMvc falla
+     */
+    private static void afirmar403DeRol(ResultActions resultado, String ruta, String estado)
+            throws Exception {
+        resultado.andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.codigo").value(403))
+                .andExpect(jsonPath("$.error").value("Forbidden"))
+                .andExpect(jsonPath("$.mensaje", org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("solo registra la atención"),
+                        org.hamcrest.Matchers.containsString("ATENDIDA"),
+                        org.hamcrest.Matchers.containsString(estado))))
+                .andExpect(jsonPath("$.ruta").value(ruta));
     }
 
     /**
@@ -1399,10 +1477,11 @@ class AislamientoYMatrizRbacTest {
     }
 
     /**
-     * La segunda capa sobre la agenda de un colega: las seis rutas de citas responden {@code 403} cuando
-     * el médico del token está vinculado a otro médico, y la cita ajena queda intacta. El {@code 403} de
-     * propiedad lleva su motivo de negocio, no el texto genérico de seguridad, así que no se afirma con
-     * {@link #afirmar403(ResultActions, String)}.
+     * La segunda capa sobre la agenda de un colega: la agenda, la consulta por id y el cambio de estado
+     * responden {@code 403} con el motivo de propiedad cuando el médico del token está vinculado a otro
+     * médico, y la cita ajena queda intacta. El alta, la cancelación y la reprogramación ni siquiera
+     * llegan al servicio: las corta la cadena con su {@code 403} genérico. El de propiedad lleva su
+     * motivo de negocio, así que no se afirma con {@link #afirmar403(ResultActions, String)}.
      *
      * @throws Exception si una aserción de MockMvc falla
      */
@@ -1424,10 +1503,6 @@ class AislamientoYMatrizRbacTest {
                 .andExpect(status().isCreated())
                 .andReturn());
 
-        afirmar403DePropiedad(ejecutar(post(rutaAlta)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(cuerpoDeAltaDeCita(colega.getId(), 10, 0)), tokenMedicoA),
-                rutaAlta, "su propia agenda");
         afirmar403DePropiedad(ejecutar(get("/api/v1/medicos/" + colega.getId() + "/citas")
                         .param("desde", fechaDeCita(0, 0).minusDays(1).toString())
                         .param("hasta", fechaDeCita(0, 0).plusDays(1).toString()), tokenMedicoA),
@@ -1438,14 +1513,18 @@ class AislamientoYMatrizRbacTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"estado\":\"CONFIRMADA\"}"), tokenMedicoA),
                 "/api/v1/citas/" + citaAjena + "/estado", "su propia agenda");
-        afirmar403DePropiedad(ejecutar(post("/api/v1/citas/" + citaAjena + "/cancelar")
+        afirmar403(ejecutar(post("/api/v1/citas/" + citaAjena + "/cancelar")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"motivo\":\"La paciente reprogramó por viaje\"}"), tokenMedicoA),
-                "/api/v1/citas/" + citaAjena + "/cancelar", "su propia agenda");
-        afirmar403DePropiedad(ejecutar(post("/api/v1/citas/" + citaAjena + "/reprogramar")
+                "/api/v1/citas/" + citaAjena + "/cancelar");
+        afirmar403(ejecutar(post("/api/v1/citas/" + citaAjena + "/reprogramar")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(cuerpoDeReprogramacionDeCita(9, 30)), tokenMedicoA),
-                "/api/v1/citas/" + citaAjena + "/reprogramar", "su propia agenda");
+                "/api/v1/citas/" + citaAjena + "/reprogramar");
+        afirmar403(ejecutar(post(rutaAlta)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(cuerpoDeAltaDeCita(colega.getId(), 10, 30)), tokenMedicoA),
+                rutaAlta);
 
         ejecutar(get("/api/v1/citas/" + citaAjena), tokenAdminA)
                 .andExpect(status().isOk())
@@ -1461,17 +1540,12 @@ class AislamientoYMatrizRbacTest {
     @Test
     @DisplayName("MEDICO sin vínculo recibe 403 con el motivo del vínculo")
     void medicoSinVinculoNoOperaLaAgenda() throws Exception {
-        String rutaAlta = "/api/v1/organizaciones/" + organizacionA.getId() + "/citas";
         String rutaAgenda = "/api/v1/medicos/" + medicoA.getId() + "/citas";
 
         afirmar403DePropiedad(ejecutar(get(rutaAgenda)
                         .param("desde", fechaDeCita(0, 0).minusDays(1).toString())
                         .param("hasta", fechaDeCita(0, 0).plusDays(1).toString()), tokenMedicoA),
                 rutaAgenda, "vinculada");
-        afirmar403DePropiedad(ejecutar(post(rutaAlta)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(cuerpoDeAltaDeCita(medicoA.getId(), 9, 0)), tokenMedicoA),
-                rutaAlta, "vinculada");
     }
 
     /**
@@ -1524,16 +1598,23 @@ class AislamientoYMatrizRbacTest {
                 .conMedico(medicoA.getId().toString())
                 .compactar();
         sembrarHorarioDelMedicoA();
+        String rutaAlta = "/api/v1/organizaciones/" + organizacionA.getId() + "/citas";
+        String cita = idDe(ejecutar(post(rutaAlta)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(cuerpoDeAltaDeCita(medicoA.getId(), 9, 0)), tokenAdminA)
+                .andExpect(status().isCreated())
+                .andReturn());
 
         ejecutar(get("/api/v1/medicos/" + medicoA.getId() + "/citas")
                 .param("desde", fechaDeCita(0, 0).minusDays(1).toString())
                 .param("hasta", fechaDeCita(0, 0).plusDays(1).toString()), tokenConClaim)
                 .andExpect(status().isOk());
 
-        ejecutar(post("/api/v1/organizaciones/" + organizacionA.getId() + "/citas")
+        ejecutar(patch("/api/v1/citas/" + cita + "/estado")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(cuerpoDeAltaDeCita(medicoA.getId(), 10, 0)), tokenConClaim)
-                .andExpect(status().isCreated());
+                .content("{\"estado\":\"NO_ASISTIO\"}"), tokenConClaim)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("NO_ASISTIO"));
     }
 
     /**
@@ -1607,15 +1688,15 @@ class AislamientoYMatrizRbacTest {
 
     /**
      * Celdas {@code 403} de la matriz: las cuarenta y tres operaciones para {@code PACIENTE}, las
-     * veinticuatro que {@code MEDICO} no tiene permitidas y las veintitrés que {@code RECEPCIONISTA}
+     * veintisiete que {@code MEDICO} no tiene permitidas y las veintitrés que {@code RECEPCIONISTA}
      * no tiene, todas con el tenant correcto en el path para que lo que se ejerza sea el rol y no
-     * el aislamiento. Las diecinueve celdas que la matriz concede a {@code MEDICO} no aparecen aquí:
+     * el aislamiento. Las dieciséis celdas que la matriz concede a {@code MEDICO} no aparecen aquí:
      * cuatro se ejercen en {@link #medicoLeeSuPropioTenant()}, una en
      * {@link #medicoLeeElNombreDeSuPropiaOrganizacion()}, dos en
      * {@link #medicoLeePacientesDeSuPropioTenant()}, cinco en
      * {@link #medicoOperaSuPropiaAgendaDeHorarios()}, una en
-     * {@link #medicoLeeLosConsultoriosDeSuPropioMedico()} y seis en
-     * {@link #medicoOperaSuPropiaAgendaDeCitas()}. Las veinte celdas de
+     * {@link #medicoLeeLosConsultoriosDeSuPropioMedico()} y tres en
+     * {@link #medicoRegistraLaAtencionDeSuPropiaAgendaDeCitas()}. Las veinte celdas de
      * {@code RECEPCIONISTA} tampoco: se ejercen en las pruebas {@code recepcion*}.
      *
      * @return rol, descripción de la operación, método, ruta y cuerpo de cada celda denegada
@@ -1771,13 +1852,15 @@ class AislamientoYMatrizRbacTest {
     }
 
     /**
-     * Las diecinueve celdas que la matriz concede a {@code MEDICO}: las siete lecturas de su propio
+     * Las dieciséis celdas que la matriz concede a {@code MEDICO}: las siete lecturas de su propio
      * tenant —organización, consultorios, médicos y pacientes—, los cinco endpoints de horarios, la
-     * lista de consultorios asignados a su propio médico y las seis celdas de citas. Que las de
-     * horarios, la de la asignación y las de citas acaben en {@code 2xx} exige además que el actor
-     * sea el médico dueño de la agenda o de los consultorios, y esa mitad la comprueba el service
-     * contra el vínculo {@code usuario.medico_id} de la cuenta del token; aquí solo se fija que el
-     * rol no es lo que deniega.
+     * lista de consultorios asignados a su propio médico y las tres celdas de citas que conserva. Que
+     * las de horarios, la de la asignación y las de citas acaben en {@code 2xx} exige además que el
+     * actor sea el médico dueño de la agenda o de los consultorios, y esa mitad la comprueba el service
+     * contra el vínculo {@code usuario.medico_id} de la cuenta del token; aquí solo se fija que el rol
+     * no es lo que deniega. El alta, la cancelación y la reprogramación de citas no están en la lista:
+     * son de administración y recepción. En el cambio de estado el rol entra, pero el service solo le
+     * deja registrar la atención.
      *
      * @param descripcion descripción de la operación
      * @return {@code true} si la celda está permitida para {@code MEDICO}
@@ -1789,8 +1872,7 @@ class AislamientoYMatrizRbacTest {
                 "GET pacientes anidados", "GET paciente por id", "POST horario",
                 "GET horarios anidados", "GET horario por id", "PUT horario", "DELETE horario",
                 "GET consultorios del médico",
-                "POST alta de cita", "GET agenda del médico", "GET cita por id",
-                "PATCH estado de cita", "POST cancelar cita", "POST reprogramar cita")
+                "GET agenda del médico", "GET cita por id", "PATCH estado de cita")
                 .contains(descripcion);
     }
 
