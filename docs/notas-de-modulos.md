@@ -1861,9 +1861,15 @@ no admite esto» y mandaría a corregir el estado en lugar de la cuenta. Y por q
 la cadena: la celda del `PATCH` es compartida por los tres roles, así que la única capa que puede distinguir
 **qué estado** pide un médico es el servicio, que es donde ya vive la propiedad de la agenda.
 
-**Consecuencia asumida.** Como `SIN_CONFIRMAR → CONFIRMADA` deja de ser una operación del médico, marcar
-`ATENDIDA` exige que la cita esté confirmada por administración o recepción: la agenda del médico registra
-lo que ocurrió, no mueve la cita de estado por su cuenta. [Probada: `CitaControllerTest` (403 al agendar,
+**Consecuencia asumida, y deliberada.** Como `SIN_CONFIRMAR → CONFIRMADA` deja de ser una operación del
+médico, marcar `ATENDIDA` exige que la cita esté confirmada antes. La agenda del médico registra lo que
+ocurrió; no mueve la cita de estado por su cuenta.
+
+Se evaluó permitir `SIN_CONFIRMAR → ATENDIDA` para el médico, porque hoy nadie más que administración o
+recepción confirma, y se decidió **no** hacerlo (2026-12-10): en la fase siguiente **el paciente confirma su
+propia cita**, y con ese rol activo la matriz estricta deja de ser un hueco y pasa a ser el flujo correcto —
+el paciente confirma, el médico registra la atención. Abrir la arista ahora obligaría a cerrarla después, y
+el cambio de criterio quedaría en el historial como una corrección en vez de como una decisión. [Probada: `CitaControllerTest` (403 al agendar,
 cancelar y reprogramar, sin llegar al servicio, y 403 con el motivo del rol al pedir `CONFIRMADA` y
 `CANCELADA`), `CitaServiceTest` (el médico marca `ATENDIDA` y `NO_ASISTIO` en la suya; cualquier otro
 destino lanza el tipo del rol sin guardar) y `AislamientoYMatrizRbacTest` (las tres celdas del médico de
