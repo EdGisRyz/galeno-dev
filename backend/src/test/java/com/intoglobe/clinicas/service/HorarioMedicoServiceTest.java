@@ -6,18 +6,18 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.security.access.AccessDeniedException;
 
 import com.intoglobe.clinicas.dto.request.HorarioMedicoRequest;
 import com.intoglobe.clinicas.dto.response.HorarioMedicoResponse;
 import com.intoglobe.clinicas.exception.AgendaDeMedicoInactivoException;
+import com.intoglobe.clinicas.exception.AgendaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.ConsultorioInactivoParaBloqueException;
 import com.intoglobe.clinicas.exception.ConsultorioNoAsignadoAlMedicoException;
 import com.intoglobe.clinicas.exception.DuracionConsultaInvalidaException;
@@ -34,7 +34,9 @@ import com.intoglobe.clinicas.repository.ConsultorioRepository;
 import com.intoglobe.clinicas.repository.HorarioMedicoRepository;
 import com.intoglobe.clinicas.repository.MedicoConsultorioRepository;
 import com.intoglobe.clinicas.repository.MedicoRepository;
+import com.intoglobe.clinicas.repository.UsuarioRepository;
 import com.intoglobe.clinicas.security.AuthenticatedUser;
+import com.intoglobe.clinicas.security.MedicoDelActor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -47,6 +49,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -88,6 +91,9 @@ class HorarioMedicoServiceTest {
     private static final String CORREO = "ana.torres@clinicasanrafael.test";
     private static final String CONSULTORIO_PRINCIPAL = "Consultorio Centro";
 
+    /** Claim {@code sub} del token: la identidad con la que el vínculo {@code usuario.medico_id} se busca. */
+    private static final UUID USUARIO_ID = UUID.randomUUID();
+
     /**
      * Valor de {@code idExcluido} que el servicio debe enviar al crear: el UUID todo
      * ceros, que nunca coincide con un {@code id} real.
@@ -106,8 +112,22 @@ class HorarioMedicoServiceTest {
     @Mock
     private MedicoConsultorioRepository medicoConsultorioRepository;
 
-    @InjectMocks
+    @Mock
+    private UsuarioRepository usuarioRepository;
+
     private HorarioMedicoService horarioMedicoService;
+
+    /**
+     * Construye el servicio con el componente de verdad sobre el repositorio de cuentas simulado: la
+     * precedencia del médico del actor es lo que estas pruebas miden, así que sustituirla por un doble
+     * dejaría sin ejercer la mitad del caso —el vínculo {@code usuario.medico_id}—.
+     */
+    @BeforeEach
+    void construirElServicio() {
+        horarioMedicoService = new HorarioMedicoService(horarioMedicoRepository, medicoRepository,
+                consultorioRepository, medicoConsultorioRepository,
+                new MedicoDelActor(usuarioRepository));
+    }
 
     @Test
     @DisplayName("crear resuelve el médico, comprueba solapamientos y guarda el bloque mapeado")
@@ -345,8 +365,8 @@ class HorarioMedicoServiceTest {
     }
 
     @Test
-    @DisplayName("crear en la agenda de otro médico con token MEDICO responde 403 y no persiste nada")
-    void crear_shouldThrowAccessDenied_whenMedicoActorWritesToAnotherMedicosAgenda() {
+    @DisplayName("crear en la agenda de otro médico con token MEDICO responde 403 con el motivo y no persiste nada")
+    void crear_shouldThrowAgendaDeOtroMedico_whenMedicoActorWritesToAnotherMedicosAgenda() {
         var tenantId = UUID.randomUUID();
         var medicoPropio = UUID.randomUUID();
         var medicoAjeno = UUID.randomUUID();
@@ -355,7 +375,8 @@ class HorarioMedicoServiceTest {
         var request = request(LUNES, NUEVE, DIEZ, DURACION_TREINTA);
 
         assertThatThrownBy(() -> horarioMedicoService.crear(medicoDe(tenantId, medicoPropio), medicoAjeno, request))
-                .isInstanceOf(AccessDeniedException.class);
+                .isInstanceOf(AgendaDeOtroMedicoException.class)
+                .hasMessageContaining("horarios de su propia agenda");
         verify(horarioMedicoRepository, never()).save(any(HorarioMedico.class));
         verify(horarioMedicoRepository, never()).contarSolapamientos(any(UUID.class), any(UUID.class),
                 anyShort(), any(LocalTime.class), any(LocalTime.class), any(UUID.class));
@@ -427,8 +448,24 @@ class HorarioMedicoServiceTest {
     }
 
     @Test
-    @DisplayName("buscarPorId de un bloque de otro médico con token MEDICO responde 403")
-    void buscarPorId_shouldThrowAccessDenied_whenBlockBelongsToAnotherMedico() {
+    @DisplayName("buscarPorId con el claim medicoId no consulta el vínculo de la cuenta")
+    void buscarPorId_shouldNotReadTheLink_whenTheTokenCarriesTheClaim() {
+        var tenantId = UUID.randomUUID();
+        var medicoId = UUID.randomUUID();
+        var horario = horarioConId(medicoEn(organizacionConId(tenantId), medicoId), LUNES, NUEVE, DIEZ,
+                DURACION_TREINTA);
+        var id = horario.getId();
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.of(horario));
+
+        var respuesta = horarioMedicoService.buscarPorId(medicoDe(tenantId, medicoId), id);
+
+        assertThat(respuesta.medicoId()).isEqualTo(medicoId);
+        verifyNoInteractions(usuarioRepository);
+    }
+
+    @Test
+    @DisplayName("buscarPorId de un bloque de otro médico con token MEDICO responde 403 con el motivo")
+    void buscarPorId_shouldThrowAgendaDeOtroMedico_whenBlockBelongsToAnotherMedico() {
         var tenantId = UUID.randomUUID();
         var medicoPropio = UUID.randomUUID();
         var horario = horarioConId(medicoEn(organizacionConId(tenantId), UUID.randomUUID()), LUNES, NUEVE,
@@ -437,20 +474,48 @@ class HorarioMedicoServiceTest {
         when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.of(horario));
 
         assertThatThrownBy(() -> horarioMedicoService.buscarPorId(medicoDe(tenantId, medicoPropio), id))
-                .isInstanceOf(AccessDeniedException.class);
+                .isInstanceOf(AgendaDeOtroMedicoException.class)
+                .hasMessageContaining("horarios de su propia agenda");
     }
 
     @Test
-    @DisplayName("buscarPorId de un token MEDICO sin claim medicoId falla cerrado con 403")
-    void buscarPorId_shouldThrowAccessDenied_whenMedicoTokenHasNoMedicoId() {
+    @DisplayName("buscarPorId sin claim ni vínculo responde 403 con el motivo de la cuenta sin agenda")
+    void buscarPorId_shouldThrowAgendaDeOtroMedico_whenThereIsNeitherClaimNorLink() {
         var tenantId = UUID.randomUUID();
         var horario = horarioConId(medicoEn(organizacionConId(tenantId), UUID.randomUUID()), LUNES, NUEVE,
                 DIEZ, DURACION_TREINTA);
         var id = horario.getId();
         when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.of(horario));
+        when(usuarioRepository.buscarMedicoIdDeLaCuentaAutenticada(USUARIO_ID, tenantId))
+                .thenReturn(Optional.empty());
+        var actor = new AuthenticatedUser(USUARIO_ID, CORREO, ROL_MEDICO, tenantId, null);
 
-        assertThatThrownBy(() -> horarioMedicoService.buscarPorId(medicoDe(tenantId, null), id))
-                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> horarioMedicoService.buscarPorId(actor, id))
+                .as("sin claim ni vínculo no hay agenda propia, y conceder cualquiera sería peor que denegar")
+                .isInstanceOf(AgendaDeOtroMedicoException.class)
+                .hasMessageContaining("vinculada");
+    }
+
+    @Test
+    @DisplayName("buscarPorId con token MEDICO sin claim resuelve el vínculo de la cuenta y devuelve el bloque")
+    void buscarPorId_shouldReturnTheBlock_whenTheTokenHasNoClaimButTheAccountIsLinked() {
+        var tenantId = UUID.randomUUID();
+        var medicoId = UUID.randomUUID();
+        var horario = horarioConId(medicoEn(organizacionConId(tenantId), medicoId), LUNES, NUEVE, DIEZ,
+                DURACION_TREINTA);
+        var id = horario.getId();
+        when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.of(horario));
+        when(usuarioRepository.buscarMedicoIdDeLaCuentaAutenticada(USUARIO_ID, tenantId))
+                .thenReturn(Optional.of(medicoId));
+        var actor = new AuthenticatedUser(USUARIO_ID, CORREO, ROL_MEDICO, tenantId, null);
+
+        var respuesta = horarioMedicoService.buscarPorId(actor, id);
+
+        assertThat(respuesta.id())
+                .as("el emisor no confirma que emita el claim: el vínculo de la cuenta es la segunda fuente")
+                .isEqualTo(id);
+        assertThat(respuesta.medicoId()).isEqualTo(medicoId);
+        verify(usuarioRepository).buscarMedicoIdDeLaCuentaAutenticada(USUARIO_ID, tenantId);
     }
 
     @Test
@@ -504,8 +569,8 @@ class HorarioMedicoServiceTest {
     }
 
     @Test
-    @DisplayName("listarPorMedico de otro médico con token MEDICO responde 403 y no consulta la lista")
-    void listarPorMedico_shouldThrowAccessDenied_whenAgendaBelongsToAnotherMedico() {
+    @DisplayName("listarPorMedico de otro médico con token MEDICO responde 403 con el motivo y no consulta la lista")
+    void listarPorMedico_shouldThrowAgendaDeOtroMedico_whenAgendaBelongsToAnotherMedico() {
         var tenantId = UUID.randomUUID();
         var medicoPropio = UUID.randomUUID();
         var medicoAjeno = UUID.randomUUID();
@@ -513,7 +578,8 @@ class HorarioMedicoServiceTest {
         when(medicoRepository.buscarPorIdYOrganizacion(medicoAjeno, tenantId)).thenReturn(Optional.of(medicoFixture));
 
         assertThatThrownBy(() -> horarioMedicoService.listarPorMedico(medicoDe(tenantId, medicoPropio), medicoAjeno))
-                .isInstanceOf(AccessDeniedException.class);
+                .isInstanceOf(AgendaDeOtroMedicoException.class)
+                .hasMessageContaining("horarios de su propia agenda");
         verify(horarioMedicoRepository, never()).listarPorMedico(any(UUID.class), any(UUID.class));
     }
 
@@ -641,8 +707,8 @@ class HorarioMedicoServiceTest {
     }
 
     @Test
-    @DisplayName("actualizar el bloque de otro médico con token MEDICO responde 403 y no guarda")
-    void actualizar_shouldThrowAccessDenied_whenBlockBelongsToAnotherMedico() {
+    @DisplayName("actualizar el bloque de otro médico con token MEDICO responde 403 con el motivo y no guarda")
+    void actualizar_shouldThrowAgendaDeOtroMedico_whenBlockBelongsToAnotherMedico() {
         var tenantId = UUID.randomUUID();
         var medicoPropio = UUID.randomUUID();
         var horario = horarioConId(medicoEn(organizacionConId(tenantId), UUID.randomUUID()), LUNES, NUEVE, DIEZ,
@@ -652,7 +718,8 @@ class HorarioMedicoServiceTest {
         var request = request(MARTES, ONCE, DOCE, DURACION_TREINTA);
 
         assertThatThrownBy(() -> horarioMedicoService.actualizar(medicoDe(tenantId, medicoPropio), id, request))
-                .isInstanceOf(AccessDeniedException.class);
+                .isInstanceOf(AgendaDeOtroMedicoException.class)
+                .hasMessageContaining("horarios de su propia agenda");
         verify(horarioMedicoRepository, never()).save(any(HorarioMedico.class));
         verify(horarioMedicoRepository, never()).contarSolapamientos(any(UUID.class), any(UUID.class),
                 anyShort(), any(LocalTime.class), any(LocalTime.class), any(UUID.class));
@@ -752,8 +819,8 @@ class HorarioMedicoServiceTest {
     }
 
     @Test
-    @DisplayName("eliminar el bloque de otro médico con token MEDICO responde 403 y no borra nada")
-    void eliminar_shouldThrowAccessDenied_whenBlockBelongsToAnotherMedico() {
+    @DisplayName("eliminar el bloque de otro médico con token MEDICO responde 403 con el motivo y no borra nada")
+    void eliminar_shouldThrowAgendaDeOtroMedico_whenBlockBelongsToAnotherMedico() {
         var tenantId = UUID.randomUUID();
         var medicoPropio = UUID.randomUUID();
         var horario = horarioConId(medicoEn(organizacionConId(tenantId), UUID.randomUUID()), LUNES, NUEVE, DIEZ,
@@ -762,7 +829,8 @@ class HorarioMedicoServiceTest {
         when(horarioMedicoRepository.buscarPorIdYOrganizacion(id, tenantId)).thenReturn(Optional.of(horario));
 
         assertThatThrownBy(() -> horarioMedicoService.eliminar(medicoDe(tenantId, medicoPropio), id))
-                .isInstanceOf(AccessDeniedException.class);
+                .isInstanceOf(AgendaDeOtroMedicoException.class)
+                .hasMessageContaining("horarios de su propia agenda");
         verify(horarioMedicoRepository, never()).delete(any(HorarioMedico.class));
     }
 

@@ -1532,6 +1532,53 @@ class AislamientoYMatrizRbacTest {
     }
 
     /**
+     * El defecto que esta prueba cierra: un token {@code MEDICO} que no trae el claim {@code medicoId} —lo
+     * que el emisor de staging no confirma todavía que emita— opera <strong>su propia</strong> agenda porque
+     * el médico del actor se resuelve desde el vínculo {@code usuario.medico_id} de la organización. Antes
+     * del componente compartido, horarios y consultorios comparaban solo el claim y respondían {@code 403}
+     * sobre la agenda del propio médico: negaban de más. La propiedad sigue vigente con la misma precedencia,
+     * así que la agenda de un colega —y la de quien no tiene ni claim ni vínculo— sigue siendo {@code 403}
+     * con su motivo.
+     *
+     * @throws Exception si una aserción de MockMvc falla
+     */
+    @Test
+    @DisplayName("MEDICO sin claim del token y con vínculo opera su agenda de horarios y sus consultorios")
+    void medicoSinClaimConVinculoOperaSuPropiaAgendaDeHorariosYConsultorios() throws Exception {
+        sembrarVinculoDelMedicoA();
+        Medico colega = medicoRepository.save(new Medico(organizacionA, consultorioA, "Dr. Alfa Dos",
+                "Cardiología", "33333333", "+52 55 0000 0045", new BigDecimal("500.00")));
+        medicoConsultorioRepository.save(new MedicoConsultorio(colega, consultorioA, organizacionA));
+        String rutaHorarios = "/api/v1/medicos/" + medicoA.getId() + "/horarios";
+
+        String horarioCreado = idDe(ejecutar(post(rutaHorarios)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_HORARIO_DE_UNA_HORA), tokenMedicoA)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.medicoId").value(medicoA.getId().toString()))
+                .andReturn());
+        ejecutar(get(rutaHorarios), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(horarioCreado)));
+
+        ejecutar(get("/api/v1/medicos/" + medicoA.getId() + "/consultorios"), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(consultorioA.getId().toString()));
+
+        String rutaHorariosDelColega = "/api/v1/medicos/" + colega.getId() + "/horarios";
+        afirmar403DePropiedad(ejecutar(get(rutaHorariosDelColega), tokenMedicoA),
+                rutaHorariosDelColega, "horarios de su propia agenda");
+        String rutaConsultoriosDelColega = "/api/v1/medicos/" + colega.getId() + "/consultorios";
+        afirmar403DePropiedad(ejecutar(get(rutaConsultoriosDelColega), tokenMedicoA),
+                rutaConsultoriosDelColega, "consultorios de su propia agenda");
+
+        ejecutar(get(rutaHorarios), tokenAdminA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(horarioCreado)));
+    }
+
+    /**
      * Una cuenta {@code MEDICO} sin médico asociado responde {@code 403} con su propio motivo: no se
      * concede la agenda de nadie por omisión ni se convierte el caso en un {@code 500}.
      *

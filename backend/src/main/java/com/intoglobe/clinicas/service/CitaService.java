@@ -43,8 +43,8 @@ import com.intoglobe.clinicas.repository.HorarioMedicoRepository;
 import com.intoglobe.clinicas.repository.MedicoRepository;
 import com.intoglobe.clinicas.repository.OrganizacionRepository;
 import com.intoglobe.clinicas.repository.PacienteRepository;
-import com.intoglobe.clinicas.repository.UsuarioRepository;
 import com.intoglobe.clinicas.security.AuthenticatedUser;
+import com.intoglobe.clinicas.security.MedicoDelActor;
 import com.intoglobe.clinicas.security.TenantAccessGuard;
 
 /**
@@ -68,11 +68,12 @@ import com.intoglobe.clinicas.security.TenantAccessGuard;
  * tres columnas propias y reprogramar crea una cita nueva enlazada por el origen.</p>
  *
  * <p><strong>De quién es la agenda.</strong> El rol {@code MEDICO} no dice a qué médico pertenece, así que
- * además del rol se comprueba la propiedad: manda el claim {@code medicoId} del token, que es lo que ya
- * comparan los servicios de horarios y consultorios asignados, y si no viene se resuelve desde
- * {@code usuario.medico_id} acotado a la organización —el emisor de staging no confirma todavía que emita
- * el claim—. Sin ninguna de las dos fuentes es 403, y como el vínculo es un dato de la clínica, corregirlo
- * surte efecto sin esperar a que caduque un token.</p>
+ * además del rol se comprueba la propiedad con el mismo criterio que los módulos de horarios y consultorios
+ * asignados: lo resuelve {@link MedicoDelActor}, que da precedencia al claim {@code medicoId} del token —lo
+ * que el emisor afirma y no cuesta una lectura— y, si no viene, cae al vínculo {@code usuario.medico_id}
+ * acotado a la organización, porque el emisor de staging no confirma todavía que emita el claim. Sin ninguna
+ * de las dos fuentes es 403, y como el vínculo es un dato de la clínica, corregirlo surte efecto sin esperar
+ * a que caduque un token.</p>
  *
  * <p><strong>Auditoría (ADR-014).</strong> Cada operación con éxito deja un evento con el actor del token
  * y el id de la cita, salvo la reprogramación, que deja los dos: la nueva y la que reemplaza. La fila guarda
@@ -120,14 +121,14 @@ public class CitaService {
     private final MedicoRepository medicoRepository;
     private final ConsultorioRepository consultorioRepository;
     private final HorarioMedicoRepository horarioMedicoRepository;
-    private final UsuarioRepository usuarioRepository;
+    private final MedicoDelActor medicoDelActor;
     private final EmisorDeAuditoria emisor;
     private final ZoneId zonaHoraria;
 
     public CitaService(CitaRepository citaRepository, OrganizacionRepository organizacionRepository,
             PacienteRepository pacienteRepository, MedicoRepository medicoRepository,
             ConsultorioRepository consultorioRepository,
-            HorarioMedicoRepository horarioMedicoRepository, UsuarioRepository usuarioRepository,
+            HorarioMedicoRepository horarioMedicoRepository, MedicoDelActor medicoDelActor,
             EmisorDeAuditoria emisor, Environment entorno) {
         this.citaRepository = citaRepository;
         this.organizacionRepository = organizacionRepository;
@@ -135,7 +136,7 @@ public class CitaService {
         this.medicoRepository = medicoRepository;
         this.consultorioRepository = consultorioRepository;
         this.horarioMedicoRepository = horarioMedicoRepository;
-        this.usuarioRepository = usuarioRepository;
+        this.medicoDelActor = medicoDelActor;
         this.emisor = emisor;
         this.zonaHoraria = zonaHorariaDeLaClinica(entorno);
     }
@@ -273,7 +274,7 @@ public class CitaService {
         if (!ROL_MEDICO.equals(actor.role())) {
             return;
         }
-        if (!medicoDelActor(actor).equals(medicoId)) {
+        if (!medicoDelActor.de(actor).equals(medicoId)) {
             throw AgendaDeOtroMedicoException.porAgendaAjena();
         }
     }
@@ -290,19 +291,6 @@ public class CitaService {
         if (estado != EstadoCita.ATENDIDA && estado != EstadoCita.NO_ASISTIO) {
             throw OperacionDeCitaNoPermitidaParaElRolException.paraElRolMedico(estado);
         }
-    }
-
-    /**
-     * Precedencia: el claim {@code medicoId} del token —lo que ya comparan horarios y consultorios
-     * asignados— y, si no viene, {@code usuario.medico_id} acotado a la organización, porque el emisor de
-     * staging no confirma todavía que emita el claim.
-     */
-    private UUID medicoDelActor(AuthenticatedUser actor) {
-        if (actor.medicoId() != null) {
-            return actor.medicoId();
-        }
-        return usuarioRepository.buscarMedicoIdDeLaCuentaAutenticada(actor.id(), actor.tenantId())
-                .orElseThrow(AgendaDeOtroMedicoException::porFaltaDeVinculo);
     }
 
     /**

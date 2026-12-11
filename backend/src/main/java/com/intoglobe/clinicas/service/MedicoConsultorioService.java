@@ -4,11 +4,11 @@ import java.time.LocalTime;
 import java.util.List;
 import java.util.UUID;
 
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.intoglobe.clinicas.dto.response.ConsultorioResponse;
+import com.intoglobe.clinicas.exception.AgendaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.ConsultorioNoRetirableException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
 import com.intoglobe.clinicas.mapper.ConsultorioMapper;
@@ -22,6 +22,7 @@ import com.intoglobe.clinicas.repository.HorarioMedicoRepository;
 import com.intoglobe.clinicas.repository.MedicoConsultorioRepository;
 import com.intoglobe.clinicas.repository.MedicoRepository;
 import com.intoglobe.clinicas.security.AuthenticatedUser;
+import com.intoglobe.clinicas.security.MedicoDelActor;
 
 /**
  * Lógica de negocio de la asignación de consultorios a un médico.
@@ -55,9 +56,12 @@ import com.intoglobe.clinicas.security.AuthenticatedUser;
  *
  * <p>Qué rol alcanza cada ruta lo aplica la cadena de filtros (ADR-013): las dos escrituras son de
  * {@code ADMIN} y la lectura la comparten los tres roles de personal. Esta capa aplica lo que el rol solo no
- * puede expresar, porque depende del estado de la base. Y no hay 403 por path: la colección cuelga del médico
- * y no de la organización, así que no existe {@code organizacionId} que comparar con el claim y el cruce de
- * tenant se resuelve con 404. Por eso este servicio no usa
+ * puede expresar, porque depende del estado de la base. La propiedad del médico del actor la resuelve
+ * {@link MedicoDelActor} con la misma precedencia que citas y horarios —claim {@code medicoId} del token y,
+ * si no viene, el vínculo {@code usuario.medico_id} de la organización—, así que un médico con el token sin
+ * claim consulta sus propios consultorios en vez de recibir un 403 sobre ellos. Y no hay 403 por path: la
+ * colección cuelga del médico y no de la organización, así que no existe {@code organizacionId} que comparar
+ * con el claim y el cruce de tenant se resuelve con 404. Por eso este servicio no usa
  * {@code TenantAccessGuard#exigirTenantDeLaRuta}.</p>
  */
 @Service
@@ -73,15 +77,18 @@ public class MedicoConsultorioService {
     private final ConsultorioRepository consultorioRepository;
     private final MedicoConsultorioRepository medicoConsultorioRepository;
     private final HorarioMedicoRepository horarioMedicoRepository;
+    private final MedicoDelActor medicoDelActor;
 
     public MedicoConsultorioService(MedicoRepository medicoRepository,
             ConsultorioRepository consultorioRepository,
             MedicoConsultorioRepository medicoConsultorioRepository,
-            HorarioMedicoRepository horarioMedicoRepository) {
+            HorarioMedicoRepository horarioMedicoRepository,
+            MedicoDelActor medicoDelActor) {
         this.medicoRepository = medicoRepository;
         this.consultorioRepository = consultorioRepository;
         this.medicoConsultorioRepository = medicoConsultorioRepository;
         this.horarioMedicoRepository = horarioMedicoRepository;
+        this.medicoDelActor = medicoDelActor;
     }
 
     /**
@@ -96,7 +103,7 @@ public class MedicoConsultorioService {
      * @return consultorios asignados a ese médico en su representación de salida
      * @throws ResourceNotFoundException si no existe un médico con ese id en la organización del
      *                                   token
-     * @throws AccessDeniedException     si el actor es {@code MEDICO} y no es el médico del path
+     * @throws AgendaDeOtroMedicoException     si el actor es {@code MEDICO} y no es el médico del path
      */
     @Transactional(readOnly = true)
     public List<ConsultorioResponse> listar(AuthenticatedUser actor, UUID medicoId) {
@@ -203,18 +210,17 @@ public class MedicoConsultorioService {
     /**
      * Exige que el actor, si es un médico, consulte los consultorios de su propio médico.
      *
-     * <p>Un token {@code MEDICO} sin claim {@code medicoId} se rechaza igual que uno ajeno: ante la
-     * duda se falla cerrado, nunca se concede acceso a los consultorios de otro.</p>
+     * <p>Un token {@code MEDICO} sin el claim {@code medicoId} no se trata como ajeno: el médico del actor
+     * sale de {@link MedicoDelActor}, que cae al vínculo {@code usuario.medico_id} de la organización. Solo
+     * cuando no hay ni claim ni vínculo la cuenta no tiene agenda propia y el 403 lo dice con su motivo.</p>
      *
      * @param actor    usuario autenticado de la petición
      * @param medicoId médico cuyos consultorios se quieren leer
-     * @throws AccessDeniedException si el actor es {@code MEDICO} y no es el médico del path
+     * @throws AgendaDeOtroMedicoException si el actor es {@code MEDICO} y no es el médico del path
      */
-    private static void exigirPropiedadDeLosConsultorios(AuthenticatedUser actor, UUID medicoId) {
-        if (ROL_MEDICO.equals(actor.role())
-                && (actor.medicoId() == null || !actor.medicoId().equals(medicoId))) {
-            throw new AccessDeniedException(
-                    "Un médico solo puede consultar los consultorios de su propia agenda");
+    private void exigirPropiedadDeLosConsultorios(AuthenticatedUser actor, UUID medicoId) {
+        if (ROL_MEDICO.equals(actor.role()) && !medicoDelActor.de(actor).equals(medicoId)) {
+            throw AgendaDeOtroMedicoException.porConsultoriosAjenos();
         }
     }
 

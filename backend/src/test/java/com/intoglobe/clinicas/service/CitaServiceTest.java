@@ -49,6 +49,7 @@ import com.intoglobe.clinicas.repository.OrganizacionRepository;
 import com.intoglobe.clinicas.repository.PacienteRepository;
 import com.intoglobe.clinicas.repository.UsuarioRepository;
 import com.intoglobe.clinicas.security.AuthenticatedUser;
+import com.intoglobe.clinicas.security.MedicoDelActor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -1114,8 +1115,8 @@ class CitaServiceTest {
         var entornoPropio = mock(Environment.class);
         configurarEntorno.accept(entornoPropio);
         return new CitaService(citaRepository, organizacionRepository, pacienteRepository,
-                medicoRepository, consultorioRepository, horarioMedicoRepository, usuarioRepository,
-                emisorDeAuditoria, entornoPropio);
+                medicoRepository, consultorioRepository, horarioMedicoRepository,
+                new MedicoDelActor(usuarioRepository), emisorDeAuditoria, entornoPropio);
     }
 
     private Escenario escenario(EstadoCita estado) {
