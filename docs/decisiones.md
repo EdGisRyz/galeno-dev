@@ -1238,6 +1238,12 @@ en el código: va en un ADR y se enlaza por su número (`ADR-021`), que es estab
 - Las referencias internas de proceso (`S#`, `D#`, `H#`, `R-SEG-#`, `L#`, números de requerimiento
   sueltos). Si la referencia aporta algo, se sustituye por el ADR o el documento que la sostiene.
 
+  **Excepción: las migraciones ya aplicadas.** Una migración que se ejecutó en alguna base no se
+  edita, ni siquiera en un comentario: Flyway calcula su suma de comprobación sobre el archivo entero y
+  el arranque valida esa suma, así que cambiar una línea de prosa rompe el despliegue de quien ya la
+  aplicó. La regla rige para el código y para las migraciones **nuevas**; lo que quedó escrito en las
+  anteriores se corrige, si hace falta, cuando esa migración se sustituya por otra, nunca antes.
+
 **3. Qué se conserva.** Todo lo que no está en el código y que alguien necesitaría saber antes de
 cambiarlo. En `paciente` sobrevivieron, comprimidas: por qué la CURP se guarda recortada y en
 mayúsculas y por qué el vacío se guarda como `NULL`; por qué un path de otra organización responde

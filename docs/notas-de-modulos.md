@@ -28,6 +28,11 @@ código; **no sustituyen la review humana ni la review externa**.
   matriz de la tarjeta quedó alineada con el código: el médico lee su agenda y solo registra la atención.
   Verificación de esta tarea: backend **1278 tests**, 0 fallos, 0 errores, 0 omitidos. Notas al final de
   este archivo.
+- Módulo `expediente`: alcance **COMPLETO** en backend —siete rutas, migración `V13` y auditoría de las
+  siete operaciones—. La entrega es la nota de consulta de la cita; el diagnóstico, la receta y los adjuntos
+  quedan fuera y el paciente todavía no puede leer su propio expediente. Última corrida completa registrada
+  en `backend/target/surefire-reports/` (2026-12-11): **1392 pruebas, 100 clases, 0 fallos**. Ratio de
+  comentarios del módulo: **0.34**. Notas al final de este archivo.
 - Módulo `usuario` (cuentas del personal): alcance **COMPLETO** para el alta administrativa. El
   alta y la edición piden **nombre completo (obligatorio) y teléfono (opcional)**, se persisten en las
   columnas de la V10 —sin migración nueva—, `UsuarioResponse` los devuelve y la lista muestra el
@@ -2006,3 +2011,282 @@ diferencia de que aquí no hay prosa que recortar:
 - [ ] Confirmé la matriz final: `ADMIN` y `RECEPCIONISTA` con las seis, `MEDICO` con agenda, consulta y solo `ATENDIDA`/`NO_ASISTIO`, y el 403 del rol distinto del 409 de la matriz.
 - [ ] Confirmé que la migración solo está probada en H2 y que el 403 por rol lleva su mensaje, no el genérico de seguridad.
 - [ ] Confirmé que los conteos y el ratio salen de la corrida y del criterio de ADR-022, y que los cinco archivos por encima de 0.6 son los mínimos declarados.
+
+## expediente
+
+Módulo 08, el segundo de la fase H5. Cubre la nota de consulta de una cita —alta, lectura por id, lectura por
+cita, lectura del expediente de un paciente, edición del borrador, cierre y corrección— y **no** el
+diagnóstico, la receta ni los adjuntos, que la tarjeta del módulo 08 difiere a una etapa siguiente. La
+entrega añade la migración `V13` y siete rutas; estas notas dicen qué se decidió, por qué y qué queda
+abierto o sin verificar.
+
+### Alcance: siete rutas y la migración V13
+
+| Método | Ruta | Respuesta |
+|---|---|---|
+| `POST` | `/api/v1/citas/{citaId}/notas` | 201 + `Location: /api/v1/notas/{id}` |
+| `GET` | `/api/v1/citas/{citaId}/notas` | 200 (la original y sus correcciones) |
+| `GET` | `/api/v1/notas/{id}` | 200 |
+| `GET` | `/api/v1/pacientes/{pacienteId}/notas?desde=…&hasta=…` | 200 (expediente del paciente, rango semiabierto) |
+| `PUT` | `/api/v1/notas/{id}` | 200 (solo el borrador) |
+| `POST` | `/api/v1/notas/{id}/cerrar` | 200 (idempotente) |
+| `POST` | `/api/v1/notas/{id}/correcciones` | 201 + `Location` de la nota nueva |
+
+La colección cuelga de la cita, que es el ancla clínica, y el ítem va plano (ADR-005): el alta escribe la nota
+de una cita, la consulta va por el id de la nota y el listado por el de la cita, y el cierre y la corrección son
+verbos propios. El paciente no es dueño escribible de nada —no redacta contenido clínico— y por eso aparece
+solo como punto de lectura de su expediente. [Probada: `controller/NotaConsultaController.java`.]
+
+`V13__nota_consulta.sql` es la única migración del módulo: crea `nota_consulta` con
+`uq_nota_consulta_cita_original UNIQUE (cita_id)`, el `CHECK` de exclusividad mutua entre `cita_id` y
+`correccion_de`, tres claves foráneas **sin `ON DELETE`** y un índice sobre `cita_id` —ninguno sobre
+`correccion_de`—. [Probada: la migración y
+`NotaConsultaRepositoryTest.migracion_shouldLeaveTheUniqueTheCheckTheThreeForeignKeysAndTheIndex`, que además
+comprueba que la tabla no tiene columna `activo`.]
+
+**Lo que no entra, y por qué.** Diagnóstico, receta y adjuntos quedan fuera de esta entrega: la tarjeta del
+módulo 08 los difiere a una etapa siguiente, la tabla `diagnostico` de `V1` sigue sin mapear —el paquete
+`model/` no tiene `Diagnostico` y ningún archivo de producción nombra la tabla—, la receta no tiene tabla en
+ninguna migración y `adjunto` existe en `V1` sin mapear. `nota_consulta` no se reutiliza para guardar
+diagnósticos. [Probada: `V1__base_schema.sql` (tablas `diagnostico` y `adjunto`), `model/` y la `V13`.]
+
+### Lo que el esquema no puede expresar, y por eso vive en el servicio
+
+La `V13` no declara disparadores ni columna `activo`, así que dos reglas del módulo no tienen respaldo en la
+base y las aplica `NotaConsultaService`:
+
+- **La inmutabilidad al cerrar.** `cerrada_en` nula es borrador editable; con valor, el `PUT` responde **409**.
+  `cerrar` no reescribe una marca existente, así que el verbo es idempotente y la fecha sobre la que se cuenta
+  la retención no se corre.
+- **La corrección como fila nueva.** El original nunca se actualiza: la corrección es otra fila con
+  `correccion_de` y su propio contenido, y el `CHECK` impide la fila sin dueño y la que lleva cita y original a
+  la vez.
+
+**Consecuencia declarada:** un `UPDATE nota_consulta SET contenido = …` ejecutado por SQL directo sigue siendo
+posible y se salta las dos reglas, porque la base no las conoce. Cerrarlas en el esquema exige un disparador,
+y esa es la migración siguiente. [Probada: la `V13` no declara disparadores; `NotaConsultaService` y
+`NotaConsultaServiceTest.unRechazoNoEscribeNiMutaElRegistro`.]
+
+### Decisiones
+
+1. **Alcance de la primera entrega: la cita y su nota de consulta (2026-12-10).** El módulo escribe la nota de
+   la consulta y **no** el diagnóstico, la receta ni los adjuntos. [Probada: las siete rutas del controlador y
+   la `V13` como única migración.]
+2. **La nota es inmutable al cerrar (2026-12-10).** `cerrada_en` marca el cierre; una nota cerrada no se
+   edita, no se reescribe y no se borra, y cualquier cambio es un registro nuevo. [Probada:
+   `NotaConsultaServiceTest.actualizar_rechazaUnaNotaCerradaSinGuardar`,
+   `cerrar_dosVecesConservaLaPrimeraMarca` y `cerrar_sobreUnaNotaYaCerradaNoMueveLaMarca`.]
+3. **La corrección es un registro nuevo (2026-12-10).** Nace en borrador, con su propio `contenido` y su propio
+   cierre, y no hereda nada del original salvo el vínculo. La firma cualquier médico de la cita y no hace falta
+   ser el autor del original: el expediente pertenece al paciente, y el `autor_id` de la fila nueva y el evento
+   de auditoría dicen quién la firmó. Corregir un borrador responde **409**. [Probada:
+   `corregir_creaLaFilaNuevaFirmadaPorElMedicoDeLaCitaSinTocarElOriginal` y
+   `corregir_rechazaUnBorradorSinGuardar`.]
+4. **Una sola nota original por cita (2026-12-11).** La original lleva `cita_id`; la corrección lo deja nulo y
+   deriva la cita de `correccion_de`. La unicidad la impone `uq_nota_consulta_cita_original` y los nulos no
+   compiten entre sí, así que el mecanismo funciona igual en PostgreSQL y en H2 y no necesita índice parcial —el
+   precedente es el de la CURP de la V8—. La segunda original responde **409** con el tipo del expediente,
+   traducido del nombre de la restricción. [Probada:
+   `save_shouldRejectASecondOriginalForTheSameCita`, `save_shouldAcceptTwoCorrectionsUnderTheSameOriginal`,
+   `elCheckDeExclusividadRechazaLaFilaSinDuenioYLaQueTieneLosDosValores` y
+   `crear_traduceLaSegundaOriginalEnElConflictoDelExpediente`.]
+5. **El alta exige una cita `ATENDIDA` (2026-12-11).** Cualquier otro estado responde **409**
+   (`CitaNoAtendidaException`) sin persistir nada: el estado es una regla propia del alta y no un efecto de
+   otra comprobación. La corrección no la repite, porque `ATENDIDA` es terminal en el ciclo de la cita.
+   [Probada: `crear_rechazaUnaCitaQueNoSeAtendioSinGuardar`.]
+6. **Contenido libre en esta entrega (2026-12-11).** Un `TEXT` con `@NotBlank` y sin `@Size`: la columna no
+   declara límite y fijar uno sería inventar la regla. Sin secciones SOAP; si entran después, entran como
+   decisión de modelo con sus columnas, nunca escondidas dentro del texto. [Probada: la `V13`,
+   `NotaConsultaRequest` y `CorreccionNotaRequest`.]
+7. **Orden de la inmutabilidad: el servicio ahora, la base después (2026-12-11).** La regla se aplica en el
+   servicio en esta entrega y el disparador entra en la migración siguiente junto con el resto de lo que el
+   esquema no expresa. [Derivada: la `V13` no declara disparadores y la regla solo existe en el servicio.]
+8. **Retención de cinco años desde la última actividad del expediente (2026-12-11).** El plazo (R18) se
+   **deriva** del máximo entre `created_at` y `cerrada_en` de las notas del paciente y no lleva columna nueva;
+   ningún camino borra —no hay verbo de borrado y las tres claves son `NO ACTION`—; la purga posterior al plazo
+   es una decisión operativa que no existe en el código. **Sin `activo`:** una bandera de borrado lógico es
+   justo lo que la retención prohíbe. [Probada: la `V13` (sin `activo`, tres claves `NO ACTION`) y
+   `NotaConsultaController` (sin `DELETE`).]
+9. **La lectura del paciente queda diferida (2026-12-11).** Que el paciente lea su propio expediente es un
+   pendiente de producto y no una celda olvidada: hoy `PACIENTE` no tiene cuenta ni tokens y las siete rutas lo
+   rechazan por deny-by-default (ADR-013). [Probada: `SecurityConfig` (seis celdas de `ADMIN` y `MEDICO`) y
+   `NotaConsultaControllerTest.lasSieteRutas_shouldReturn403_whenTheRoleIsPaciente`.]
+10. **Rutas y parámetros en `camelCase`, con el refactor del cliente pendiente (2026-12-11).** El contrato usa
+    `{citaId}`, `{pacienteId}`, `desde` y `hasta`; el `snake_case` de la pantalla no entra al backend porque
+    aceptarlo exigiría un alias por parámetro. Adaptar el cliente es una tarea aparte, y el mismo pendiente rige
+    para el módulo de la cita. [Probada: `NotaConsultaController`.]
+11. **Corregir una corrección responde 409, por ahora (2026-12-11, segunda tanda).** Se corrige siempre la nota
+    original y la cadena queda cerrada, con la consecuencia declarada de que un error en una corrección ya
+    firmada **no se puede arreglar** dentro del sistema. Abrir la cadena no exige cambiar el esquema: la
+    unicidad es sobre `cita_id` y las correcciones lo llevan nulo. [Probada:
+    `corregir_rechazaCorregirUnaCorreccionSinGuardar`.]
+12. **La auditoría incluye las lecturas (2026-12-11, segunda tanda).** Se auditan las siete operaciones, no solo
+    las que escriben, con el emisor único de la casa (ADR-014); el detalle está en la auditoría de las siete
+    operaciones.
+13. **La lectura por paciente exige rango y es semiabierta (2026-12-11, segunda tanda).** `desde` y `hasta` son
+    obligatorios —sin uno de los dos, **400** y no un 200 con todo— y el intervalo es `[desde, hasta)`, para que
+    dos consultas consecutivas no cuenten dos veces la nota del borde. La excepción es propia del módulo
+    (`RangoDeHistorialInvalidoException`, **400**): reutilizar la de la agenda hacía que el mensaje hablara de
+    bloques horarios al pedir un expediente. [Probada: `listarPorPaciente_rechazaElRangoAusenteSinLeer`,
+    `listarPorPaciente_rechazaElRangoInvertidoSinLeer`,
+    `listarPorPaciente_shouldFilterByTheSemiOpenRangeOfTheCreation` y
+    `listarPorPaciente_shouldReturn400_whenTheDesdeIsMissing`.]
+14. **El 403 del expediente tiene mensaje propio (2026-12-11, segunda tanda).** La propiedad se resuelve con la
+    precedencia de la tarjeta de la cita —el claim del token y, si falta, el vínculo `usuario.medico_id`—, pero
+    el rechazo de una nota ajena no puede hablar de la agenda: responde `NotaDeOtroMedicoException`, que nombra
+    el expediente. [Probada: `crear_shouldReturn403_whenTheCitaIsFromAnotherMedico` y
+    `corregir_rechazaLaNotaDeOtroMedicoSinGuardar`.]
+
+### Auditoría de las siete operaciones
+
+| Operación | Objeto auditado |
+|---|---|
+| alta, edición, cierre, corrección y consulta por id | `RegistroUnico(id de la nota)` |
+| listado por cita | `RegistroUnico(id de la cita)`: lo que se expone es la atención |
+| listado por paciente | `ConjuntoDeRegistros(conteo)`: es una consulta masiva |
+
+- **Emisor compartido.** El servicio inyecta `EmisorDeAuditoria` —el de pacientes y citas— en vez de construir el
+  suyo, y la conversión del actor se queda en el servicio porque `integracion/audit` es una frontera de salida
+  que no depende de `security` (ADR-020). [Probada: el constructor de `NotaConsultaService` y ADR-020.]
+- **El cierre idempotente emite una sola vez:** el evento sale solo cuando el cierre ocurrió, y el reintento
+  devuelve el mismo estado sin registrar de nuevo. [Probada:
+  `AuditoriaDeExpedienteTest.elCierreIdempotenteEmiteUnaSolaVez`.]
+- **Un rechazo no emite:** **400**, **403**, **404** y **409** no dejan evento. [Probada:
+  `elAltaRechazadaNoEmiteEvento`, `laEdicionRechazadaNoEmiteEvento`, `elRangoInvertidoNoEmiteEvento`,
+  `laNotaDeOtraOrganizacionNoEmiteEvento` y `elRolQueNoEscribeNoEmiteEvento`.]
+- **El evento no lleva contenido:** la línea registrada tiene acción, actor, organización, recurso e
+  identificador, y ningún texto de la nota. [Probada:
+  `laLineaRegistradaNoContieneElContenidoDeLaNota`.]
+
+### Riesgos declarados (documentarlos no los resuelve)
+
+1. **La inmutabilidad no la garantiza el esquema.** Un `UPDATE` directo sobre `contenido` sigue siendo posible.
+   Lo que se acepta: quien tenga acceso SQL puede reescribir un registro cerrado sin dejar rastro. Lo que lo
+   mitiga: ningún verbo de la API lo permite, la corrección agrega una fila en lugar de reemplazar, y el
+   disparador llega en la migración siguiente.
+2. **La corrección no reemplaza nada.** Convive con el original y quien lee el expediente tiene que saber que la
+   cadena manda en orden de `createdAt`. Lo que lo mitiga: el vínculo `correccionDe` viaja en la respuesta y el
+   listado por cita devuelve la original con sus correcciones ordenadas, así que nada se oculta. [Probada:
+   `NotaConsultaResponse`, `listarPorCita` y
+   `listarPorPaciente_shouldReturnItsNotesIncludingCorrectionsAndNotCrossPatientsOrTenants`.]
+3. **La fila no lleva `paciente_id` ni `organizacion_id`.** Se derivan de la cita, así que toda lectura por
+   paciente pasa por el `join` con `cita` —y en una corrección por un segundo salto a través de
+   `correccion_de`— y no hay columna propia de la nota con la que leer el expediente sin pasar por la cita. Lo
+   que lo mitiga: el acotamiento por organización viaja en el `WHERE` de las tres consultas (ADR-021), el
+   paciente de la respuesta sale de la cita en el mapper y el cliente no reconstruye nada. [Probada:
+   `repository/NotaConsultaRepository.java`, `mapper/NotaConsultaMapper.java` y
+   `buscarPorIdYOrganizacion_shouldScopeTheTenantAndResolveTheCorrection`.]
+4. **`correccion_de` no tiene índice.** Es el camino obligado de toda corrección y de su lectura. Lo que se
+   acepta: la consulta resuelve por el índice de `cita_id` y el salto por el vínculo se paga en cada lectura. Lo
+   que lo mitiga: queda declarado como deuda y el índice se añade con la migración siguiente, no en esta
+   entrega. [Probada: la `V13` declara un solo índice.]
+5. **La retención es una regla documentada y no la ausencia accidental de un `DELETE`.** Lo que se acepta: no hay
+   borrado porque no hay verbo ni `ON DELETE`, no porque alguien lo impida cada día. Lo que lo mitiga: los tres
+   hechos son verificables —sin endpoint de borrado, tres claves `NO ACTION` y la cronología en `created_at` y
+   `cerrada_en`— y la purga posterior al plazo es una decisión operativa que no se implementa aquí. [Probada: la
+   `V13` y `NotaConsultaController`.]
+6. **El paciente todavía no puede leer su expediente.** Lo que se acepta: `PACIENTE` queda fuera de las siete
+   rutas hasta que se emitan sus tokens y el producto decida la lectura. Lo que lo mitiga: la celda está cerrada
+   de forma explícita y probada, no por omisión. [Probada: `lasSieteRutas_shouldReturn403_whenTheRoleIsPaciente`.]
+7. **La receta no tiene tabla.** Lo que se acepta: no hay nada que mapear y la etapa siguiente no puede empezar
+   por código. Lo que lo mitiga: la etapa empieza por su propia migración, no por un DTO ni por un verbo
+   provisional. [Probada: `V1__base_schema.sql` no crea ninguna tabla de receta.]
+
+### Hallazgos del módulo
+
+- **El claim `sub` es el `auth_user_id` de la cuenta, no la clave primaria de `usuario`.** El código lo buscaba
+  por `id`, así que con una cuenta real el alta y la corrección respondían **404** nombrando un recurso que
+  nadie pidió, y la prueba unitaria no lo veía porque su doble hacía que el `sub` fuera la clave. La consulta
+  nueva resuelve por `auth_user_id` y organización, hermana de la que ya usa la resolución del médico, y una
+  cuenta sin provisionar responde **403** con el motivo en el registro, sin el `sub`. [Probada:
+  `UsuarioRepository.buscarPorAuthUserIdYOrganizacion` y
+  `NotaConsultaServiceTest.laCuentaSinProvisionarNoEscribeElExpediente`.]
+- **Una cuenta `MEDICO` sin vínculo `usuario.medico_id` recibe un 403 que habla de «agenda propia».** La
+  propiedad de la nota se resuelve con `MedicoDelActor`, que cuando no hay claim ni vínculo lanza
+  `AgendaDeOtroMedicoException.porFaltaDeVinculo`, y ese texto nombra la agenda: es el 403 correcto por status y
+  el mensaje equivocado por dominio. Queda como deuda de `security/` —el mensaje por módulo de esa comprobación
+  compartida— y no se corrige aquí. [Probada: `security/MedicoDelActor.java` y
+  `AgendaDeOtroMedicoException`.]
+
+### Lo que queda abierto o sin verificar
+
+- **La migración solo se ha probado en H2 en modo PostgreSQL, no en PostgreSQL real.** El caso que la ejercita
+  corre sobre H2 con `ddl-auto=validate`, que detecta divergencias de mapeo pero no el comportamiento del motor;
+  la validación contra PostgreSQL queda pendiente. [Probada: `src/test/resources/application-test.properties` y
+  `NotaConsultaRepositoryTest`.]
+- **Los dos listados no paginan.** Devuelven el arreglo completo del rango pedido, mientras los listados de
+  padrón que ADR-019 paginó llevan ventana y cabeceras. El rango obligatorio acota la consulta, no el tamaño de
+  la respuesta: paginar el expediente queda declarado, no hecho. [Probada: `NotaConsultaController` devuelve
+  `List` y el repositorio no recibe `Pageable`.]
+- **El cierre fecha con el reloj del sistema, porque el módulo no recibe un `Clock` inyectable.** `cerrar` usa
+  `OffsetDateTime.now()` del despliegue —la forma que ya usa el módulo de la cita para fechar la cancelación— y
+  la regla de la que depende el alta, que la cita esté atendida, también se decide contra ese reloj. Las pruebas
+  del cierre afirman que la marca existe y que no se mueve, no un instante fijo, y las de la cadena derivan el
+  instante real para no depender de la hora de la corrida. Inyectar un reloj queda como deuda declarada, no como
+  olvido. [Probada: `NotaConsultaService.cerrar` y `AislamientoYMatrizRbacTest`, que siembra la cita atendida en
+  un día anterior de la semana.]
+
+### Medición del ratio de comentarios (ADR-022)
+
+Criterio del ADR: línea de comentario es la que pertenece a un bloque `//`, `/* */` o `/** */`, con sus
+delimitadores y sus líneas en blanco; línea de código es toda línea no vacía que no sea comentario. En la
+migración, el comentario es la línea que pertenece a un bloque `--`.
+
+| Archivo | Comentario / código | Ratio |
+|---|---|---|
+| `controller/NotaConsultaController.java` | 25 / 187 | 0.13 |
+| `service/NotaConsultaService.java` | 99 / 223 | 0.44 |
+| `repository/NotaConsultaRepository.java` | 22 / 40 | 0.55 |
+| `model/NotaConsulta.java` | 41 / 101 | 0.41 |
+| `mapper/NotaConsultaMapper.java` | 15 / 33 | 0.45 |
+| `dto/request/NotaConsultaRequest.java` | 5 / 11 | 0.45 |
+| `dto/request/CorreccionNotaRequest.java` | 5 / 10 | 0.50 |
+| `dto/response/NotaConsultaResponse.java` | 5 / 35 | 0.14 |
+| `resources/db/migration/V13__…sql` | 4 / 21 | 0.19 |
+| **Módulo sin la migración** | **217 / 640** | **0.34** |
+| **Módulo con la migración** | **221 / 661** | **0.33** |
+
+Las seis clases de excepción del módulo quedan entre 0.31 y 0.50, así que **ningún archivo del módulo llega a
+1.0**, que es el techo que ADR-022 pide para un módulo nuevo. El código nuevo tampoco lleva referencias internas
+de proceso: no hay `S#`, `D#`, `H#` ni `R#` en sus archivos.
+
+### Criterios de aceptación
+
+- **La migración existe y está aplicada**, y su prueba afirma la restricción única, el `CHECK` con sus dos
+  columnas, las tres claves en `NO ACTION`, las nulabilidades y el índice. [Probada:
+  `migracion_shouldLeaveTheUniqueTheCheckTheThreeForeignKeysAndTheIndex`.]
+- **Una sola original por cita y dos correcciones conviviendo** sobre la misma cita, más el `CHECK` con la fila
+  sin dueño y con los dos valores. [Probada: `save_shouldRejectASecondOriginalForTheSameCita`,
+  `save_shouldAcceptTwoCorrectionsUnderTheSameOriginal` y `elCheckDeExclusividadRechazaLaFilaSinDuenioYLaQueTieneLosDosValores`.]
+- **Las siete celdas de autorización existen y están probadas por rol**, incluida la columna del paciente como
+  **403**. [Probada: `SecurityConfig`, `AislamientoYMatrizRbacTest.matrizDelExpedienteSegunLaMatrizS7`,
+  `medicoOperaLasSieteCeldasDelExpedienteDeSuPropiaCita`, `elAdminLeeElExpedienteYNoLoEscribe` y las dos pruebas
+  de `NotaConsultaControllerTest` que recorren las siete rutas con recepción y con paciente.]
+- **Cero código de diagnóstico y de receta**, y la `V13` como único archivo nuevo de `db/migration/`. [Probada:
+  `model/` sin `Diagnostico` y ausencia de la tabla de receta en las migraciones.]
+- **La retención queda documentada como regla y no como ausencia de `DELETE`**, en los términos de su decisión y
+  de su riesgo. [Derivada: las tres decisiones y el riesgo de la retención de estas notas.]
+
+### Verificación registrada
+
+- Reportes de la última corrida completa en `backend/target/surefire-reports/`, todos del 2026-12-11 entre las
+  16:16 y las 16:18 (hora local): **100 clases, 1392 pruebas, 0 fallos, 0 errores, 0 omitidos**. `-q` no imprime
+  `BUILD SUCCESS`: no se inventa esa línea. [Probada: los XML de Surefire en disco.]
+- Del módulo: **75 pruebas** —`NotaConsultaServiceTest` 29, `NotaConsultaControllerTest` 22,
+  `AuditoriaDeExpedienteTest` 14 y `NotaConsultaRepositoryTest` 10—, más las celdas de
+  `AislamientoYMatrizRbacTest`, que suma **180** invocaciones con las del expediente. [Probada: los mismos
+  reportes.]
+- Los tests cursan sobre **H2 en modo PostgreSQL**. H2 no prueba PostgreSQL: ver el límite declarado arriba
+  sobre la migración.
+
+### Checklist de lectura
+
+- [ ] Confirmé que el alcance son siete rutas y la `V13`, y que diagnóstico, receta y adjuntos quedan fuera.
+- [ ] Confirmé que la inmutabilidad y la corrección como fila nueva viven en el servicio, con la consecuencia
+      declarada de que un `UPDATE` directo se las salta.
+- [ ] Confirmé las catorce decisiones con su fecha y su fuente, y que la corrección única deja un error firmado
+      sin arreglo dentro del sistema.
+- [ ] Confirmé los siete riesgos, la auditoría de las siete operaciones y que un rechazo no emite.
+- [ ] Confirmé los dos hallazgos: `sub` es `auth_user_id`, y el 403 sin vínculo habla de la agenda y queda como
+      deuda de `security/`.
+- [ ] Confirmé que los conteos y el ratio salen de los reportes y del criterio de ADR-022.
