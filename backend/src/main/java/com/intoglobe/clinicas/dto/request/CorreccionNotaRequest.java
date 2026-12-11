@@ -4,13 +4,11 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 
 /**
- * Cuerpo de la corrección de una nota cerrada.
- *
- * <p>Separado del alta a propósito, aunque hoy lleve el mismo campo: el verbo de corrección tiene su propio
- * contrato y no admite que se le cuele un alta. No lleva cita —la corrección la deriva de su original— ni el
- * registro que corrige, que viene del path, ni el autor, que sale del token.</p>
+ * Cuerpo de la corrección, separado del alta a propósito: el verbo de corrección tiene su propio contrato y
+ * no admite que se le cuele un alta. Sin cita ni autor: la cita se deriva del original y el autor sale del
+ * token.
  */
-public record CorreccionDeNotaRequest(
+public record CorreccionNotaRequest(
 
         @Schema(description = "Contenido de la corrección en texto libre. Obligatorio y sin límite de "
                 + "longitud: la columna no lo declara.",

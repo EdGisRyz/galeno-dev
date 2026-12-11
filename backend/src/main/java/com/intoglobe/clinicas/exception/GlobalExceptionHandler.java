@@ -75,14 +75,6 @@ public class GlobalExceptionHandler {
             "paciente_organizacion_id_curp_key";
 
     /**
-     * Restricción de unicidad de la nota original por cita
-     * ({@code uq_nota_consulta_cita_original}, migración V13). La original ocupa el único hueco de su cita
-     * y las correcciones, con {@code cita_id} nulo, no compiten por él.
-     */
-    private static final String RESTRICCION_NOTA_ORIGINAL_UNICA_POR_CITA =
-            "uq_nota_consulta_cita_original";
-
-    /**
      * Responde 404 cuando la organización solicitada no existe.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
@@ -108,6 +100,21 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AgendaDeOtroMedicoException.class)
     public ResponseEntity<ErrorResponse> manejarAgendaDeOtroMedico(
             AgendaDeOtroMedicoException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.FORBIDDEN, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 403 cuando un {@code MEDICO} escribe la nota de la cita de un colega. Tiene mensaje propio
+     * porque el de la agenda nombraría otra cosa: aquí lo que falta no es una cita propia, sino el permiso
+     * sobre el expediente de esa consulta.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 403 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(NotaDeOtroMedicoException.class)
+    public ResponseEntity<ErrorResponse> manejarNotaDeOtroMedico(
+            NotaDeOtroMedicoException excepcion, HttpServletRequest peticion) {
         return construir(HttpStatus.FORBIDDEN, excepcion.getMessage(), peticion);
     }
 
@@ -340,16 +347,14 @@ public class GlobalExceptionHandler {
      * correo de una cuenta ({@code usuario_organizacion_id_email_key}) y la CURP de un paciente
      * ({@code paciente_organizacion_id_curp_key}). El servicio comprueba las dos antes de escribir,
      * pero dos peticiones simultáneas pueden pasar la comprobación, y entonces la última palabra la
-     * tiene el esquema: el cliente debe recibir el mismo 409, no un 500. Cubre además la nota original
-     * única por cita ({@code uq_nota_consulta_cita_original}): ahí la restricción no ataja una carrera, es la
-     * única forma de saberlo, porque el alta no comprueba antes de insertar.
+     * tiene el esquema: el cliente debe recibir el mismo 409, no un 500.
      *
-     * <p><strong>Es la única rama que atiende {@code DataIntegrityViolationException}, y no cambia nada
-     * fuera de estos dos módulos:</strong> si la restricción violada es cualquier otra —una clave
-     * foránea, otro {@code UNIQUE}, un {@code CHECK}— se relanza intacta. Traducirla en bloque a 409
-     * convertiría en conflicto de negocio cualquier fallo de integridad de cualquier módulo. El
-     * reconocimiento se hace sobre el texto del error porque el nombre aparece igual en PostgreSQL y
-     * en H2 en modo PostgreSQL, sin atar el traductor al proveedor.</p>
+     * <p><strong>Es la única rama que atiende {@code DataIntegrityViolationException} para esas dos
+     * unicidades:</strong> si la restricción violada es cualquier otra —una clave foránea, otro
+     * {@code UNIQUE}, un {@code CHECK}— se relanza intacta. Traducirla en bloque a 409 convertiría en
+     * conflicto de negocio cualquier fallo de integridad de cualquier módulo. El reconocimiento se hace
+     * sobre el texto del error porque el nombre aparece igual en PostgreSQL y en H2 en modo PostgreSQL,
+     * sin atar el traductor al proveedor.</p>
      *
      * @param excepcion error de integridad lanzado al escribir
      * @param peticion  petición que originó el error
@@ -372,12 +377,6 @@ public class GlobalExceptionHandler {
                             + "de la organización, aunque el mismo paciente pueda estar registrado en "
                             + "otras organizaciones. Si el paciente con esa CURP fue dado de baja, hay que "
                             + "reactivarlo en lugar de registrarlo de nuevo",
-                    peticion);
-        }
-        if (violaAlgunaUnicidad(excepcion, RESTRICCION_NOTA_ORIGINAL_UNICA_POR_CITA)) {
-            return construir(HttpStatus.CONFLICT,
-                    "Esta cita ya tiene su nota de consulta. Cada cita tiene una sola nota original, "
-                            + "y lo que se enmienda se agrega como una corrección de esa nota",
                     peticion);
         }
         // Cualquier otra violación de integridad conserva su comportamiento: no se traduce aquí.
@@ -654,6 +653,20 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Responde 400 cuando el expediente se pide sin rango o con el rango invertido. Es rechazo propio y no
+     * el de la agenda: el mensaje habla de las fechas del expediente, no de bloques de horario.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 400 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(RangoDeHistorialInvalidoException.class)
+    public ResponseEntity<ErrorResponse> manejarRangoDeHistorialInvalido(
+            RangoDeHistorialInvalidoException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.BAD_REQUEST, excepcion.getMessage(), peticion);
+    }
+
+    /**
      * Responde 409 cuando agendar tocaría un paciente, un médico o un consultorio dados de baja: la
      * petición está bien formada y el recurso existe, y el mensaje dice cuál reactivar.
      *
@@ -707,6 +720,20 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(NotaNoCerradaException.class)
     public ResponseEntity<ErrorResponse> manejarNotaNoCerrada(
             NotaNoCerradaException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 409 cuando la cita ya tiene su nota original. La restricción de la tabla es la garantía y el
+     * servicio traduce su violación aquí para que el cliente lea que la enmienda es una corrección.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 409 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(ConflictoDeNotaOriginalException.class)
+    public ResponseEntity<ErrorResponse> manejarConflictoDeNotaOriginal(
+            ConflictoDeNotaOriginalException excepcion, HttpServletRequest peticion) {
         return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
     }
 

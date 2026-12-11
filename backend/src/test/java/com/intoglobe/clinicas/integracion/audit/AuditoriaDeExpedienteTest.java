@@ -17,12 +17,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.access.AccessDeniedException;
 
-import com.intoglobe.clinicas.dto.request.ActualizacionDeNotaRequest;
-import com.intoglobe.clinicas.dto.request.CorreccionDeNotaRequest;
+import com.intoglobe.clinicas.dto.request.CorreccionNotaRequest;
 import com.intoglobe.clinicas.dto.request.NotaConsultaRequest;
 import com.intoglobe.clinicas.exception.CitaNoAtendidaException;
 import com.intoglobe.clinicas.exception.NotaCerradaException;
-import com.intoglobe.clinicas.exception.RangoDeAgendaInvalidoException;
+import com.intoglobe.clinicas.exception.RangoDeHistorialInvalidoException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
 import com.intoglobe.clinicas.model.Cita;
 import com.intoglobe.clinicas.model.Consultorio;
@@ -149,7 +148,7 @@ class AuditoriaDeExpedienteTest {
         alojarLaEdicion();
 
         notaConsultaService.actualizar(NOTA_ID, actor(),
-                new ActualizacionDeNotaRequest(CONTENIDO_NUEVO));
+                new NotaConsultaRequest(CONTENIDO_NUEVO));
 
         assertThat(auditoria.eventos()).hasSize(1);
         var evento = auditoria.eventos().getFirst();
@@ -209,7 +208,7 @@ class AuditoriaDeExpedienteTest {
         alojarLaCuentaDelToken(escenario.cuentaDelToken());
         alojarElAlta(CORRECCION_ID);
 
-        notaConsultaService.corregir(NOTA_ID, actor(), new CorreccionDeNotaRequest(CORRECCION));
+        notaConsultaService.corregir(NOTA_ID, actor(), new CorreccionNotaRequest(CORRECCION));
 
         assertThat(auditoria.eventos()).hasSize(1);
         var evento = auditoria.eventos().getFirst();
@@ -324,7 +323,7 @@ class AuditoriaDeExpedienteTest {
         alojarElVinculoDelMedico();
 
         assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(),
-                new ActualizacionDeNotaRequest(CONTENIDO_NUEVO)))
+                new NotaConsultaRequest(CONTENIDO_NUEVO)))
                 .isInstanceOf(NotaCerradaException.class);
 
         assertThat(auditoria.eventos()).isEmpty();
@@ -349,7 +348,7 @@ class AuditoriaDeExpedienteTest {
     void elRangoInvertidoNoEmiteEvento() {
         assertThatThrownBy(() -> notaConsultaService.listarPorPaciente(PACIENTE_ID, actor(),
                 FECHA_DE_LA_CITA.plusDays(30), FECHA_DE_LA_CITA))
-                .isInstanceOf(RangoDeAgendaInvalidoException.class);
+                .isInstanceOf(RangoDeHistorialInvalidoException.class);
 
         assertThat(auditoria.eventos()).isEmpty();
     }

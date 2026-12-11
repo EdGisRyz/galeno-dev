@@ -4,19 +4,20 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.intoglobe.clinicas.dto.request.ActualizacionDeNotaRequest;
-import com.intoglobe.clinicas.dto.request.CorreccionDeNotaRequest;
+import com.intoglobe.clinicas.dto.request.CorreccionNotaRequest;
 import com.intoglobe.clinicas.dto.request.NotaConsultaRequest;
 import com.intoglobe.clinicas.dto.response.NotaConsultaResponse;
-import com.intoglobe.clinicas.exception.AgendaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.CitaNoAtendidaException;
+import com.intoglobe.clinicas.exception.ConflictoDeNotaOriginalException;
 import com.intoglobe.clinicas.exception.NotaCerradaException;
+import com.intoglobe.clinicas.exception.NotaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.NotaNoCerradaException;
-import com.intoglobe.clinicas.exception.RangoDeAgendaInvalidoException;
+import com.intoglobe.clinicas.exception.RangoDeHistorialInvalidoException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
 import com.intoglobe.clinicas.integracion.audit.AccionAuditada;
 import com.intoglobe.clinicas.integracion.audit.ActorDeLaPeticion;
@@ -85,6 +86,9 @@ public class NotaConsultaService {
      */
     private static final String MENSAJE_CUENTA_SIN_PROVISIONAR =
             "La cuenta del token no está provisionada en esta organización";
+
+    /** La restricción que decide si la cita ya tiene su nota; se reconoce por su nombre, único en el esquema. */
+    private static final String RESTRICCION_UNA_ORIGINAL_POR_CITA = "uq_nota_consulta_cita_original";
 
     private final NotaConsultaRepository notaConsultaRepository;
     private final CitaRepository citaRepository;
@@ -155,7 +159,7 @@ public class NotaConsultaService {
     /**
      * El alta documenta una atención que ocurrió: exige la cita atendida y al médico de esa cita, y el autor
      * sale del token. Una sola original por cita la garantiza la restricción única de la tabla, que es la
-     * última palabra y el traductor publica como conflicto.
+     * última palabra; el servicio solo le pone nombre al conflicto.
      */
     @Transactional
     public NotaConsultaResponse crear(UUID citaId, AuthenticatedUser actor,
@@ -164,8 +168,7 @@ public class NotaConsultaService {
         var cita = citaDelTenant(citaId, actor.tenantId());
         exigirPropiedadDeLaCita(actor, cita);
         exigirCitaAtendida(cita);
-        var guardada = notaConsultaRepository.saveAndFlush(
-                NotaConsultaMapper.aEntidad(cita, cuentaDelActor(actor), request));
+        var guardada = insertar(NotaConsultaMapper.aEntidad(cita, cuentaDelActor(actor), request));
         auditar(actor, AccionAuditada.ALTA_DE_NOTA_DE_CONSULTA,
                 new ObjetoAuditado.RegistroUnico(guardada.getId()));
         return NotaConsultaMapper.aResponse(guardada);
@@ -177,7 +180,7 @@ public class NotaConsultaService {
      */
     @Transactional
     public NotaConsultaResponse actualizar(UUID id, AuthenticatedUser actor,
-            ActualizacionDeNotaRequest request) {
+            NotaConsultaRequest request) {
         exigirQueElRolEscriba(actor);
         var nota = notaDelTenant(id, actor.tenantId());
         exigirPropiedadDeLaNota(actor, nota);
@@ -218,16 +221,45 @@ public class NotaConsultaService {
      */
     @Transactional
     public NotaConsultaResponse corregir(UUID id, AuthenticatedUser actor,
-            CorreccionDeNotaRequest request) {
+            CorreccionNotaRequest request) {
         exigirQueElRolEscriba(actor);
         var original = notaDelTenant(id, actor.tenantId());
         exigirPropiedadDeLaNota(actor, original);
         exigirQueSeCorrijaUnOriginalCerrado(original);
-        var guardada = notaConsultaRepository.saveAndFlush(
+        var guardada = insertar(
                 NotaConsultaMapper.aCorreccion(cuentaDelActor(actor), original, request));
         auditar(actor, AccionAuditada.CORRECCION_DE_NOTA_DE_CONSULTA,
                 new ObjetoAuditado.RegistroUnico(guardada.getId()));
         return NotaConsultaMapper.aResponse(guardada);
+    }
+
+    /**
+     * El alta no comprueba antes de insertar: la unicidad de la original la impone la tabla, así que aquí es
+     * donde el conflicto se puede nombrar. Cualquier otra violación de integridad se relanza intacta.
+     */
+    private NotaConsulta insertar(NotaConsulta nota) {
+        try {
+            return notaConsultaRepository.saveAndFlush(nota);
+        } catch (DataIntegrityViolationException excepcion) {
+            if (violaLaUnicidadDeLaOriginal(excepcion)) {
+                throw ConflictoDeNotaOriginalException.porSegundaOriginal();
+            }
+            throw excepcion;
+        }
+    }
+
+    /** Recorre las causas porque el nombre de la restricción viene en el mensaje del proveedor, no arriba. */
+    private static boolean violaLaUnicidadDeLaOriginal(Throwable excepcion) {
+        for (var actual = excepcion; actual != null; actual = actual.getCause()) {
+            var mensaje = actual.getMessage();
+            if (mensaje != null && mensaje.contains(RESTRICCION_UNA_ORIGINAL_POR_CITA)) {
+                return true;
+            }
+            if (actual.getCause() == actual) {
+                break;
+            }
+        }
+        return false;
     }
 
     /**
@@ -254,7 +286,7 @@ public class NotaConsultaService {
     /** La nota del expediente de otro médico de la misma organización es un 403, no un 404. */
     private void exigirPropiedadDeLaCita(AuthenticatedUser actor, Cita cita) {
         if (!medicoDelActor.de(actor).equals(cita.getMedico().getId())) {
-            throw AgendaDeOtroMedicoException.porAgendaAjena();
+            throw NotaDeOtroMedicoException.porCitaDeOtroMedico();
         }
     }
 
@@ -276,12 +308,18 @@ public class NotaConsultaService {
     }
 
     /**
-     * Mismo 400 y mismo traductor que el rango de la agenda: es la misma regla de intervalo semiabierto y un
-     * tipo propio solo duplicaría el contrato de error.
+     * El rango es obligatorio y semiabierto: sin las dos fechas no hay expediente que leer, y uno invertido
+     * no puede devolver nada, así que una lista vacía ocultaría que el cliente pidió mal las fechas.
      */
     private static void exigirRangoDelExpediente(OffsetDateTime desde, OffsetDateTime hasta) {
+        if (desde == null) {
+            throw RangoDeHistorialInvalidoException.porParametroAusente("desde");
+        }
+        if (hasta == null) {
+            throw RangoDeHistorialInvalidoException.porParametroAusente("hasta");
+        }
         if (!desde.isBefore(hasta)) {
-            throw RangoDeAgendaInvalidoException.porRangoInvertido(desde, hasta);
+            throw RangoDeHistorialInvalidoException.porRangoInvertido(desde, hasta);
         }
     }
 

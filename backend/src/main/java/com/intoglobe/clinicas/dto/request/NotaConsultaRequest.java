@@ -4,11 +4,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 
 /**
- * Cuerpo del alta de la nota de una cita.
- *
- * <p>No lleva cita —viene del path—, ni autor —sale del token—, ni estado, ni fechas: el cierre lo pone el
- * servidor y una corrección no se declara a sí misma. El contenido es texto libre y su obligatoriedad vive
- * aquí, no en la entidad, porque la columna es {@code TEXT} y no declara límite.</p>
+ * Cuerpo del alta y de la edición del borrador: el mismo contrato para los dos verbos, porque la validación
+ * no diverge entre crear y actualizar. Sin cita —viene del path—, sin autor —sale del token—, sin cierre ni
+ * creación —los pone el servidor— y sin corrección —una corrección no se declara a sí misma—.
  */
 public record NotaConsultaRequest(
 

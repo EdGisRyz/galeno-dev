@@ -1,7 +1,6 @@
 package com.intoglobe.clinicas.mapper;
 
-import com.intoglobe.clinicas.dto.request.ActualizacionDeNotaRequest;
-import com.intoglobe.clinicas.dto.request.CorreccionDeNotaRequest;
+import com.intoglobe.clinicas.dto.request.CorreccionNotaRequest;
 import com.intoglobe.clinicas.dto.request.NotaConsultaRequest;
 import com.intoglobe.clinicas.dto.response.NotaConsultaResponse;
 import com.intoglobe.clinicas.model.Cita;
@@ -27,13 +26,13 @@ public final class NotaConsultaMapper {
 
     /** Sin cita a propósito: la corrección nace con {@code cita_id} nulo y la deriva de su original. */
     public static NotaConsulta aCorreccion(Usuario autor, NotaConsulta original,
-            CorreccionDeNotaRequest request) {
-        return new NotaConsulta(autor, request.contenido(), original);
+            CorreccionNotaRequest request) {
+        return original.corregir(autor, request.contenido());
     }
 
     /** Solo el contenido: el borrador conserva cita, autor, corrección y cierre. */
-    public static void actualizarContenido(NotaConsulta nota, ActualizacionDeNotaRequest request) {
-        nota.editar(request.contenido());
+    public static void actualizarContenido(NotaConsulta nota, NotaConsultaRequest request) {
+        nota.actualizarContenido(request.contenido());
     }
 
     /**

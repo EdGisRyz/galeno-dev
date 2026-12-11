@@ -10,7 +10,6 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
@@ -21,12 +20,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-import com.intoglobe.clinicas.dto.request.ActualizacionDeNotaRequest;
-import com.intoglobe.clinicas.dto.request.CorreccionDeNotaRequest;
+import com.intoglobe.clinicas.dto.request.CorreccionNotaRequest;
 import com.intoglobe.clinicas.dto.request.NotaConsultaRequest;
 import com.intoglobe.clinicas.dto.response.NotaConsultaResponse;
+import com.intoglobe.clinicas.exception.ConflictoDeNotaOriginalException;
 import com.intoglobe.clinicas.exception.NotaCerradaException;
+import com.intoglobe.clinicas.exception.NotaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.NotaNoCerradaException;
+import com.intoglobe.clinicas.exception.RangoDeHistorialInvalidoException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
 import com.intoglobe.clinicas.security.AuthenticatedUser;
 import com.intoglobe.clinicas.security.ClaveRsaDePrueba;
@@ -36,6 +37,7 @@ import com.intoglobe.clinicas.service.NotaConsultaService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -204,7 +206,7 @@ class NotaConsultaControllerTest {
     @DisplayName("PUT del borrador devuelve 200 con el contenido nuevo")
     void actualizar_shouldReturn200() throws Exception {
         when(notaConsultaService.actualizar(eq(NOTA_ID), any(AuthenticatedUser.class),
-                any(ActualizacionDeNotaRequest.class))).thenReturn(editada(NOTA_ID));
+                any(NotaConsultaRequest.class))).thenReturn(editada(NOTA_ID));
 
         perform(put("/api/v1/notas/{id}", NOTA_ID)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -230,7 +232,7 @@ class NotaConsultaControllerTest {
     @DisplayName("POST de la corrección devuelve 201 con la Location de la nota nueva")
     void corregir_shouldReturn201WithTheNewLocation() throws Exception {
         when(notaConsultaService.corregir(eq(NOTA_ID), any(AuthenticatedUser.class),
-                any(CorreccionDeNotaRequest.class))).thenReturn(respuesta(CORRECCION_ID, NOTA_ID));
+                any(CorreccionNotaRequest.class))).thenReturn(respuesta(CORRECCION_ID, NOTA_ID));
 
         perform(post("/api/v1/notas/{id}/correcciones", NOTA_ID)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -250,16 +252,7 @@ class NotaConsultaControllerTest {
     void crear_shouldReturn409_whenTheCitaAlreadyHasItsOriginal() throws Exception {
         when(notaConsultaService.crear(eq(CITA_ID), any(AuthenticatedUser.class),
                 any(NotaConsultaRequest.class)))
-                .thenReturn(respuesta(NOTA_ID, null))
-                .thenThrow(new DataIntegrityViolationException("could not execute statement "
-                        + "[Unique index or primary key violation: \"public."
-                        + "uq_nota_consulta_cita_original_index_9 on public.nota_consulta(cita_id) "
-                        + "values (X'44', 1)\"]"));
-
-        perform(post("/api/v1/citas/{citaId}/notas", CITA_ID)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(CUERPO_ALTA), TOKEN_MEDICO)
-                .andExpect(status().isCreated());
+                .thenThrow(ConflictoDeNotaOriginalException.porSegundaOriginal());
 
         perform(post("/api/v1/citas/{citaId}/notas", CITA_ID)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -269,14 +262,52 @@ class NotaConsultaControllerTest {
                 .andExpect(jsonPath("$.codigo").value(409))
                 .andExpect(jsonPath("$.error").value("Conflict"))
                 .andExpect(jsonPath("$.mensaje").value(containsString("una sola nota original")))
+                .andExpect(jsonPath("$.mensaje").value(containsString("corrección")))
                 .andExpect(jsonPath("$.ruta").value("/api/v1/citas/" + CITA_ID + "/notas"));
+    }
+
+    @Test
+    @DisplayName("la nota de la cita de otro médico responde 403 con un mensaje que no habla de agendas")
+    void crear_shouldReturn403_whenTheCitaIsFromAnotherMedico() throws Exception {
+        when(notaConsultaService.crear(eq(CITA_ID), any(AuthenticatedUser.class),
+                any(NotaConsultaRequest.class)))
+                .thenThrow(NotaDeOtroMedicoException.porCitaDeOtroMedico());
+
+        perform(post("/api/v1/citas/{citaId}/notas", CITA_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(CUERPO_ALTA), TOKEN_MEDICO)
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.codigo").value(403))
+                .andExpect(jsonPath("$.error").value("Forbidden"))
+                .andExpect(jsonPath("$.mensaje", containsString("citas que atiende")))
+                .andExpect(jsonPath("$.mensaje", not(containsString("agenda"))))
+                .andExpect(jsonPath("$.ruta").value("/api/v1/citas/" + CITA_ID + "/notas"));
+    }
+
+    @Test
+    @DisplayName("el rango invertido del expediente responde 400 con un mensaje que no habla de horarios")
+    void listarPorPaciente_shouldReturn400_whenTheRangeIsInverted() throws Exception {
+        when(notaConsultaService.listarPorPaciente(eq(PACIENTE_ID), any(AuthenticatedUser.class),
+                any(), any())).thenThrow(RangoDeHistorialInvalidoException.porRangoInvertido(
+                        OffsetDateTime.parse(HASTA), OffsetDateTime.parse(DESDE)));
+
+        perform(get("/api/v1/pacientes/{pacienteId}/notas", PACIENTE_ID)
+                        .param("desde", HASTA)
+                        .param("hasta", DESDE), TOKEN_ADMIN)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.codigo").value(400))
+                .andExpect(jsonPath("$.mensaje", containsString("expediente")))
+                .andExpect(jsonPath("$.mensaje", not(containsString("agenda"))))
+                .andExpect(jsonPath("$.mensaje", not(containsString("bloques horarios"))))
+                .andExpect(jsonPath("$.ruta").value("/api/v1/pacientes/" + PACIENTE_ID + "/notas"));
     }
 
     @Test
     @DisplayName("PUT sobre una nota cerrada responde 409 y remite a la corrección")
     void actualizar_shouldReturn409_whenTheNotaIsCerrada() throws Exception {
         when(notaConsultaService.actualizar(eq(NOTA_ID), any(AuthenticatedUser.class),
-                any(ActualizacionDeNotaRequest.class)))
+                any(NotaConsultaRequest.class)))
                 .thenThrow(NotaCerradaException.alEditar());
 
         perform(put("/api/v1/notas/{id}", NOTA_ID)
@@ -292,7 +323,7 @@ class NotaConsultaControllerTest {
     @DisplayName("POST de la corrección sobre un borrador responde 409")
     void corregir_shouldReturn409_whenTheOriginalIsADraft() throws Exception {
         when(notaConsultaService.corregir(eq(NOTA_ID), any(AuthenticatedUser.class),
-                any(CorreccionDeNotaRequest.class)))
+                any(CorreccionNotaRequest.class)))
                 .thenThrow(NotaNoCerradaException.porBorrador());
 
         perform(post("/api/v1/notas/{id}/correcciones", NOTA_ID)
@@ -370,12 +401,26 @@ class NotaConsultaControllerTest {
     @Test
     @DisplayName("GET del expediente sin desde responde 400 con el ErrorResponse de la casa")
     void listarPorPaciente_shouldReturn400_whenTheDesdeIsMissing() throws Exception {
+        when(notaConsultaService.listarPorPaciente(eq(PACIENTE_ID), any(AuthenticatedUser.class),
+                any(), any()))
+                .thenThrow(RangoDeHistorialInvalidoException.porParametroAusente("desde"));
+
         perform(get("/api/v1/pacientes/{pacienteId}/notas", PACIENTE_ID).param("hasta", HASTA),
                 TOKEN_ADMIN)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.codigo").value(400))
                 .andExpect(jsonPath("$.mensaje").value(MENSAJE_DESDE_AUSENTE))
                 .andExpect(jsonPath("$.ruta").value("/api/v1/pacientes/" + PACIENTE_ID + "/notas"));
+    }
+
+    @Test
+    @DisplayName("GET del expediente con una fecha mal formada responde 400 sin llegar al service")
+    void listarPorPaciente_shouldReturn400_whenTheDateIsMalformed() throws Exception {
+        perform(get("/api/v1/pacientes/{pacienteId}/notas", PACIENTE_ID)
+                        .param("desde", "no-es-una-fecha")
+                        .param("hasta", HASTA), TOKEN_ADMIN)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.codigo").value(400));
         verifyNoInteractions(notaConsultaService);
     }
 

@@ -17,14 +17,14 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 
-import com.intoglobe.clinicas.dto.request.ActualizacionDeNotaRequest;
-import com.intoglobe.clinicas.dto.request.CorreccionDeNotaRequest;
+import com.intoglobe.clinicas.dto.request.CorreccionNotaRequest;
 import com.intoglobe.clinicas.dto.request.NotaConsultaRequest;
-import com.intoglobe.clinicas.exception.AgendaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.CitaNoAtendidaException;
+import com.intoglobe.clinicas.exception.ConflictoDeNotaOriginalException;
 import com.intoglobe.clinicas.exception.NotaCerradaException;
+import com.intoglobe.clinicas.exception.NotaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.NotaNoCerradaException;
-import com.intoglobe.clinicas.exception.RangoDeAgendaInvalidoException;
+import com.intoglobe.clinicas.exception.RangoDeHistorialInvalidoException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
 import com.intoglobe.clinicas.integracion.audit.EmisorDeAuditoria;
 import com.intoglobe.clinicas.model.CanceladaPor;
@@ -67,8 +67,8 @@ import static org.mockito.Mockito.when;
  * repositorio —capturado de la entidad, que es la fila que decide la base— y lo que sale al cliente.</p>
  *
  * <p>El mapeo de status vive en el traductor de errores y el alcance por rol en la matriz de seguridad, y cada
- * uno se ejercita en su capa. El alta duplicada es la excepción: la rechaza la restricción única de la V13 y
- * aquí solo se comprueba que el servicio no la convierte en otro error.</p>
+ * uno se ejercita en su capa. El alta duplicada es la excepción: la rechaza la restricción única de la tabla y
+ * el servicio es el que le pone nombre, porque el alta no comprueba antes de insertar.</p>
  */
 @ExtendWith(MockitoExtension.class)
 class NotaConsultaServiceTest {
@@ -247,8 +247,27 @@ class NotaConsultaServiceTest {
         assertThatThrownBy(() -> notaConsultaService.listarPorPaciente(PACIENTE_ID, actor(),
                 desde, FECHA_DE_LA_CITA))
                 .as("uno invertido no puede devolver nada y el cliente no sabría si pidió mal las fechas")
-                .isInstanceOf(RangoDeAgendaInvalidoException.class)
-                .hasMessageContaining("'desde'");
+                .isInstanceOf(RangoDeHistorialInvalidoException.class)
+                .hasMessageContaining("'desde'")
+                .hasMessageContaining("expediente")
+                .hasMessageNotContaining("agenda")
+                .hasMessageNotContaining("bloques horarios");
+        verifyNoInteractions(notaConsultaRepository, pacienteRepository);
+    }
+
+    @Test
+    @DisplayName("el rango del expediente es obligatorio: sin sus fechas no hay consulta y no lee nada")
+    void listarPorPaciente_rechazaElRangoAusenteSinLeer() {
+        assertThatThrownBy(() -> notaConsultaService.listarPorPaciente(PACIENTE_ID, actor(), null,
+                FECHA_DE_LA_CITA))
+                .as("sin desde el rango no existe y devolver todo ocultaría que falta un parámetro")
+                .isInstanceOf(RangoDeHistorialInvalidoException.class)
+                .hasMessage("El parámetro 'desde' es obligatorio");
+        assertThatThrownBy(() -> notaConsultaService.listarPorPaciente(PACIENTE_ID, actor(),
+                FECHA_DE_LA_CITA, null))
+                .as("sin hasta tampoco hay intervalo que consultar")
+                .isInstanceOf(RangoDeHistorialInvalidoException.class)
+                .hasMessage("El parámetro 'hasta' es obligatorio");
         verifyNoInteractions(notaConsultaRepository, pacienteRepository);
     }
 
@@ -313,7 +332,8 @@ class NotaConsultaServiceTest {
         assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
                 new NotaConsultaRequest(CONTENIDO)))
                 .as("el expediente pertenece al paciente, pero lo escribe el médico de esa cita")
-                .isInstanceOf(AgendaDeOtroMedicoException.class);
+                .isInstanceOf(NotaDeOtroMedicoException.class)
+                .hasMessageNotContaining("agenda");
         afirmarQueNoGuardo();
     }
 
@@ -331,8 +351,8 @@ class NotaConsultaServiceTest {
     }
 
     @Test
-    @DisplayName("la segunda original de la misma cita la rechaza la unicidad, sin otro error de por medio")
-    void crear_dejaElRechazoDeLaSegundaOriginalALaRestriccionUnica() {
+    @DisplayName("la segunda original de la misma cita se traduce en el conflicto propio del expediente")
+    void crear_traduceLaSegundaOriginalEnElConflictoDelExpediente() {
         var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
         alojarLaCita(escenario.cita());
         alojarElVinculoDelMedico();
@@ -345,10 +365,29 @@ class NotaConsultaServiceTest {
 
         assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
                 new NotaConsultaRequest(CONTENIDO)))
-                .as("una sola original por cita: la restricción es la última palabra y el traductor "
-                        + "publica ese rechazo como conflicto, no como error interno")
+                .as("una sola original por cita: la restricción es la última palabra y el servicio le "
+                        + "pone nombre al conflicto en lugar de dejarlo como error de integridad")
+                .isInstanceOf(ConflictoDeNotaOriginalException.class)
+                .hasMessageContaining("una sola nota original")
+                .hasMessageContaining("corrección");
+    }
+
+    @Test
+    @DisplayName("una violación de integridad que no es la unicidad de la original se relanza intacta")
+    void crear_noTraduceOtraViolacionDeIntegridad() {
+        var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
+        alojarLaCita(escenario.cita());
+        alojarElVinculoDelMedico();
+        alojarLaCuentaDelToken(escenario.cuentaDelToken());
+        when(notaConsultaRepository.saveAndFlush(any(NotaConsulta.class)))
+                .thenThrow(new DataIntegrityViolationException("could not execute statement "
+                        + "[Check constraint violation: nota_consulta_cita_o_correccion_check]"));
+
+        assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
+                new NotaConsultaRequest(CONTENIDO)))
+                .as("traducir en bloque convertiría en conflicto de negocio cualquier fallo de integridad")
                 .isInstanceOf(DataIntegrityViolationException.class)
-                .hasMessageContaining("uq_nota_consulta_cita_original");
+                .hasMessageContaining("nota_consulta_cita_o_correccion_check");
     }
 
     // ─────────────────────────────────────────
@@ -365,7 +404,7 @@ class NotaConsultaServiceTest {
         alojarLaEdicion();
 
         var actualizada = notaConsultaService.actualizar(NOTA_ID, actor(),
-                new ActualizacionDeNotaRequest(CONTENIDO_NUEVO));
+                new NotaConsultaRequest(CONTENIDO_NUEVO));
 
         assertThat(actualizada.contenido()).isEqualTo(CONTENIDO_NUEVO);
         assertThat(actualizada.citaId()).isEqualTo(CITA_ID);
@@ -385,7 +424,7 @@ class NotaConsultaServiceTest {
         alojarElVinculoDelMedico();
 
         assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(),
-                new ActualizacionDeNotaRequest(CONTENIDO_NUEVO)))
+                new NotaConsultaRequest(CONTENIDO_NUEVO)))
                 .as("lo cerrado no se reescribe y el mensaje dice cómo se enmienda")
                 .isInstanceOf(NotaCerradaException.class)
                 .hasMessageContaining("corrección");
@@ -407,7 +446,7 @@ class NotaConsultaServiceTest {
         alojarLaEdicion();
 
         var actualizada = notaConsultaService.actualizar(CORRECCION_ID, actor(),
-                new ActualizacionDeNotaRequest(CONTENIDO_NUEVO));
+                new NotaConsultaRequest(CONTENIDO_NUEVO));
         var guardada = capturarLaEdicion();
 
         assertThat(actualizada.contenido()).isEqualTo(CONTENIDO_NUEVO);
@@ -432,9 +471,10 @@ class NotaConsultaServiceTest {
         alojarElVinculoDelMedico();
 
         assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(),
-                new ActualizacionDeNotaRequest(CONTENIDO_NUEVO)))
+                new NotaConsultaRequest(CONTENIDO_NUEVO)))
                 .as("la propiedad se comprueba contra la cita de la nota")
-                .isInstanceOf(AgendaDeOtroMedicoException.class);
+                .isInstanceOf(NotaDeOtroMedicoException.class)
+                .hasMessageNotContaining("agenda");
         assertThat(borrador.getContenido()).isEqualTo(CONTENIDO);
         afirmarQueNoGuardo();
     }
@@ -512,7 +552,7 @@ class NotaConsultaServiceTest {
         alojarElAlta();
 
         var nueva = notaConsultaService.corregir(NOTA_ID, actor(),
-                new CorreccionDeNotaRequest(CORRECCION));
+                new CorreccionNotaRequest(CORRECCION));
         var guardada = capturarElAlta();
 
         assertThat(guardada.getCita())
@@ -562,7 +602,7 @@ class NotaConsultaServiceTest {
         alojarElVinculoDelMedico();
 
         assertThatThrownBy(() -> notaConsultaService.corregir(NOTA_ID, actor(),
-                new CorreccionDeNotaRequest(CORRECCION)))
+                new CorreccionNotaRequest(CORRECCION)))
                 .as("lo que se corrige es el original cerrado; el borrador se edita directamente")
                 .isInstanceOf(NotaNoCerradaException.class)
                 .hasMessageContaining("borrador");
@@ -579,7 +619,7 @@ class NotaConsultaServiceTest {
         alojarElVinculoDelMedico();
 
         assertThatThrownBy(() -> notaConsultaService.corregir(CORRECCION_ID, actor(),
-                new CorreccionDeNotaRequest(CORRECCION)))
+                new CorreccionNotaRequest(CORRECCION)))
                 .as("corregir la corrección dejaría el expediente con dos cadenas paralelas")
                 .isInstanceOf(NotaNoCerradaException.class)
                 .hasMessageContaining("original");
@@ -596,9 +636,10 @@ class NotaConsultaServiceTest {
         alojarElVinculoDelMedico();
 
         assertThatThrownBy(() -> notaConsultaService.corregir(NOTA_ID, actor(),
-                new CorreccionDeNotaRequest(CORRECCION)))
+                new CorreccionNotaRequest(CORRECCION)))
                 .as("en una corrección la cita se lee a través de la original")
-                .isInstanceOf(AgendaDeOtroMedicoException.class);
+                .isInstanceOf(NotaDeOtroMedicoException.class)
+                .hasMessageNotContaining("agenda");
         afirmarQueNoGuardo();
     }
 
@@ -609,7 +650,7 @@ class NotaConsultaServiceTest {
                 .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> notaConsultaService.corregir(NOTA_ID, actor(),
-                new CorreccionDeNotaRequest(CORRECCION)))
+                new CorreccionNotaRequest(CORRECCION)))
                 .isInstanceOf(ResourceNotFoundException.class);
         afirmarQueNoGuardo();
     }
@@ -627,14 +668,14 @@ class NotaConsultaServiceTest {
                     .as("el expediente es dato clínico y %s no lo crea", rol)
                     .isInstanceOf(AccessDeniedException.class);
             assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(rol),
-                    new ActualizacionDeNotaRequest(CONTENIDO)))
+                    new NotaConsultaRequest(CONTENIDO)))
                     .as("%s no edita la nota de una consulta", rol)
                     .isInstanceOf(AccessDeniedException.class);
             assertThatThrownBy(() -> notaConsultaService.cerrar(NOTA_ID, actor(rol)))
                     .as("%s no cierra la nota de una consulta", rol)
                     .isInstanceOf(AccessDeniedException.class);
             assertThatThrownBy(() -> notaConsultaService.corregir(NOTA_ID, actor(rol),
-                    new CorreccionDeNotaRequest(CORRECCION)))
+                    new CorreccionNotaRequest(CORRECCION)))
                     .as("%s no firma correcciones", rol)
                     .isInstanceOf(AccessDeniedException.class);
         }
@@ -660,7 +701,7 @@ class NotaConsultaServiceTest {
                 .hasMessageContaining("provisionada")
                 .hasMessageNotContaining(USUARIO_ID.toString());
         assertThatThrownBy(() -> notaConsultaService.corregir(NOTA_ID, actor(),
-                new CorreccionDeNotaRequest(CORRECCION)))
+                new CorreccionNotaRequest(CORRECCION)))
                 .as("la corrección también la firma la cuenta del token")
                 .isInstanceOf(AccessDeniedException.class)
                 .hasMessageContaining("provisionada")
@@ -682,10 +723,10 @@ class NotaConsultaServiceTest {
                 .thenReturn(Optional.of(borrador));
 
         assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(),
-                new ActualizacionDeNotaRequest(CONTENIDO_NUEVO)))
+                new NotaConsultaRequest(CONTENIDO_NUEVO)))
                 .isInstanceOf(NotaCerradaException.class);
         assertThatThrownBy(() -> notaConsultaService.corregir(CORRECCION_ID, actor(),
-                new CorreccionDeNotaRequest(CONTENIDO_NUEVO)))
+                new CorreccionNotaRequest(CONTENIDO_NUEVO)))
                 .isInstanceOf(NotaNoCerradaException.class);
 
         assertThat(cerrada.getContenido()).isEqualTo(CONTENIDO);

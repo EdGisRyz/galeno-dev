@@ -81,10 +81,18 @@ public class NotaConsulta {
     }
 
     /**
+     * Deriva la corrección: nace con la cita nula y su cita se lee de esta original, que no se reescribe. Si
+     * el registro corrigible está cerrado lo decide el servicio, que responde 409.
+     */
+    public NotaConsulta corregir(Usuario autor, String contenido) {
+        return new NotaConsulta(autor, contenido, this);
+    }
+
+    /**
      * El contenido se escribe y ya: si el registro está cerrado lo decide el servicio, que responde 409, y
      * esta operación no toca cita, autor, corrección ni cierre.
      */
-    public void editar(String contenido) {
+    public void actualizarContenido(String contenido) {
         this.contenido = contenido;
     }
 

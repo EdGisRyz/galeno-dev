@@ -15,8 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.intoglobe.clinicas.dto.request.ActualizacionDeNotaRequest;
-import com.intoglobe.clinicas.dto.request.CorreccionDeNotaRequest;
+import com.intoglobe.clinicas.dto.request.CorreccionNotaRequest;
 import com.intoglobe.clinicas.dto.request.NotaConsultaRequest;
 import com.intoglobe.clinicas.dto.response.ErrorResponse;
 import com.intoglobe.clinicas.dto.response.NotaConsultaResponse;
@@ -146,10 +145,10 @@ public class NotaConsultaController {
     public ResponseEntity<List<NotaConsultaResponse>> listarPorPaciente(
             @Parameter(description = "Identificador UUID del paciente dueño del expediente.", example = "0c9f8a1b-2d3e-4f56-8a9b-1c2d3e4f5a6b")
             @PathVariable UUID pacienteId,
-            @Parameter(description = "Inicio del rango, incluido, en ISO-8601 con desplazamiento explícito.", example = "2026-12-01T00:00:00-06:00")
-            @RequestParam OffsetDateTime desde,
-            @Parameter(description = "Fin del rango, excluido, en ISO-8601 con desplazamiento explícito.", example = "2027-01-01T00:00:00-06:00")
-            @RequestParam OffsetDateTime hasta) {
+            @Parameter(description = "Inicio del rango, incluido, en ISO-8601 con desplazamiento explícito.", example = "2026-12-01T00:00:00-06:00", required = true)
+            @RequestParam(required = false) OffsetDateTime desde,
+            @Parameter(description = "Fin del rango, excluido, en ISO-8601 con desplazamiento explícito.", example = "2027-01-01T00:00:00-06:00", required = true)
+            @RequestParam(required = false) OffsetDateTime hasta) {
         return ResponseEntity.ok(notaConsultaService.listarPorPaciente(pacienteId,
                 tenantAccessGuard.usuarioActual(), desde, hasta));
     }
@@ -173,7 +172,7 @@ public class NotaConsultaController {
     public ResponseEntity<NotaConsultaResponse> actualizar(
             @Parameter(description = "Identificador UUID de la nota a editar.", example = "2b4d6f80-1a3c-4e59-9f21-7c8b5a4d3e2f")
             @PathVariable UUID id,
-            @Valid @RequestBody ActualizacionDeNotaRequest request) {
+            @Valid @RequestBody NotaConsultaRequest request) {
         return ResponseEntity.ok(
                 notaConsultaService.actualizar(id, tenantAccessGuard.usuarioActual(), request));
     }
@@ -220,7 +219,7 @@ public class NotaConsultaController {
     public ResponseEntity<NotaConsultaResponse> corregir(
             @Parameter(description = "Identificador UUID de la nota original que se corrige.", example = "2b4d6f80-1a3c-4e59-9f21-7c8b5a4d3e2f")
             @PathVariable UUID id,
-            @Valid @RequestBody CorreccionDeNotaRequest request) {
+            @Valid @RequestBody CorreccionNotaRequest request) {
         var correccion = notaConsultaService.corregir(id, tenantAccessGuard.usuarioActual(), request);
         return ResponseEntity.created(URI.create(RUTA_PLANA_DE_LA_NOTA + correccion.id()))
                 .body(correccion);
