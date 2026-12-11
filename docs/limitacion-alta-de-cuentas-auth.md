@@ -26,7 +26,7 @@ respuesta del alta o solo en el primer token). Ese contrato **no está disponibl
 - Lo único documentado de Auth es el **login** (`POST {AUTH_SERVICE_URL}/auth/login`, JWT RS256) y
   que el backend **no** llama a Auth en cada petición: valida el JWT localmente con
   `AUTH_PUBLIC_KEY` y lee `tenant_id` y `system_id` de los claims
-  (sección 4 de `INTEGRACION-STAGING-vitalix.md`). De ahí no se deduce cómo se crea una cuenta.
+  (lo que la plataforma documenta). De ahí no se deduce cómo se crea una cuenta.
 
 Inventar la ruta o el cuerpo sería peor que no tenerlo: una llamada inventada falla en el primer
 intento real, en el peor momento (el registro de una clínica), y con un contrato inventado
@@ -108,7 +108,7 @@ Con el contrato en la mano, la verificación de extremo a extremo contra staging
    convertirlo a mano.
 
 Las claves de staging y los residentes de prueba están en la documentación que entregó la plataforma
-(`CREDENCIALES-clinicas-staging-residentes.md`, fuera del repositorio): no se copian aquí ni se
+(fuera del repositorio): no se copian aquí ni se
 commitean.
 
 ## 5. Qué se descarta
