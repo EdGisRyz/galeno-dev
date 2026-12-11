@@ -6,16 +6,17 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.access.AccessDeniedException;
 
 import com.intoglobe.clinicas.dto.response.ConsultorioResponse;
+import com.intoglobe.clinicas.exception.AgendaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.ConsultorioNoRetirableException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
 import com.intoglobe.clinicas.model.Consultorio;
@@ -28,7 +29,9 @@ import com.intoglobe.clinicas.repository.ConsultorioRepository;
 import com.intoglobe.clinicas.repository.HorarioMedicoRepository;
 import com.intoglobe.clinicas.repository.MedicoConsultorioRepository;
 import com.intoglobe.clinicas.repository.MedicoRepository;
+import com.intoglobe.clinicas.repository.UsuarioRepository;
 import com.intoglobe.clinicas.security.AuthenticatedUser;
+import com.intoglobe.clinicas.security.MedicoDelActor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -86,6 +89,9 @@ class MedicoConsultorioServiceTest {
     private static final String ROL_MEDICO = "MEDICO";
     private static final String CORREO = "ana.torres@clinicasanrafael.test";
 
+    /** Claim {@code sub} del token: la identidad con la que el vínculo {@code usuario.medico_id} se busca. */
+    private static final UUID USUARIO_ID = UUID.randomUUID();
+
     @Mock
     private MedicoRepository medicoRepository;
 
@@ -98,8 +104,21 @@ class MedicoConsultorioServiceTest {
     @Mock
     private HorarioMedicoRepository horarioMedicoRepository;
 
-    @InjectMocks
+    @Mock
+    private UsuarioRepository usuarioRepository;
+
     private MedicoConsultorioService medicoConsultorioService;
+
+    /**
+     * Construye el servicio con el componente de verdad sobre el repositorio de cuentas simulado: la
+     * precedencia del médico del actor es lo que estas pruebas miden, así que sustituirla por un doble
+     * dejaría sin ejercer la mitad del caso —el vínculo {@code usuario.medico_id}—.
+     */
+    @BeforeEach
+    void construirElServicio() {
+        medicoConsultorioService = new MedicoConsultorioService(medicoRepository, consultorioRepository,
+                medicoConsultorioRepository, horarioMedicoRepository, new MedicoDelActor(usuarioRepository));
+    }
 
     // ------------------------------------------------------------------
     // GET: listado ordenado y acotado
@@ -164,8 +183,8 @@ class MedicoConsultorioServiceTest {
     }
 
     @Test
-    @DisplayName("listar con token MEDICO de otro médico responde 403 sin consultar la asignación")
-    void listar_shouldThrowAccessDeniedException_whenMedicoReadsAnotherMedicosConsultorios() {
+    @DisplayName("listar con token MEDICO de otro médico responde 403 con el motivo sin consultar la asignación")
+    void listar_shouldThrowAgendaDeOtroMedicoException_whenMedicoReadsAnotherMedicosConsultorios() {
         var tenantId = UUID.randomUUID();
         var medicoDelToken = UUID.randomUUID();
         var medicoPedido = UUID.randomUUID();
@@ -176,27 +195,73 @@ class MedicoConsultorioServiceTest {
         when(medicoRepository.buscarPorIdYOrganizacion(medicoPedido, tenantId)).thenReturn(Optional.of(medico));
 
         assertThatThrownBy(() -> medicoConsultorioService.listar(actor, medicoPedido))
-                .isInstanceOf(AccessDeniedException.class)
-                .hasMessageContaining("su propia");
+                .isInstanceOf(AgendaDeOtroMedicoException.class)
+                .hasMessageContaining("consultorios de su propia agenda");
         verify(medicoConsultorioRepository, never())
                 .listarConsultoriosPorMedico(any(UUID.class), any(UUID.class));
     }
 
     @Test
-    @DisplayName("listar con token MEDICO sin claim medicoId falla cerrado con 403")
-    void listar_shouldThrowAccessDeniedException_whenMedicoTokenHasNoMedicoClaim() {
+    @DisplayName("listar con token MEDICO sin claim ni vínculo responde 403 con el motivo de la cuenta sin agenda")
+    void listar_shouldThrowAgendaDeOtroMedicoException_whenThereIsNeitherClaimNorLink() {
         var tenantId = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
         var organizacion = organizacionConId(tenantId);
         var principal = consultorioConId(UUID.randomUUID(), organizacion, "Consultorio Principal");
         var medico = medicoConId(medicoId, organizacion, principal);
-        var actor = medicoDe(tenantId, null);
+        var actor = new AuthenticatedUser(USUARIO_ID, CORREO, ROL_MEDICO, tenantId, null);
         when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
+        when(usuarioRepository.buscarMedicoIdDeLaCuentaAutenticada(USUARIO_ID, tenantId))
+                .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> medicoConsultorioService.listar(actor, medicoId))
-                .isInstanceOf(AccessDeniedException.class);
+                .as("sin claim ni vínculo no hay agenda propia, y conceder cualquiera sería peor que denegar")
+                .isInstanceOf(AgendaDeOtroMedicoException.class)
+                .hasMessageContaining("vinculada");
         verify(medicoConsultorioRepository, never())
                 .listarConsultoriosPorMedico(any(UUID.class), any(UUID.class));
+    }
+
+    @Test
+    @DisplayName("listar con token MEDICO sin claim resuelve el vínculo de la cuenta y devuelve sus consultorios")
+    void listar_shouldReturnTheConsultorios_whenTheTokenHasNoClaimButTheAccountIsLinked() {
+        var tenantId = UUID.randomUUID();
+        var medicoId = UUID.randomUUID();
+        var organizacion = organizacionConId(tenantId);
+        var principal = consultorioConId(UUID.randomUUID(), organizacion, "Consultorio Principal");
+        var medico = medicoConId(medicoId, organizacion, principal);
+        var actor = new AuthenticatedUser(USUARIO_ID, CORREO, ROL_MEDICO, tenantId, null);
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
+        when(usuarioRepository.buscarMedicoIdDeLaCuentaAutenticada(USUARIO_ID, tenantId))
+                .thenReturn(Optional.of(medicoId));
+        when(medicoConsultorioRepository.listarConsultoriosPorMedico(medicoId, tenantId))
+                .thenReturn(List.of(principal));
+
+        var respuesta = medicoConsultorioService.listar(actor, medicoId);
+
+        assertThat(respuesta)
+                .as("el emisor no confirma que emita el claim: el vínculo de la cuenta es la segunda fuente")
+                .extracting(ConsultorioResponse::id)
+                .containsExactly(principal.getId());
+        verify(usuarioRepository).buscarMedicoIdDeLaCuentaAutenticada(USUARIO_ID, tenantId);
+    }
+
+    @Test
+    @DisplayName("listar con el claim medicoId no consulta el vínculo de la cuenta")
+    void listar_shouldNotReadTheLink_whenTheTokenCarriesTheClaim() {
+        var tenantId = UUID.randomUUID();
+        var medicoId = UUID.randomUUID();
+        var organizacion = organizacionConId(tenantId);
+        var principal = consultorioConId(UUID.randomUUID(), organizacion, "Consultorio Principal");
+        var medico = medicoConId(medicoId, organizacion, principal);
+        when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantId)).thenReturn(Optional.of(medico));
+        when(medicoConsultorioRepository.listarConsultoriosPorMedico(medicoId, tenantId))
+                .thenReturn(List.of(principal));
+
+        var respuesta = medicoConsultorioService.listar(medicoDe(tenantId, medicoId), medicoId);
+
+        assertThat(respuesta).extracting(ConsultorioResponse::id).containsExactly(principal.getId());
+        verifyNoInteractions(usuarioRepository);
     }
 
     @Test

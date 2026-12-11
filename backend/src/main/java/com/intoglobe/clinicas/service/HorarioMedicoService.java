@@ -5,13 +5,13 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.intoglobe.clinicas.dto.request.HorarioMedicoRequest;
 import com.intoglobe.clinicas.dto.response.HorarioMedicoResponse;
 import com.intoglobe.clinicas.exception.AgendaDeMedicoInactivoException;
+import com.intoglobe.clinicas.exception.AgendaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.ConsultorioInactivoParaBloqueException;
 import com.intoglobe.clinicas.exception.ConsultorioNoAsignadoAlMedicoException;
 import com.intoglobe.clinicas.exception.DuracionConsultaInvalidaException;
@@ -27,6 +27,7 @@ import com.intoglobe.clinicas.repository.HorarioMedicoRepository;
 import com.intoglobe.clinicas.repository.MedicoConsultorioRepository;
 import com.intoglobe.clinicas.repository.MedicoRepository;
 import com.intoglobe.clinicas.security.AuthenticatedUser;
+import com.intoglobe.clinicas.security.MedicoDelActor;
 
 /**
  * Lógica de negocio de los bloques de disponibilidad de un médico.
@@ -76,9 +77,11 @@ import com.intoglobe.clinicas.security.AuthenticatedUser;
  * de {@code ADMIN} y {@code MEDICO}, las lecturas las comparten los tres roles de personal— y este servicio
  * recibe el {@link AuthenticatedUser} de la petición, nunca un dato del path. Aplica entonces las dos
  * comprobaciones que el rol solo no puede expresar: la organización (404, el cierre del IDOR que este módulo
- * tenía abierto) y la propiedad de la agenda (403, con un token {@code MEDICO} sin claim {@code medicoId}
- * tratado como ajeno: falla cerrado). El orden importa: un médico de otro tenant responde <strong>404</strong> y
- * no 403, porque el 403 confirmaría que su agenda existe.</p>
+ * tenía abierto) y la propiedad de la agenda (403, resuelta con {@link MedicoDelActor}: el claim
+ * {@code medicoId} del token manda y, si no viene, se usa el vínculo {@code usuario.medico_id} de la
+ * organización, así que un médico sin claim opera su propia agenda en vez de recibir un 403 sobre ella). El
+ * orden importa: un médico de otro tenant responde <strong>404</strong> y no 403, porque el 403 confirmaría
+ * que su agenda existe.</p>
  *
  * <p>El borrado es <strong>físico</strong>: {@code horario_medico} no tiene columna {@code activo} y ninguna
  * otra tabla la referencia, así que no hay baja lógica que aplicar.</p>
@@ -108,15 +111,18 @@ public class HorarioMedicoService {
     private final MedicoRepository medicoRepository;
     private final ConsultorioRepository consultorioRepository;
     private final MedicoConsultorioRepository medicoConsultorioRepository;
+    private final MedicoDelActor medicoDelActor;
 
     public HorarioMedicoService(HorarioMedicoRepository horarioMedicoRepository,
             MedicoRepository medicoRepository,
             ConsultorioRepository consultorioRepository,
-            MedicoConsultorioRepository medicoConsultorioRepository) {
+            MedicoConsultorioRepository medicoConsultorioRepository,
+            MedicoDelActor medicoDelActor) {
         this.horarioMedicoRepository = horarioMedicoRepository;
         this.medicoRepository = medicoRepository;
         this.consultorioRepository = consultorioRepository;
         this.medicoConsultorioRepository = medicoConsultorioRepository;
+        this.medicoDelActor = medicoDelActor;
     }
 
     /**
@@ -132,7 +138,7 @@ public class HorarioMedicoService {
      * @return representación del bloque persistido
      * @throws ResourceNotFoundException        si no existe un médico con ese id en la
      *                                          organización del token
-     * @throws AccessDeniedException            si el actor es {@code MEDICO} y la agenda no
+     * @throws AgendaDeOtroMedicoException            si el actor es {@code MEDICO} y la agenda no
      *                                          es la suya
      * @throws AgendaDeMedicoInactivoException  si el médico está dado de baja
      * @throws RangoHorarioInvalidoException    si {@code horaInicio} no es estrictamente
@@ -175,7 +181,7 @@ public class HorarioMedicoService {
      * @return representación del bloque encontrado
      * @throws ResourceNotFoundException si no existe un bloque con ese id en la organización
      *                                   del token
-     * @throws AccessDeniedException     si el actor es {@code MEDICO} y el bloque no es de
+     * @throws AgendaDeOtroMedicoException     si el actor es {@code MEDICO} y el bloque no es de
      *                                   su agenda
      */
     @Transactional(readOnly = true)
@@ -197,7 +203,7 @@ public class HorarioMedicoService {
      * @return bloques de ese médico en su representación de salida
      * @throws ResourceNotFoundException si no existe un médico con ese id en la organización
      *                                   del token
-     * @throws AccessDeniedException     si el actor es {@code MEDICO} y la agenda no es la
+     * @throws AgendaDeOtroMedicoException     si el actor es {@code MEDICO} y la agenda no es la
      *                                   suya
      */
     @Transactional(readOnly = true)
@@ -229,7 +235,7 @@ public class HorarioMedicoService {
      * @throws ResourceNotFoundException        si no existe un bloque con ese id en la
      *                                          organización del token, o el consultorio pedido no
      *                                          existe en ella
-     * @throws AccessDeniedException            si el actor es {@code MEDICO} y el bloque no
+     * @throws AgendaDeOtroMedicoException            si el actor es {@code MEDICO} y el bloque no
      *                                          es de su agenda
      * @throws AgendaDeMedicoInactivoException  si el médico dueño del bloque está dado de baja
      *                                          
@@ -271,7 +277,7 @@ public class HorarioMedicoService {
      * @param id    identificador del bloque a eliminar
      * @throws ResourceNotFoundException si no existe un bloque con ese id en la organización
      *                                   del token
-     * @throws AccessDeniedException     si el actor es {@code MEDICO} y el bloque no es de
+     * @throws AgendaDeOtroMedicoException     si el actor es {@code MEDICO} y el bloque no es de
      *                                   su agenda
      */
     @Transactional
@@ -384,18 +390,17 @@ public class HorarioMedicoService {
     /**
      * Exige que el actor, si es un médico, opere sobre su propia agenda.
      *
-     * <p>Un token {@code MEDICO} sin claim {@code medicoId} se rechaza igual que uno ajeno:
-     * ante la duda se falla cerrado, nunca se concede acceso a la agenda de otro.</p>
+     * <p>Un token {@code MEDICO} sin el claim {@code medicoId} no se trata como ajeno: el médico del actor
+     * sale de {@link MedicoDelActor}, que cae al vínculo {@code usuario.medico_id} de la organización. Solo
+     * cuando no hay ni claim ni vínculo la cuenta no tiene agenda propia y el 403 lo dice con su motivo.</p>
      *
      * @param actor    usuario autenticado de la petición
      * @param medicoId médico dueño de la agenda que la operación tocaría
-     * @throws AccessDeniedException si el actor es {@code MEDICO} y la agenda no es la suya
+     * @throws AgendaDeOtroMedicoException si el actor es {@code MEDICO} y la agenda no es la suya
      */
-    private static void exigirPropiedadDeLaAgenda(AuthenticatedUser actor, UUID medicoId) {
-        if (ROL_MEDICO.equals(actor.role())
-                && (actor.medicoId() == null || !actor.medicoId().equals(medicoId))) {
-            throw new AccessDeniedException(
-                    "Un médico solo puede operar sobre su propia agenda");
+    private void exigirPropiedadDeLaAgenda(AuthenticatedUser actor, UUID medicoId) {
+        if (ROL_MEDICO.equals(actor.role()) && !medicoDelActor.de(actor).equals(medicoId)) {
+            throw AgendaDeOtroMedicoException.porHorarioAjeno();
         }
     }
 

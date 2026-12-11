@@ -39,6 +39,7 @@ import com.intoglobe.clinicas.repository.OrganizacionRepository;
 import com.intoglobe.clinicas.repository.PacienteRepository;
 import com.intoglobe.clinicas.repository.UsuarioRepository;
 import com.intoglobe.clinicas.security.AuthenticatedUser;
+import com.intoglobe.clinicas.security.MedicoDelActor;
 import com.intoglobe.clinicas.service.CitaService;
 
 import ch.qos.logback.classic.Level;
@@ -403,8 +404,8 @@ class AuditoriaDeCitasTest {
      */
     private CitaService servicioCon(RegistroDeAuditoria registro) {
         return new CitaService(citaRepository, organizacionRepository, pacienteRepository,
-                medicoRepository, consultorioRepository, horarioMedicoRepository, usuarioRepository,
-                new EmisorDeAuditoria(registro), entorno);
+                medicoRepository, consultorioRepository, horarioMedicoRepository,
+                new MedicoDelActor(usuarioRepository), new EmisorDeAuditoria(registro), entorno);
     }
 
     private static AuthenticatedUser actor(String rol) {
