@@ -31,6 +31,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import com.intoglobe.clinicas.model.Cita;
 import com.intoglobe.clinicas.model.Consultorio;
 import com.intoglobe.clinicas.model.Medico;
 import com.intoglobe.clinicas.model.MedicoConsultorio;
@@ -175,6 +176,10 @@ class AislamientoYMatrizRbacTest {
     private static final String CUERPO_HORARIO_NUEVO = """
             {"diaSemana":3,"horaInicio":"09:00:00","horaFin":"11:00:00","duracionConsulta":30}
             """;
+    /** Duración de la cita sembrada por repositorio: una de las que admite el agendamiento. */
+    private static final short DURACION_DE_LA_CITA = 45;
+    /** Motivo clínico de la cita sembrada: ninguna aserción lo lee, pero la columna no admite nulo. */
+    private static final String MOTIVO_DE_LA_CITA = "Revisión de control";
     /** Bloque de una hora: el borde superior queda en 10:00 para probar la frontera semiabierta. */
     private static final String CUERPO_HORARIO_DE_UNA_HORA = """
             {"diaSemana":3,"horaInicio":"09:00:00","horaFin":"10:00:00","duracionConsulta":30}
@@ -1433,6 +1438,9 @@ class AislamientoYMatrizRbacTest {
                 .content(cuerpoDeAltaDeCita(medicoA.getId(), 10, 0)), tokenAdminA)
                 .andExpect(status().isCreated())
                 .andReturn());
+        // La atención se registra sobre una cita cuyo inicio ya pasó: el alta por HTTP la crearía en el
+        // futuro, que es justo lo que la regla del cambio de estado impide atender.
+        String yaEmpezada = sembrarCitaYaEmpezada(organizacionA, pacienteA, medicoA, consultorioA);
         ejecutar(patch("/api/v1/citas/" + primera + "/estado")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"estado\":\"CONFIRMADA\"}"), tokenAdminA)
@@ -1445,7 +1453,7 @@ class AislamientoYMatrizRbacTest {
                 .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(primera)));
         ejecutar(get("/api/v1/citas/" + primera), tokenMedicoA)
                 .andExpect(status().isOk());
-        ejecutar(patch("/api/v1/citas/" + primera + "/estado")
+        ejecutar(patch("/api/v1/citas/" + yaEmpezada + "/estado")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"estado\":\"ATENDIDA\"}"), tokenMedicoA)
                 .andExpect(status().isOk())
@@ -1746,6 +1754,22 @@ class AislamientoYMatrizRbacTest {
     }
 
     /**
+     * Miércoles anterior en la zona de la clínica: {@code previous} exige un día anterior a hoy, así que el
+     * instante ya pasó aunque la corrida caiga en miércoles.
+     *
+     * @param hora   hora de inicio
+     * @param minuto minuto de inicio
+     * @return instante de inicio en el pasado
+     */
+    private static OffsetDateTime fechaDeLaCitaYaEmpezada(int hora, int minuto) {
+        return LocalDate.now(ZONA_DE_LA_CLINICA)
+                .with(TemporalAdjusters.previous(DayOfWeek.WEDNESDAY))
+                .atTime(hora, minuto)
+                .atZone(ZONA_DE_LA_CLINICA)
+                .toOffsetDateTime();
+    }
+
+    /**
      * Afirma el {@code 403} de propiedad: mismo contrato de error que el resto, con el motivo de negocio
      * del vínculo o de la agenda ajena y sin datos de la cita rechazada.
      *
@@ -1768,9 +1792,10 @@ class AislamientoYMatrizRbacTest {
     // Expediente: las siete celdas de la matriz y el aislamiento de la nota
     // ------------------------------------------------------------------
 
-    // Las citas se siembran por la agenda real; las notas de los casos de aislamiento, por repositorio:
-    // lo que se ejerce ahí es la lectura y la escritura de una nota que ya existe, y el alta por HTTP
-    // tiene su propia prueba (la de las siete celdas).
+    // Las citas que llegan a ATENDIDA se siembran por repositorio con el inicio en el pasado: el alta por
+    // HTTP exige fecha futura y una cita futura no se puede atender. El cambio de estado que las deja
+    // atendidas sí se ejerce por HTTP. Las notas de los casos de aislamiento también van por repositorio,
+    // porque lo que se ejerce ahí es la lectura y la escritura de una nota que ya existe.
 
     /**
      * Las siete celdas del expediente con el rol que las escribe: alta sobre la cita atendida, las tres
@@ -2115,21 +2140,32 @@ class AislamientoYMatrizRbacTest {
      */
     private String sembrarCitaAtendida(Organizacion organizacion, Paciente paciente, Medico medico,
             Consultorio consultorio, String tokenAdministracion) throws Exception {
-        String cita = idDe(ejecutar(post("/api/v1/organizaciones/" + organizacion.getId() + "/citas")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(cuerpoDeAltaDeCitaDe(paciente, medico, consultorio, 9, 0)), tokenAdministracion)
-                .andExpect(status().isCreated())
-                .andReturn());
-        ejecutar(patch("/api/v1/citas/" + cita + "/estado")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"estado\":\"CONFIRMADA\"}"), tokenAdministracion)
-                .andExpect(status().isOk());
+        String cita = sembrarCitaYaEmpezada(organizacion, paciente, medico, consultorio);
         ejecutar(patch("/api/v1/citas/" + cita + "/estado")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"estado\":\"ATENDIDA\"}"), tokenAdministracion)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.estado").value("ATENDIDA"));
         return cita;
+    }
+
+    /**
+     * Siembra la cita que ya ocurrió, confirmada y con el inicio en el pasado: es de donde parte cualquier
+     * operación que exija una atención registrada, y el estado confirmado es el único origen de
+     * {@code ATENDIDA} en la matriz.
+     *
+     * @param organizacion organización de la cita
+     * @param paciente     paciente atendido
+     * @param medico       médico de la agenda
+     * @param consultorio  consultorio de la atención
+     * @return identificador de la cita sembrada
+     */
+    private String sembrarCitaYaEmpezada(Organizacion organizacion, Paciente paciente, Medico medico,
+            Consultorio consultorio) {
+        var cita = new Cita(organizacion, paciente, medico, consultorio,
+                fechaDeLaCitaYaEmpezada(9, 0), DURACION_DE_LA_CITA, MOTIVO_DE_LA_CITA);
+        cita.confirmar();
+        return citaRepository.saveAndFlush(cita).getId().toString();
     }
 
     /**

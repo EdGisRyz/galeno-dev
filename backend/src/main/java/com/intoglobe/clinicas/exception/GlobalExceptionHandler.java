@@ -725,6 +725,21 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Responde 409 cuando se marca atendida una cita que todavía no empezó: el estado es válido y lo que no
+     * ha llegado es el momento, y una atención declarada por adelantado deja al expediente documentando una
+     * consulta que no ocurrió.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 409 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(CitaAtendidaEnElFuturoException.class)
+    public ResponseEntity<ErrorResponse> manejarCitaAtendidaEnElFuturo(
+            CitaAtendidaEnElFuturoException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
+    }
+
+    /**
      * Construye la respuesta de error uniforme a partir del estado HTTP.
      *
      * @param estado  estado HTTP de la respuesta

@@ -1875,6 +1875,26 @@ cancelar y reprogramar, sin llegar al servicio, y 403 con el motivo del rol al p
 destino lanza el tipo del rol sin guardar) y `AislamientoYMatrizRbacTest` (las tres celdas del médico de
 extremo a extremo, las tres denegadas y los conteos de la matriz).]
 
+### Decisión 10 — `ATENDIDA` no se marca antes de que la cita empiece (2026-12-11)
+
+**Contexto.** Los tres roles que cambian estado podían marcar `ATENDIDA` una cita de la semana siguiente, y el
+expediente acepta la nota **porque** el estado ya dice que la consulta ocurrió: sin esta regla, la historia
+clínica documenta atenciones futuras y nada lo delata.
+
+**Decisión.** `PATCH /estado` a `ATENDIDA` exige que la hora de **inicio** ya haya pasado en la zona de la
+clínica, y responde **409** (`CitaAtendidaEnElFuturoException`) sin tocar la fila. `NO_ASISTIO` y la
+cancelación **no** cambian: no presentarse decide algo de una cita que puede no haber empezado, y esa
+decisión es de recepción. La guarda vive dentro de la rama `ATENDIDA`, después del 403 del rol, del 400 de
+`CANCELADA` y del 409 de la matriz, así que la matriz sigue decidiendo qué aristas existen.
+
+**Por qué contra el instante y no contra el día, y por qué no reabre el agendamiento.** Una cita de hoy a las
+17:00 no ha ocurrido a las 09:00: comparar días dejaría pasar media mañana como atendida. Y no se reaplican
+las validaciones del alta —horario, solapamiento, recursos activos—: una cita de ayer se sigue marcando
+`ATENDIDA` hoy, porque lo que se impide es declarar ocurrida una atención que no ha ocurrido. [Probada:
+`CitaServiceTest` (ayer, hoy ya empezado, hoy por empezar, mañana y las dos operaciones que no cambian),
+`CitaControllerTest` (el 409 con el contrato de error de la casa) y `CitaAtendidaEnElFuturoTest` (el mensaje
+sin datos del paciente y la forma de la excepción).]
+
 ### Lo que queda abierto o sin verificar
 
 - **La interfaz sigue usando el mock.** Este módulo entrega el contrato real documentado en Swagger; la
@@ -1892,6 +1912,11 @@ extremo a extremo, las tres denegadas y los conteos de la matriz).]
   (`SMALLINT NOT NULL`, sin `CHECK`), así que la duración heredada del bloque es la única que acota; un
   `INSERT` directo puede dejar una cita de cualquier tamaño. El margen de un día cubre una agenda diaria
   —un bloque no cruza el día—, no una cita que excediera ese margen. Ítem declarado para el endurecimiento.
+- **La regla del inicio compara con el reloj del sistema, no con un reloj inyectable.** El servicio no recibe
+  `Clock`, así que la guarda usa el ahora del despliegue convertido a la zona de la clínica —la forma que ya
+  usaba el módulo para fechar la cancelación— y las pruebas derivan sus instantes del reloj real con margen de
+  minutos, que no depende de la hora de la corrida pero tampoco la fija. Inyectar un reloj queda como deuda
+  declarada, no como olvido.
 - **La migración solo se ha probado en H2 en modo PostgreSQL, no en PostgreSQL real.** El caso que la
   ejercita (`CitaRepositoryTest.migracion_shouldWidenBothChecksAndAddTheTwoNullableColumns`) corre sobre H2
   con `ddl-auto=validate`, que detecta divergencias de mapeo pero no el comportamiento del motor. El `DROP`

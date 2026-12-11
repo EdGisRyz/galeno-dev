@@ -24,6 +24,7 @@ import com.intoglobe.clinicas.dto.response.CitaResponse;
 import com.intoglobe.clinicas.exception.AgendaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.OperacionDeCitaNoPermitidaParaElRolException;
 import com.intoglobe.clinicas.exception.CancelacionPorCambioDeEstadoException;
+import com.intoglobe.clinicas.exception.CitaAtendidaEnElFuturoException;
 import com.intoglobe.clinicas.exception.CitaEnElPasadoException;
 import com.intoglobe.clinicas.exception.RangoDeAgendaInvalidoException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
@@ -351,6 +352,28 @@ class CitaControllerTest {
                 .andExpect(jsonPath("$.error").value("Conflict"))
                 .andExpect(jsonPath("$.mensaje").value(
                         org.hamcrest.Matchers.containsString("SIN_CONFIRMAR")))
+                .andExpect(jsonPath("$.ruta").value("/api/v1/citas/" + CITA_ID + "/estado"));
+    }
+
+    @Test
+    @DisplayName("PATCH a ATENDIDA de una cita que no ha empezado responde 409 con el cuerpo de error de la casa")
+    void cambiarEstado_shouldReturn409_whenTheCitaHasNotStartedYet() throws Exception {
+        var futura = OffsetDateTime.parse("2030-05-20T09:00:00-06:00");
+        when(citaService.cambiarEstado(eq(CITA_ID), any(AuthenticatedUser.class),
+                eq(EstadoCita.ATENDIDA)))
+                .thenThrow(CitaAtendidaEnElFuturoException.porNoHaberEmpezado(futura));
+
+        perform(patch("/api/v1/citas/{id}/estado", CITA_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"estado\":\"ATENDIDA\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.codigo").value(409))
+                .andExpect(jsonPath("$.error").value("Conflict"))
+                .andExpect(jsonPath("$.mensaje").value(
+                        org.hamcrest.Matchers.containsString("todavía no ha empezado")))
+                .andExpect(jsonPath("$.mensaje").value(
+                        org.hamcrest.Matchers.containsString("2030-05-20T09:00-06:00")))
                 .andExpect(jsonPath("$.ruta").value("/api/v1/citas/" + CITA_ID + "/estado"));
     }
 
