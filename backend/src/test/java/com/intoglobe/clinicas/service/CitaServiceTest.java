@@ -7,6 +7,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
+import java.util.TimeZone;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -14,7 +15,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.env.Environment;
@@ -108,6 +108,9 @@ class CitaServiceTest {
     /** Zona de la clínica de las pruebas: la misma que declara la configuración versionada. */
     private static final String ZONA_DE_LA_CLINICA = "America/Mexico_City";
 
+    /** La misma zona, ya resuelta: es la que ancla las fechas y los bloques de estas pruebas. */
+    private static final ZoneId ZONA_DE_LA_CLINICA_ID = ZoneId.of(ZONA_DE_LA_CLINICA);
+
     /** Zona con horario de verano, para comprobar que la franja se interpreta de verdad en su zona. */
     private static final String ZONA_CON_HORARIO_DE_VERANO = "America/New_York";
 
@@ -115,13 +118,18 @@ class CitaServiceTest {
     private static final LocalTime CIERRE = LocalTime.of(13, 0);
     private static final short DURACION_DEL_BLOQUE = 45;
 
-    /** Instante futuro derivado del reloj de la máquina: una fecha fija caducaría con el tiempo. */
-    private static final OffsetDateTime FUTURA = OffsetDateTime.now().plusDays(7)
-            .withHour(10).withMinute(0).withSecond(0).withNano(0);
+    /**
+     * Instante futuro derivado del reloj —una fecha fija caducaría con el tiempo— pero anclado a la zona de
+     * la clínica, no a la de la máquina: son las 10:00 <em>de la clínica</em>, dentro del bloque
+     * 09:00–13:00. Ese anclaje es lo que fija el caso: expresado como 10:00Z, en un runner en UTC el
+     * instante sería 04:00 en la clínica y caería fuera del bloque.
+     */
+    private static final OffsetDateTime FUTURA = LocalDate.now(ZONA_DE_LA_CLINICA_ID).plusDays(7)
+            .atTime(10, 0).atZone(ZONA_DE_LA_CLINICA_ID).toOffsetDateTime();
     private static final OffsetDateTime PASADA = FUTURA.minusYears(1);
 
-    /** Día de la convención del esquema, {@code 0=Domingo … 6=Sábado}, calculado del mismo instante. */
-    private static final short DIA = (short) (FUTURA.getDayOfWeek().getValue() % 7);
+    /** Día de la convención del esquema, {@code 0=Domingo … 6=Sábado}, del día local de la clínica. */
+    private static final short DIA = (short) (FUTURA.toLocalDate().getDayOfWeek().getValue() % 7);
 
     @Mock
     private CitaRepository citaRepository;
@@ -147,21 +155,18 @@ class CitaServiceTest {
     @Mock
     private EmisorDeAuditoria emisorDeAuditoria;
 
-    @Mock
-    private Environment entorno;
-
-    @InjectMocks
     private CitaService citaService;
 
     /**
-     * Declara la zona de la clínica como la ve el servicio en producción. La zona del sistema se fija
-     * explícitamente para que las fechas de las demás pruebas no dependan del reloj de quien ejecute la
-     * suite; es {@code lenient} porque las pruebas que construyen su propio servicio no la consultan.
+     * Construye el servicio con la zona de la clínica declarada, igual que el contenedor al crear el bean.
+     * La zona se declara antes de construirlo: es lo que hace que las fechas de estas pruebas se
+     * interpreten en la zona de la clínica y no en la de la máquina. Construirlo con la propiedad todavía
+     * sin sembrar haría que el servicio cayera en {@code ZoneId.systemDefault()} y la suite pasaría o
+     * fallaría según el reloj de quien la ejecute.
      */
     @BeforeEach
     void declararLaZonaHorariaDeLaClinica() {
-        lenient().when(entorno.getProperty(CitaService.PROPIEDAD_ZONA_HORARIA))
-                .thenReturn(ZONA_DE_LA_CLINICA);
+        citaService = servicioEnLaZona(ZONA_DE_LA_CLINICA);
     }
 
     // ─────────────────────────────────────────
@@ -729,24 +734,70 @@ class CitaServiceTest {
                 .isInstanceOf(CitaFueraDeHorarioException.class);
     }
 
+    /**
+     * El mismo reloj, dos instantes que la zona de la clínica separa: 10:00 y 04:00 locales. Fija que la
+     * franja se juzga en la zona declarada por el servicio y no en la de la máquina: con el andamiaje
+     * anterior el servicio quedaba en {@code ZoneId.systemDefault()} y el caso fallaba en un runner en UTC.
+     */
     @Test
-    @DisplayName("sin la propiedad, la franja se interpreta en la zona de la clínica del despliegue")
-    void sinPropiedadLaFranjaSeInterpretaEnLaZonaDelSistema() {
-        var servicioSinPropiedad = servicioConEntorno(entorno -> { });
+    @DisplayName("la franja se juzga en la zona de la clínica: 10:00 locales dentro, 04:00 locales fuera")
+    void laFranjaSeJuzgaEnLaZonaDeLaClinicaYNoEnLaDeLaMaquina() {
         var escenario = escenario(EstadoCita.SIN_CONFIRMAR);
         alojarRecursos(escenario);
-        var enLaZonaDelSistema = LocalDate.now().plusDays(7).atTime(10, 0)
-                .atZone(ZoneId.systemDefault()).toOffsetDateTime();
-        alojarElBloque(escenario.medico(),
-                (short) (enLaZonaDelSistema.getDayOfWeek().getValue() % 7), APERTURA, CIERRE);
+        alojarElHorario(escenario);
         alojarAgendaLibre(NINGUNA_CITA);
         when(citaRepository.saveAndFlush(any(Cita.class)))
                 .thenAnswer(invocacion -> citaNuevaPersistida(invocacion.getArgument(0)));
 
-        var creada = servicioSinPropiedad.crear(ORGANIZACION_ID, actor("ADMIN"), PACIENTE_ID,
-                MEDICO_ID, CONSULTORIO_ID, enLaZonaDelSistema, MOTIVO);
+        var diezEnLaClinica = FUTURA;
+        var creada = citaService.crear(ORGANIZACION_ID, actor("ADMIN"), PACIENTE_ID, MEDICO_ID,
+                CONSULTORIO_ID, diezEnLaClinica, MOTIVO);
+        assertThat(creada.fechaHora().toInstant())
+                .as("las 10:00 de %s caen dentro del bloque 09:00–13:00", ZONA_DE_LA_CLINICA)
+                .isEqualTo(diezEnLaClinica.toInstant());
 
-        assertThat(creada.fechaHora().toInstant()).isEqualTo(enLaZonaDelSistema.toInstant());
+        var cuatroEnLaClinica = diezEnLaClinica.minusHours(6);
+        assertThatThrownBy(() -> citaService.crear(ORGANIZACION_ID, actor("ADMIN"), PACIENTE_ID,
+                MEDICO_ID, CONSULTORIO_ID, cuatroEnLaClinica, MOTIVO))
+                .as("seis horas antes son las 04:00 de %s: fuera del bloque, aunque sea la misma hora UTC "
+                        + "que un runner en UTC leería como 10:00", ZONA_DE_LA_CLINICA)
+                .isInstanceOf(CitaFueraDeHorarioException.class);
+    }
+
+    /**
+     * El caso fija la zona del despliegue en Tokio (UTC+9) mientras dura la prueba: las 10:00 de Tokio son la
+     * 01:00Z y las 19:00 del día anterior en la clínica, así que la cita solo cae dentro del bloque si el
+     * servicio tomó de verdad la zona del sistema como zona de la clínica. Sin esa fijación el caso pasaba
+     * por coincidencia con la zona de la máquina, que es justo lo que se quitó de estas pruebas.
+     */
+    @Test
+    @DisplayName("sin la propiedad, la franja se interpreta en la zona del despliegue, sea cual sea")
+    void sinPropiedadLaFranjaSeInterpretaEnLaZonaDelSistema() {
+        var zonaDelDespliegue = TimeZone.getDefault();
+        var zonaFijada = ZoneId.of("Asia/Tokyo");
+        TimeZone.setDefault(TimeZone.getTimeZone(zonaFijada));
+        try {
+            var servicioSinPropiedad = servicioConEntorno(entorno -> { });
+            var escenario = escenario(EstadoCita.SIN_CONFIRMAR);
+            alojarRecursos(escenario);
+            var enLaZonaDelSistema = LocalDate.now(zonaFijada).plusDays(7).atTime(10, 0)
+                    .atZone(zonaFijada).toOffsetDateTime();
+            alojarElBloque(escenario.medico(),
+                    (short) (enLaZonaDelSistema.toLocalDate().getDayOfWeek().getValue() % 7), APERTURA,
+                    CIERRE);
+            alojarAgendaLibre(NINGUNA_CITA);
+            when(citaRepository.saveAndFlush(any(Cita.class)))
+                    .thenAnswer(invocacion -> citaNuevaPersistida(invocacion.getArgument(0)));
+
+            var creada = servicioSinPropiedad.crear(ORGANIZACION_ID, actor("ADMIN"), PACIENTE_ID,
+                    MEDICO_ID, CONSULTORIO_ID, enLaZonaDelSistema, MOTIVO);
+
+            assertThat(creada.fechaHora().toInstant())
+                    .as("10:00 del despliegue caen dentro del bloque 09:00–13:00 de esa misma zona")
+                    .isEqualTo(enLaZonaDelSistema.toInstant());
+        } finally {
+            TimeZone.setDefault(zonaDelDespliegue);
+        }
     }
 
     @Test

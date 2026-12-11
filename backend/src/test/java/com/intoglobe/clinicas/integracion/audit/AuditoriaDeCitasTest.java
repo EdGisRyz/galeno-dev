@@ -1,8 +1,10 @@
 package com.intoglobe.clinicas.integracion.audit;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -79,13 +81,25 @@ class AuditoriaDeCitasTest {
     private static final String MOTIVO_CANCELACION = "La paciente reprogramó por viaje";
 
     private static final String ZONA_DE_LA_CLINICA = "America/Mexico_City";
+
+    /** La misma zona, ya resuelta: es la que ancla las fechas de estas pruebas. */
+    private static final ZoneId ZONA_DE_LA_CLINICA_ID = ZoneId.of(ZONA_DE_LA_CLINICA);
+
     private static final LocalTime APERTURA = LocalTime.of(9, 0);
     private static final LocalTime CIERRE = LocalTime.of(13, 0);
     private static final short DURACION_DEL_BLOQUE = 45;
 
-    private static final OffsetDateTime FUTURA = OffsetDateTime.now().plusDays(7)
-            .withHour(10).withMinute(0).withSecond(0).withNano(0);
-    private static final short DIA = (short) (FUTURA.getDayOfWeek().getValue() % 7);
+    /**
+     * Instante futuro derivado del reloj —una fecha fija caducaría con el tiempo— pero anclado a la zona de
+     * la clínica, que es la misma que se declara en el entorno simulado: son las 10:00 <em>de la clínica</em>,
+     * dentro del bloque 09:00–13:00. Expresado como 10:00Z, en un runner en UTC el instante sería 04:00 en
+     * la clínica y no caería en ningún bloque: el caso dejaba de ser significativo según la máquina.
+     */
+    private static final OffsetDateTime FUTURA = LocalDate.now(ZONA_DE_LA_CLINICA_ID).plusDays(7)
+            .atTime(10, 0).atZone(ZONA_DE_LA_CLINICA_ID).toOffsetDateTime();
+
+    /** Día de la convención del esquema, {@code 0=Domingo … 6=Sábado}, del día local de la clínica. */
+    private static final short DIA = (short) (FUTURA.toLocalDate().getDayOfWeek().getValue() % 7);
 
     @Mock
     private CitaRepository citaRepository;

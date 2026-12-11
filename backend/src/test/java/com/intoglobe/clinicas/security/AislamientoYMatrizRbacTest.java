@@ -1649,18 +1649,21 @@ class AislamientoYMatrizRbacTest {
 
     /**
      * Instante futuro dentro del bloque de {@link #CUERPO_HORARIO_NUEVO} —miércoles de 09:00 a 11:00—,
-     * calculado desde el reloj para que la prueba no caduque. Se envía con el desplazamiento de la clínica
-     * porque es la hora con la que se agenda: el servicio la interpreta en la zona configurada para buscar
-     * el bloque, y guarda el mismo instante.
+     * calculado desde el reloj para que la prueba no caduque pero siempre a partir de la zona declarada de la
+     * clínica: el mismo miércoles a la misma hora local, en cualquier máquina. Se envía con el desplazamiento
+     * de la clínica porque es la hora con la que se agenda: el servicio la interpreta en la zona configurada
+     * para buscar el bloque, y guarda el mismo instante.
      *
      * @param hora   hora local del inicio
      * @param minuto minuto local del inicio
-     * @return el inicio de la cita, con desplazamiento explícito
+     * @return el inicio de la cita, con desplazamiento explícito de la zona de la clínica
      */
     private static OffsetDateTime fechaDeCita(int hora, int minuto) {
-        return LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.WEDNESDAY))
-                .atTime(hora, minuto).atOffset(ZONA_DE_LA_CLINICA.getRules().getOffset(
-                        LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.WEDNESDAY)).atTime(hora, minuto)));
+        return LocalDate.now(ZONA_DE_LA_CLINICA)
+                .with(TemporalAdjusters.next(DayOfWeek.WEDNESDAY))
+                .atTime(hora, minuto)
+                .atZone(ZONA_DE_LA_CLINICA)
+                .toOffsetDateTime();
     }
 
     /**
