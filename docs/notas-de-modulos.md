@@ -105,7 +105,7 @@ contrato único para evitar que cada endpoint inventara su propio formato.
 Documentadas, **no** resueltas. Ninguna afecta el comportamiento real de la API: las
 respuestas que devuelve son las correctas y están cubiertas por tests.
 
-1. **El "Example Value" de Swagger es el mismo para todos los errores y muestra
+1. **El «Example Value» de Swagger es el mismo para todos los errores y muestra
    siempre un 404.** `ErrorResponse` declara `example` en sus componentes (`codigo`
    `"404"`, `error` `"Not Found"`, y un `mensaje`/`ruta` que además nombran
    `Organizacion`), y como todos los status comparten el mismo esquema, Swagger UI
@@ -305,7 +305,7 @@ organización pertenece a un sprint distinto. La tabla no tiene `activo` ni
 
 ### Decisión 1 — Relación 1-1 unidireccional y obligatoria con `organizacion`
 
-**Contexto.** El plan sección 6 pide practicar `@OneToOne` "opcional", pero V1 declara
+**Contexto.** El plan sección 6 pide practicar `@OneToOne` «opcional», pero V1 declara
 `organizacion_id UUID NOT NULL` con `UNIQUE` y `FOREIGN KEY ... ON DELETE CASCADE`.
 
 **Decisión.**
@@ -313,7 +313,7 @@ organización pertenece a un sprint distinto. La tabla no tiene `activo` ni
   `@JoinColumn(name = "organizacion_id", nullable = false, unique = true)`.
 - La relación vive **solo** en `ConfiguracionTenant`: `Organizacion` no recibe
   colección, ni getter inverso, ni ningún otro cambio.
-- La palabra "opcional" del plan se interpreta como **ausencia de navegación
+- La palabra «opcional» del plan se interpreta como **ausencia de navegación
   inversa**, no como relación nullable: la columna es NOT NULL y el mapeo la espeja.
 
 **Por qué.** Una relación unidireccional mantiene acotado el grafo de entidades, y
@@ -494,8 +494,8 @@ principal de una médica activa: su fila seguía diciendo «activo» mientras la
 una sala cerrada. El estado era alcanzable **sin tocar la reactivación**.
 
 **Decisión.** `desactivar` cuenta los médicos activos que tienen el consultorio como principal
-(`MedicoRepository#contarActivosPorConsultorioPrincipal`, acotado por organización) y, si hay al
-guno, responde **409** con `ConsultorioPrincipalConMedicoActivoException`. El mensaje nombra el
+(`MedicoRepository#contarActivosPorConsultorioPrincipal`, acotado por organización) y, si hay
+alguno, responde **409** con `ConsultorioPrincipalConMedicoActivoException`. El mensaje nombra el
 motivo y el camino: dar de baja primero al médico. Si el único médico que lo tiene como principal
 está inactivo, la baja se permite.
 
@@ -606,7 +606,7 @@ por algo que solo él conoce.
   `ConsultorioRepositoryTest`, archivo de la unidad de dominio) y no encajaba en el
   mensaje `contratos y servicio con tests unitarios`. Separarlo mantiene cada unidad con
   un propósito único y deja el invariante visible en el historial. El caso está
-  sancionado por sección 6, dentro del "mínimo 3" que exige el repositorio.
+  sancionado por sección 6, dentro del «mínimo 3» que exige el repositorio.
 - **GAL-001 sección 5.8** dicta `@RequestMapping("/api/v1/<recurso>")`. Este módulo usa **dos
   rutas base**: la colección cuelga de la organización y el ítem va plano. Se adoptó
   ADR-005 (*recursos anidados con ID*) porque el tenant es contexto real de la
@@ -615,7 +615,7 @@ por algo que solo él conoce.
   en lugar de un query param falsificable) y porque decidirlo **antes de que exista un
   consumidor** evita necesitar `/api/v2` después.
 - **GAL-001 sección 4.1** muestra el `@Query` del repositorio **sin `ORDER BY`**. Aquí sí lo
-  lleva, porque sección 3 de la tarjeta exige "ordenados por nombre" y el caso 4 de sección 6 lo
+  lleva, porque sección 3 de la tarjeta exige «ordenados por nombre» y el caso 4 de sección 6 lo
   afirma. El snippet del plan ilustra la regla (nombre en español + `@Query`
   explícito, sin name-derivation), no el texto exacto de la consulta; el módulo 00 ya
   ordena.
@@ -1558,7 +1558,7 @@ límites de cada plan —1/1, 10/6, sin tope— y el catálogo público los publ
   las dos, el teléfono solo la administrativa.
 
 Las dos son nulables porque las cuentas anteriores no tienen esos datos y no hay de dónde derivarlos,
-y porque ninguno identifica a la cuenta —ése es el correo— ni participa en una unicidad. No se
+y porque ninguno identifica a la cuenta —ese es el correo— ni participa en una unicidad. No se
 modificó ninguna migración anterior. Los `COMMENT` de las columnas describen **la regla** («nulo en
 las cuentas anteriores a la V10», «obligatorio en las altas nuevas»), no el estado pasajero del
 código: un comentario que dice «todavía no» envejece y nadie vuelve a corregirlo.

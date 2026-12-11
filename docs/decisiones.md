@@ -3,7 +3,7 @@
 **ADR** = Architecture Decision Record (Registro de Decisión de Arquitectura).
 Es una ficha corta que documenta: qué problema había, qué decidimos, qué consecuencias tiene.
 
-Objetivo: que en algún tiempo nadie pregunte "¿por qué hicimos esto así?"
+Objetivo: que en algún tiempo nadie pregunte «¿por qué hicimos esto así?»
 
 ---
 
@@ -59,7 +59,7 @@ Historial limpio: solo commits de Martha y Eduardo desde el 15-sep-2026.
 **Contexto:** Crear org llamada `intoglobe` sin autorización escrita ocuparía
 el namespace de la empresa empleadora.
 
-**Decisión:** En GitHub personal. Nombre del proyecto: "galeno-dev".
+**Decisión:** En GitHub personal. Nombre del proyecto: «galeno-dev».
 
 **Consecuencias:**
 - (+) No ocupa marca ajena sin permiso
@@ -326,7 +326,7 @@ en el servidor, lo que rompe el diseño sin sesión.
   Es la deuda que se acepta a cambio de no mantener una tabla de revocación.
 - (-) **Desvío deliberado, no supuesto vencido:** el frontend cierra a los 30 minutos y el token vive
   60. Se mantiene así porque el requisito de producto es la ventana de inactividad, no la del
-  token; la diferencia no se "arregla" alargando el cierre del cliente.
+  token; la diferencia no se «arregla» alargando el cierre del cliente.
 - (-) Si se exigiera revocación inmediata, haría falta una tabla de sesiones y una migración de
   esquema.
 
@@ -347,8 +347,8 @@ posible acceder a datos de otra clínica con solo conocer un UUID.
 - **`403`** cuando el path no coincide con el claim; **`404`** cuando se pide por identificador un
   recurso de otra organización, para no revelar que existe.
 
-> **Corrección (29-oct-2026, antes del merge):** la redacción original de este ADR decía "salvo
-> para `ADMIN`". Eso contradecía la matriz de abajo, que limita a `ADMIN` a *su* organización, y
+> **Corrección (29-oct-2026, antes del merge):** la redacción original de este ADR decía «salvo
+> para `ADMIN`». Eso contradecía la matriz de abajo, que limita a `ADMIN` a *su* organización, y
 > contradecía el criterio de salida de la feature: un token de la organización A no puede leer ni
 > mutar recursos de B, con ningún rol. No existe un rol de plataforma que justifique la excepción;
 > la única operación sin tenant en la ruta es el alta de organización, tratada aparte.
