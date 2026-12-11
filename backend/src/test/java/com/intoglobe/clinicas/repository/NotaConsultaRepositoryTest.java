@@ -48,6 +48,15 @@ class NotaConsultaRepositoryTest {
 
     private static final OffsetDateTime PRIMERA_HORA =
             OffsetDateTime.of(2027, 3, 1, 9, 0, 0, 0, ZoneOffset.UTC);
+
+    /**
+     * Ventana del expediente en las pruebas: cubre el {@code created_at}, que lo pone el reloj al insertar y
+     * no la fecha de la cita. El rango se afirma en su propia prueba con instantes fijados.
+     */
+    private static final OffsetDateTime DESDE_DE_LA_VENTANA =
+            OffsetDateTime.of(2000, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
+    private static final OffsetDateTime HASTA_DE_LA_VENTANA =
+            OffsetDateTime.of(2100, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
     private static final OffsetDateTime CIERRE =
             OffsetDateTime.of(2027, 3, 1, 18, 0, 0, 0, ZoneOffset.UTC);
     private static final short TREINTA_MINUTOS = 30;
@@ -231,7 +240,7 @@ class NotaConsultaRepositoryTest {
         entityManager.clear();
 
         var expediente = notaConsultaRepository.listarPorPaciente(escenario.paciente().getId(),
-                organizacionId);
+                organizacionId, DESDE_DE_LA_VENTANA, HASTA_DE_LA_VENTANA);
 
         assertThat(expediente)
                 .extracting(NotaConsulta::getId)
@@ -241,13 +250,44 @@ class NotaConsultaRepositoryTest {
         assertThat(expediente)
                 .extracting(NotaConsulta::getId)
                 .doesNotContain(notaDeOtraPaciente.getId());
-        assertThat(notaConsultaRepository.listarPorPaciente(otraPaciente.getId(), organizacionId))
+        assertThat(notaConsultaRepository.listarPorPaciente(otraPaciente.getId(), organizacionId,
+                DESDE_DE_LA_VENTANA, HASTA_DE_LA_VENTANA))
                 .extracting(NotaConsulta::getId)
                 .as("el expediente es de un paciente, no del médico que atendió")
                 .containsExactly(notaDeOtraPaciente.getId());
         assertThat(notaConsultaRepository.listarPorPaciente(citaAjena.getPaciente().getId(),
-                organizacionId))
+                organizacionId, DESDE_DE_LA_VENTANA, HASTA_DE_LA_VENTANA))
                 .as("el paciente de otra organización no tiene expediente en este tenant")
+                .isEmpty();
+    }
+
+    @Test
+    @DisplayName("el expediente respeta el rango semiabierto de la fecha de creación")
+    void listarPorPaciente_shouldFilterByTheSemiOpenRangeOfTheCreation() {
+        var escenario = persistirEscenario("Clínica Rango Expediente");
+        var cita = persistirCita(escenario, PRIMERA_HORA, escenario.paciente());
+        var original = persistirNota(new NotaConsulta(cita, escenario.autor(), CONTENIDO));
+        var segundaCita = persistirCita(escenario, PRIMERA_HORA.plusDays(1), escenario.paciente());
+        var notaDeLaSegundaCita =
+                persistirNota(new NotaConsulta(segundaCita, escenario.autor(), OTRA_NOTA));
+        fijarCreatedAt(original.getId(), PRIMERA_HORA);
+        fijarCreatedAt(notaDeLaSegundaCita.getId(), PRIMERA_HORA.plusHours(1));
+        UUID pacienteId = escenario.paciente().getId();
+        UUID organizacionId = escenario.organizacion().getId();
+        entityManager.clear();
+
+        assertThat(notaConsultaRepository.listarPorPaciente(pacienteId, organizacionId,
+                PRIMERA_HORA, PRIMERA_HORA.plusHours(1)))
+                .extracting(NotaConsulta::getId)
+                .as("la nota que cae justo en el extremo superior queda fuera: el rango es semiabierto")
+                .containsExactly(original.getId());
+        assertThat(notaConsultaRepository.listarPorPaciente(pacienteId, organizacionId,
+                PRIMERA_HORA.plusHours(1), PRIMERA_HORA.plusHours(2)))
+                .extracting(NotaConsulta::getId)
+                .containsExactly(notaDeLaSegundaCita.getId());
+        assertThat(notaConsultaRepository.listarPorPaciente(pacienteId, organizacionId,
+                PRIMERA_HORA.plusHours(2), PRIMERA_HORA.plusHours(3)))
+                .as("un expediente sin actividad en el rango no inventa notas")
                 .isEmpty();
     }
 
@@ -279,32 +319,6 @@ class NotaConsultaRepositoryTest {
         assertThat(notaConsultaRepository.buscarPorIdYOrganizacion(UUID.randomUUID(),
                 organizacionPropia))
                 .isEmpty();
-    }
-
-    @Test
-    void existeOriginalDeCita_shouldTellWhetherTheCitaAlreadyHasItsOriginal() {
-        var escenario = persistirEscenario("Clínica Comprobación");
-        var ajena = persistirEscenario("Clínica Ajena Comprobación");
-        var cita = persistirCita(escenario, PRIMERA_HORA, escenario.paciente());
-        var citaSinNota = persistirCita(escenario, PRIMERA_HORA.plusHours(1), escenario.paciente());
-        var original = persistirNota(new NotaConsulta(cita, escenario.autor(), CONTENIDO));
-        original.cerrar(CIERRE);
-        notaConsultaRepository.saveAndFlush(original);
-        persistirNota(new NotaConsulta(escenario.autor(), PRIMERA_CORRECCION, original));
-        UUID organizacionId = escenario.organizacion().getId();
-        UUID citaId = cita.getId();
-        UUID citaSinNotaId = citaSinNota.getId();
-        entityManager.clear();
-
-        assertThat(notaConsultaRepository.existeOriginalDeCita(citaId, organizacionId))
-                .as("la corrección no cuenta como original, pero la cita ya tiene la suya")
-                .isTrue();
-        assertThat(notaConsultaRepository.existeOriginalDeCita(citaSinNotaId, organizacionId))
-                .isFalse();
-        assertThat(notaConsultaRepository.existeOriginalDeCita(citaId,
-                ajena.organizacion().getId()))
-                .as("la comprobación también acota por organización")
-                .isFalse();
     }
 
     /**

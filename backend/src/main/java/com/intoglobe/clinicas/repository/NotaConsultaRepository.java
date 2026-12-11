@@ -1,5 +1,6 @@
 package com.intoglobe.clinicas.repository;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -14,6 +15,10 @@ import com.intoglobe.clinicas.model.NotaConsulta;
  * Acceso a datos de {@link NotaConsulta}. La organización viaja en el {@code WHERE} de todas las consultas
  * —una nota de otra clínica no se carga para descartarla— y los {@code LEFT JOIN} son explícitos porque una
  * corrección no tiene {@code cita_id}: un join implícito la descartaría.
+ *
+ * <p><strong>La unicidad de la original no se comprueba aquí:</strong> la impone la base con
+ * {@code uq_nota_consulta_cita_original}. Un pre-chequeo no añadiría ninguna garantía y solo abriría una
+ * ventana entre comprobar y escribir.</p>
  */
 public interface NotaConsultaRepository extends JpaRepository<NotaConsulta, UUID> {
 
@@ -46,7 +51,8 @@ public interface NotaConsultaRepository extends JpaRepository<NotaConsulta, UUID
 
     /**
      * Es la lectura del expediente: el join a la cita da el paciente y, en una corrección, el salto es
-     * doble.
+     * doble. El rango es semiabierto como el de la agenda, para que una nota de la medianoche no se cuente
+     * en dos días.
      */
     @Query("SELECT n FROM NotaConsulta n "
             + "LEFT JOIN n.cita c LEFT JOIN c.paciente pacienteCita LEFT JOIN c.organizacion org "
@@ -55,17 +61,9 @@ public interface NotaConsultaRepository extends JpaRepository<NotaConsulta, UUID
             + "LEFT JOIN citaOriginal.organizacion orgOriginal "
             + "WHERE (pacienteCita.id = :pacienteId OR pacienteOriginal.id = :pacienteId) "
             + "AND (org.id = :organizacionId OR orgOriginal.id = :organizacionId) "
+            + "AND n.createdAt >= :desde AND n.createdAt < :hasta "
             + "ORDER BY n.createdAt, n.id")
     List<NotaConsulta> listarPorPaciente(@Param("pacienteId") UUID pacienteId,
-            @Param("organizacionId") UUID organizacionId);
-
-    /**
-     * Es la comprobación previa del alta y no sustituye a {@code uq_nota_consulta_cita_original}: dos altas
-     * simultáneas pueden pasar las dos por aquí y la restricción sigue siendo la última palabra.
-     */
-    @Query("SELECT CASE WHEN COUNT(n) > 0 THEN TRUE ELSE FALSE END FROM NotaConsulta n "
-            + "WHERE n.cita.id = :citaId AND n.correccionDe IS NULL "
-            + "AND n.cita.organizacion.id = :organizacionId")
-    boolean existeOriginalDeCita(@Param("citaId") UUID citaId,
-            @Param("organizacionId") UUID organizacionId);
+            @Param("organizacionId") UUID organizacionId,
+            @Param("desde") OffsetDateTime desde, @Param("hasta") OffsetDateTime hasta);
 }

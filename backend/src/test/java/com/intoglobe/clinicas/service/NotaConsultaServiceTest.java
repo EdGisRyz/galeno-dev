@@ -11,15 +11,20 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 
+import com.intoglobe.clinicas.dto.request.ActualizacionDeNotaRequest;
+import com.intoglobe.clinicas.dto.request.CorreccionDeNotaRequest;
+import com.intoglobe.clinicas.dto.request.NotaConsultaRequest;
 import com.intoglobe.clinicas.exception.AgendaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.CitaNoAtendidaException;
 import com.intoglobe.clinicas.exception.NotaCerradaException;
 import com.intoglobe.clinicas.exception.NotaNoCerradaException;
+import com.intoglobe.clinicas.exception.RangoDeAgendaInvalidoException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
 import com.intoglobe.clinicas.model.CanceladaPor;
 import com.intoglobe.clinicas.model.Cita;
@@ -34,6 +39,7 @@ import com.intoglobe.clinicas.model.RolUsuario;
 import com.intoglobe.clinicas.model.Usuario;
 import com.intoglobe.clinicas.repository.CitaRepository;
 import com.intoglobe.clinicas.repository.NotaConsultaRepository;
+import com.intoglobe.clinicas.repository.PacienteRepository;
 import com.intoglobe.clinicas.repository.UsuarioRepository;
 import com.intoglobe.clinicas.security.AuthenticatedUser;
 import com.intoglobe.clinicas.security.MedicoDelActor;
@@ -50,14 +56,14 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * Pruebas unitarias de {@link NotaConsultaService}: las reglas de escritura del expediente —alta sobre una
- * cita atendida, edición solo del borrador, cierre idempotente y corrección como registro nuevo— sin
+ * Pruebas unitarias de {@link NotaConsultaService}: las reglas del expediente —alta sobre una cita atendida,
+ * edición solo del borrador, cierre idempotente, corrección como registro nuevo y lecturas acotadas— sin
  * contexto de Spring.
  *
- * <p>Los tres repositorios se simulan y las entidades con aspecto de registro persistido son espías de
- * Mockito: la identidad la asigna Hibernate y el módulo prohíbe poblar por reflexión. Lo que se fija aquí es
- * el comportamiento observable de cada regla: qué se escribe, qué se rechaza, con qué excepción y —en todo
- * rechazo— que no se guardó ni se mutó el registro.</p>
+ * <p>Los repositorios se simulan y las entidades con aspecto de registro persistido son espías de Mockito:
+ * la identidad la asigna Hibernate y el módulo prohíbe poblar por reflexión. El servicio devuelve el DTO, así
+ * que lo que se fija aquí es el comportamiento observable de cada regla en las dos caras: lo que viaja al
+ * repositorio —capturado de la entidad, que es la fila que decide la base— y lo que sale al cliente.</p>
  *
  * <p>El mapeo de status vive en el traductor de errores y el alcance por rol en la matriz de seguridad, y cada
  * uno se ejercita en su capa. El alta duplicada es la excepción: la rechaza la restricción única de la V13 y
@@ -67,6 +73,7 @@ import static org.mockito.Mockito.when;
 class NotaConsultaServiceTest {
 
     private static final UUID ORGANIZACION_ID = UUID.fromString("11111111-1111-4111-8111-111111111111");
+    private static final UUID PACIENTE_ID = UUID.fromString("22222222-2222-4222-8222-222222222222");
     private static final UUID USUARIO_ID = UUID.fromString("33333333-3333-4333-8333-333333333333");
     private static final UUID CITA_ID = UUID.fromString("44444444-4444-4444-8444-444444444444");
     private static final UUID MEDICO_ID = UUID.fromString("66666666-6666-4666-8666-666666666666");
@@ -110,6 +117,9 @@ class NotaConsultaServiceTest {
     private CitaRepository citaRepository;
 
     @Mock
+    private PacienteRepository pacienteRepository;
+
+    @Mock
     private UsuarioRepository usuarioRepository;
 
     private NotaConsultaService notaConsultaService;
@@ -117,7 +127,116 @@ class NotaConsultaServiceTest {
     @BeforeEach
     void construirElServicio() {
         notaConsultaService = new NotaConsultaService(notaConsultaRepository, citaRepository,
-                usuarioRepository, new MedicoDelActor(usuarioRepository));
+                pacienteRepository, usuarioRepository, new MedicoDelActor(usuarioRepository));
+    }
+
+    // ─────────────────────────────────────────
+    // Lecturas
+    // ─────────────────────────────────────────
+
+    @Test
+    @DisplayName("la lectura por id devuelve la nota del tenant con su cita y su paciente derivados")
+    void buscarPorId_devuelveLaNotaDelTenant() {
+        var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
+        var original = nota(NOTA_ID, escenario, CONTENIDO);
+        alojarLaNota(NOTA_ID, original);
+
+        var encontrada = notaConsultaService.buscarPorId(NOTA_ID, actor());
+
+        assertThat(encontrada.id()).isEqualTo(NOTA_ID);
+        assertThat(encontrada.citaId()).isEqualTo(CITA_ID);
+        assertThat(encontrada.pacienteId()).isEqualTo(PACIENTE_ID);
+        assertThat(encontrada.contenido()).isEqualTo(CONTENIDO);
+        assertThat(encontrada.correccionDe())
+                .as("una original no corrige a nadie")
+                .isNull();
+        verify(notaConsultaRepository).buscarPorIdYOrganizacion(NOTA_ID, ORGANIZACION_ID);
+    }
+
+    @Test
+    @DisplayName("la lectura por id de una nota de otra organización es un inexistente")
+    void buscarPorId_rechazaLaNotaDeOtraOrganizacion() {
+        when(notaConsultaRepository.buscarPorIdYOrganizacion(NOTA_ID, ORGANIZACION_ID))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> notaConsultaService.buscarPorId(NOTA_ID, actor()))
+                .as("un 403 confirmaría que esa nota existe en otra clínica")
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("las notas de la cita salen ordenadas por el repositorio, con la corrección y su vínculo")
+    void listarPorCita_devuelveLaOriginalYSuCorreccionConElVinculo() {
+        var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
+        var original = notaCerrada(NOTA_ID, escenario, CONTENIDO);
+        var correccion = correccion(CORRECCION_ID, escenario, CORRECCION, original);
+        alojarLaCita(escenario.cita());
+        when(notaConsultaRepository.listarPorCita(CITA_ID, ORGANIZACION_ID))
+                .thenReturn(List.of(original, correccion));
+
+        var notas = notaConsultaService.listarPorCita(CITA_ID, actor());
+
+        assertThat(notas)
+                .extracting(nota -> nota.id())
+                .containsExactly(NOTA_ID, CORRECCION_ID);
+        assertThat(notas.get(1).correccionDe())
+                .as("el vínculo con el original viaja en la respuesta")
+                .isEqualTo(NOTA_ID);
+        assertThat(notas.get(1).citaId())
+                .as("la corrección no lleva cita propia: la hereda de su original")
+                .isEqualTo(CITA_ID);
+    }
+
+    @Test
+    @DisplayName("las notas de una cita inexistente son un inexistente, no una lista vacía")
+    void listarPorCita_rechazaLaCitaInexistente() {
+        when(citaRepository.buscarPorIdYOrganizacion(CITA_ID, ORGANIZACION_ID))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> notaConsultaService.listarPorCita(CITA_ID, actor()))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(notaConsultaRepository, never()).listarPorCita(any(), any());
+    }
+
+    @Test
+    @DisplayName("el expediente del paciente se lee en el rango pedido")
+    void listarPorPaciente_devuelveLasNotasDelRango() {
+        var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
+        var original = notaCerrada(NOTA_ID, escenario, CONTENIDO);
+        alojarElPaciente(escenario.paciente());
+        when(notaConsultaRepository.listarPorPaciente(PACIENTE_ID, ORGANIZACION_ID, FECHA_DE_LA_CITA,
+                FECHA_DE_LA_CITA.plusDays(30))).thenReturn(List.of(original));
+
+        var expediente = notaConsultaService.listarPorPaciente(PACIENTE_ID, actor(),
+                FECHA_DE_LA_CITA, FECHA_DE_LA_CITA.plusDays(30));
+
+        assertThat(expediente).extracting(nota -> nota.id()).containsExactly(NOTA_ID);
+        assertThat(expediente.get(0).pacienteId()).isEqualTo(PACIENTE_ID);
+    }
+
+    @Test
+    @DisplayName("el expediente de un paciente inexistente es un inexistente, sin leer las notas")
+    void listarPorPaciente_rechazaElPacienteDeOtraOrganizacion() {
+        when(pacienteRepository.buscarPorIdYOrganizacion(PACIENTE_ID, ORGANIZACION_ID))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> notaConsultaService.listarPorPaciente(PACIENTE_ID, actor(),
+                FECHA_DE_LA_CITA, FECHA_DE_LA_CITA.plusDays(30)))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verifyNoInteractions(notaConsultaRepository);
+    }
+
+    @Test
+    @DisplayName("un rango del expediente que no avanza es un 400 y no lee nada")
+    void listarPorPaciente_rechazaElRangoInvertidoSinLeer() {
+        var desde = FECHA_DE_LA_CITA.plusDays(30);
+
+        assertThatThrownBy(() -> notaConsultaService.listarPorPaciente(PACIENTE_ID, actor(),
+                desde, FECHA_DE_LA_CITA))
+                .as("uno invertido no puede devolver nada y el cliente no sabría si pidió mal las fechas")
+                .isInstanceOf(RangoDeAgendaInvalidoException.class)
+                .hasMessageContaining("'desde'");
+        verifyNoInteractions(notaConsultaRepository, pacienteRepository);
     }
 
     // ─────────────────────────────────────────
@@ -133,19 +252,20 @@ class NotaConsultaServiceTest {
         alojarLaCuentaDelToken(escenario.cuentaDelToken());
         alojarElAlta();
 
-        var creada = notaConsultaService.crear(CITA_ID, actor(), CONTENIDO);
+        var creada = notaConsultaService.crear(CITA_ID, actor(), new NotaConsultaRequest(CONTENIDO));
 
-        assertThat(creada.getCita())
+        assertThat(creada.citaId())
                 .as("la nota se ancla a la cita, que es de donde se derivan paciente y organización")
-                .isSameAs(escenario.cita());
-        assertThat(creada.getAutor())
+                .isEqualTo(CITA_ID);
+        assertThat(creada.pacienteId()).isEqualTo(PACIENTE_ID);
+        assertThat(creada.autorId())
                 .as("el autor sale del token y nunca del cuerpo de la petición")
-                .isSameAs(escenario.cuentaDelToken());
-        assertThat(creada.getContenido()).isEqualTo(CONTENIDO);
-        assertThat(creada.getCerradaEn())
+                .isEqualTo(USUARIO_ID);
+        assertThat(creada.contenido()).isEqualTo(CONTENIDO);
+        assertThat(creada.cerradaEn())
                 .as("toda nota nace borrador: el cierre lo pide su propio verbo")
                 .isNull();
-        assertThat(creada.getCorreccionDe())
+        assertThat(creada.correccionDe())
                 .as("una original no corrige a nadie")
                 .isNull();
         verify(usuarioRepository).buscarPorIdYOrganizacion(USUARIO_ID, ORGANIZACION_ID);
@@ -160,7 +280,8 @@ class NotaConsultaServiceTest {
             alojarLaCita(escenario.cita());
             alojarElVinculoDelMedico();
 
-            assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(), CONTENIDO))
+            assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
+                    new NotaConsultaRequest(CONTENIDO)))
                     .as("una nota documenta una atención que ocurrió, y la cita está en %s", estado)
                     .isInstanceOf(CitaNoAtendidaException.class)
                     .hasMessageContaining(estado.name())
@@ -176,7 +297,8 @@ class NotaConsultaServiceTest {
         alojarLaCita(escenario.cita());
         alojarElVinculoDelMedico();
 
-        assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(), CONTENIDO))
+        assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
+                new NotaConsultaRequest(CONTENIDO)))
                 .as("el expediente pertenece al paciente, pero lo escribe el médico de esa cita")
                 .isInstanceOf(AgendaDeOtroMedicoException.class);
         afirmarQueNoGuardo();
@@ -188,7 +310,8 @@ class NotaConsultaServiceTest {
         when(citaRepository.buscarPorIdYOrganizacion(CITA_ID, ORGANIZACION_ID))
                 .thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(), CONTENIDO))
+        assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
+                new NotaConsultaRequest(CONTENIDO)))
                 .as("un 403 confirmaría que esa cita existe en otra clínica")
                 .isInstanceOf(ResourceNotFoundException.class);
         afirmarQueNoGuardo();
@@ -207,7 +330,8 @@ class NotaConsultaServiceTest {
                         + "uq_nota_consulta_cita_original_index_9 on public.nota_consulta(cita_id) "
                         + "values (X'44', 1)\"]"));
 
-        assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(), CONTENIDO))
+        assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
+                new NotaConsultaRequest(CONTENIDO)))
                 .as("una sola original por cita: la restricción es la última palabra y el traductor "
                         + "publica ese rechazo como conflicto, no como error interno")
                 .isInstanceOf(DataIntegrityViolationException.class)
@@ -222,31 +346,33 @@ class NotaConsultaServiceTest {
     @DisplayName("la edición escribe el contenido del borrador y no toca el resto de la nota")
     void actualizar_escribeElContenidoDelBorradorYSoloEso() {
         var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
-        var borrador = nota(escenario, CONTENIDO);
+        var borrador = nota(NOTA_ID, escenario, CONTENIDO);
         alojarLaNota(NOTA_ID, borrador);
         alojarElVinculoDelMedico();
         alojarLaEdicion();
 
-        var actualizada = notaConsultaService.actualizar(NOTA_ID, actor(), CONTENIDO_NUEVO);
+        var actualizada = notaConsultaService.actualizar(NOTA_ID, actor(),
+                new ActualizacionDeNotaRequest(CONTENIDO_NUEVO));
 
-        assertThat(actualizada.getContenido()).isEqualTo(CONTENIDO_NUEVO);
-        assertThat(actualizada.getCita()).isSameAs(escenario.cita());
-        assertThat(actualizada.getAutor())
+        assertThat(actualizada.contenido()).isEqualTo(CONTENIDO_NUEVO);
+        assertThat(actualizada.citaId()).isEqualTo(CITA_ID);
+        assertThat(actualizada.autorId())
                 .as("editar el texto no cambia quién respondió por el registro")
-                .isSameAs(escenario.otroAutor());
-        assertThat(actualizada.getCorreccionDe()).isNull();
-        assertThat(actualizada.getCerradaEn()).isNull();
+                .isEqualTo(AUTOR_ID);
+        assertThat(actualizada.correccionDe()).isNull();
+        assertThat(actualizada.cerradaEn()).isNull();
     }
 
     @Test
     @DisplayName("la edición de una nota cerrada es un conflicto, sin guardar ni reescribir el contenido")
     void actualizar_rechazaUnaNotaCerradaSinGuardar() {
         var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
-        var cerrada = notaCerrada(escenario, CONTENIDO);
+        var cerrada = notaCerrada(NOTA_ID, escenario, CONTENIDO);
         alojarLaNota(NOTA_ID, cerrada);
         alojarElVinculoDelMedico();
 
-        assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(), CONTENIDO_NUEVO))
+        assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(),
+                new ActualizacionDeNotaRequest(CONTENIDO_NUEVO)))
                 .as("lo cerrado no se reescribe y el mensaje dice cómo se enmienda")
                 .isInstanceOf(NotaCerradaException.class)
                 .hasMessageContaining("corrección");
@@ -261,32 +387,39 @@ class NotaConsultaServiceTest {
     @DisplayName("la edición de un borrador que es corrección comprueba la propiedad contra su original")
     void actualizar_sobreUnaCorreccionCompruebaLaPropiedadEnSuOriginal() {
         var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
-        var original = notaCerrada(escenario, CONTENIDO);
-        var correccion = correccion(escenario, CORRECCION, original);
+        var original = notaCerrada(NOTA_ID, escenario, CONTENIDO);
+        var correccion = correccion(CORRECCION_ID, escenario, CORRECCION, original);
         alojarLaNota(CORRECCION_ID, correccion);
         alojarElVinculoDelMedico();
         alojarLaEdicion();
 
-        var actualizada = notaConsultaService.actualizar(CORRECCION_ID, actor(), CONTENIDO_NUEVO);
+        var actualizada = notaConsultaService.actualizar(CORRECCION_ID, actor(),
+                new ActualizacionDeNotaRequest(CONTENIDO_NUEVO));
+        var guardada = capturarLaEdicion();
 
-        assertThat(actualizada.getContenido()).isEqualTo(CONTENIDO_NUEVO);
-        assertThat(actualizada.getCorreccionDe())
+        assertThat(actualizada.contenido()).isEqualTo(CONTENIDO_NUEVO);
+        assertThat(actualizada.correccionDe())
                 .as("la corrección sigue apuntando a su original")
-                .isSameAs(original);
-        assertThat(actualizada.getCita())
-                .as("la corrección no lleva cita propia")
+                .isEqualTo(NOTA_ID);
+        assertThat(actualizada.citaId())
+                .as("la cita de la corrección se lee de su original")
+                .isEqualTo(CITA_ID);
+        assertThat(guardada.getCita())
+                .as("la fila de la corrección no lleva cita propia")
                 .isNull();
+        assertThat(guardada.getCorreccionDe()).isSameAs(original);
     }
 
     @Test
     @DisplayName("la edición de un borrador de otro médico es un rechazo de propiedad, sin guardar")
     void actualizar_rechazaLaNotaDeOtroMedicoSinGuardar() {
         var escenario = escenario(EstadoCita.ATENDIDA, OTRO_MEDICO_ID);
-        var borrador = nota(escenario, CONTENIDO);
+        var borrador = nota(NOTA_ID, escenario, CONTENIDO);
         alojarLaNota(NOTA_ID, borrador);
         alojarElVinculoDelMedico();
 
-        assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(), CONTENIDO_NUEVO))
+        assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(),
+                new ActualizacionDeNotaRequest(CONTENIDO_NUEVO)))
                 .as("la propiedad se comprueba contra la cita de la nota")
                 .isInstanceOf(AgendaDeOtroMedicoException.class);
         assertThat(borrador.getContenido()).isEqualTo(CONTENIDO);
@@ -301,15 +434,15 @@ class NotaConsultaServiceTest {
     @DisplayName("el cierre marca la fecha del servidor sin tocar el contenido")
     void cerrar_marcaLaFechaSinTocarElContenido() {
         var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
-        var borrador = nota(escenario, CONTENIDO);
+        var borrador = nota(NOTA_ID, escenario, CONTENIDO);
         alojarLaNota(NOTA_ID, borrador);
         alojarElVinculoDelMedico();
         alojarLaEdicion();
 
         var cerrada = notaConsultaService.cerrar(NOTA_ID, actor());
 
-        assertThat(cerrada.getCerradaEn()).isNotNull();
-        assertThat(cerrada.getContenido())
+        assertThat(cerrada.cerradaEn()).isNotNull();
+        assertThat(cerrada.contenido())
                 .as("cerrar no es editar: el contenido queda como se escribió")
                 .isEqualTo(CONTENIDO);
         verify(notaConsultaRepository).save(any(NotaConsulta.class));
@@ -319,37 +452,37 @@ class NotaConsultaServiceTest {
     @DisplayName("el cierre es idempotente: la segunda vez conserva la marca de la primera")
     void cerrar_dosVecesConservaLaPrimeraMarca() {
         var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
-        var borrador = nota(escenario, CONTENIDO);
+        var borrador = nota(NOTA_ID, escenario, CONTENIDO);
         alojarLaNota(NOTA_ID, borrador);
         alojarElVinculoDelMedico();
         alojarLaEdicion();
 
         var primeraVez = notaConsultaService.cerrar(NOTA_ID, actor());
-        var marcaOriginal = primeraVez.getCerradaEn();
+        var marcaOriginal = primeraVez.cerradaEn();
         var segundaVez = notaConsultaService.cerrar(NOTA_ID, actor());
 
-        assertThat(segundaVez).isSameAs(primeraVez);
-        assertThat(segundaVez.getCerradaEn())
+        assertThat(segundaVez).isEqualTo(primeraVez);
+        assertThat(segundaVez.cerradaEn())
                 .as("la fecha de cierre cuenta la retención: repetir el verbo no la mueve")
                 .isEqualTo(marcaOriginal);
-        assertThat(segundaVez.getContenido()).isEqualTo(CONTENIDO);
+        assertThat(segundaVez.contenido()).isEqualTo(CONTENIDO);
     }
 
     @Test
     @DisplayName("el cierre de una nota ya cerrada no mueve la marca que tenía")
     void cerrar_sobreUnaNotaYaCerradaNoMueveLaMarca() {
         var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
-        var cerrada = notaCerrada(escenario, CONTENIDO);
+        var cerrada = notaCerrada(NOTA_ID, escenario, CONTENIDO);
         alojarLaNota(NOTA_ID, cerrada);
         alojarElVinculoDelMedico();
         alojarLaEdicion();
 
         var devuelta = notaConsultaService.cerrar(NOTA_ID, actor());
 
-        assertThat(devuelta.getCerradaEn())
+        assertThat(devuelta.cerradaEn())
                 .as("la marca existente se conserva: reescribirla correría el plazo de retención")
                 .isEqualTo(CIERRE);
-        assertThat(devuelta.getContenido()).isEqualTo(CONTENIDO);
+        assertThat(devuelta.contenido()).isEqualTo(CONTENIDO);
     }
 
     // ─────────────────────────────────────────
@@ -359,34 +492,43 @@ class NotaConsultaServiceTest {
     @DisplayName("la corrección de una cerrada crea la fila nueva firmada por el médico, sin tocar el original")
     void corregir_creaLaFilaNuevaFirmadaPorElMedicoDeLaCitaSinTocarElOriginal() {
         var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
-        var original = notaCerrada(escenario, CONTENIDO);
+        var original = notaCerrada(NOTA_ID, escenario, CONTENIDO);
         alojarLaNota(NOTA_ID, original);
         alojarElVinculoDelMedico();
         alojarLaCuentaDelToken(escenario.cuentaDelToken());
         alojarElAlta();
 
-        var nueva = notaConsultaService.corregir(NOTA_ID, actor(), CORRECCION);
+        var nueva = notaConsultaService.corregir(NOTA_ID, actor(),
+                new CorreccionDeNotaRequest(CORRECCION));
+        var guardada = capturarElAlta();
 
-        assertThat(nueva.getCita())
+        assertThat(guardada.getCita())
                 .as("la corrección no repite la cita: la base no acepta una corrección con cita_id")
                 .isNull();
-        assertThat(nueva.getCorreccionDe())
+        assertThat(guardada.getCorreccionDe())
                 .as("la fila nueva apunta al registro que corrige")
                 .isSameAs(original);
-        assertThat(nueva.getAutor())
+        assertThat(guardada.getAutor())
                 .as("firma quien atiende hoy la cita, aunque no sea el autor del original")
                 .isSameAs(escenario.cuentaDelToken());
         assertThat(escenario.cuentaDelToken().getId())
                 .as("el autor del original es otra cuenta: no se exige autoría")
                 .isNotEqualTo(AUTOR_ID);
-        assertThat(nueva.getContenido()).isEqualTo(CORRECCION);
-        assertThat(nueva.getCerradaEn())
+        assertThat(guardada.getContenido()).isEqualTo(CORRECCION);
+        assertThat(guardada.getCerradaEn())
                 .as("la corrección nace borrador y se cierra por su propio verbo")
                 .isNull();
         assertThat(original.getContenido())
                 .as("el original nunca se reescribe: la historia es la fila nueva")
                 .isEqualTo(CONTENIDO);
         assertThat(original.getCerradaEn().toInstant()).isEqualTo(CIERRE.toInstant());
+        assertThat(nueva.correccionDe())
+                .as("el vínculo con el original viaja en la respuesta")
+                .isEqualTo(NOTA_ID);
+        assertThat(nueva.citaId())
+                .as("la cita de la corrección se lee de su original")
+                .isEqualTo(CITA_ID);
+        assertThat(nueva.autorId()).isEqualTo(USUARIO_ID);
         verify(notaConsultaRepository, never()).save(any(NotaConsulta.class));
         verify(notaConsultaRepository).saveAndFlush(any(NotaConsulta.class));
     }
@@ -395,11 +537,12 @@ class NotaConsultaServiceTest {
     @DisplayName("la corrección de un borrador es un conflicto, sin guardar")
     void corregir_rechazaUnBorradorSinGuardar() {
         var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
-        var borrador = nota(escenario, CONTENIDO);
+        var borrador = nota(NOTA_ID, escenario, CONTENIDO);
         alojarLaNota(NOTA_ID, borrador);
         alojarElVinculoDelMedico();
 
-        assertThatThrownBy(() -> notaConsultaService.corregir(NOTA_ID, actor(), CORRECCION))
+        assertThatThrownBy(() -> notaConsultaService.corregir(NOTA_ID, actor(),
+                new CorreccionDeNotaRequest(CORRECCION)))
                 .as("lo que se corrige es el original cerrado; el borrador se edita directamente")
                 .isInstanceOf(NotaNoCerradaException.class)
                 .hasMessageContaining("borrador");
@@ -410,12 +553,13 @@ class NotaConsultaServiceTest {
     @DisplayName("una corrección no corrige a otra corrección: siempre se corrige la original")
     void corregir_rechazaCorregirUnaCorreccionSinGuardar() {
         var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
-        var original = notaCerrada(escenario, CONTENIDO);
-        var correccionCerrada = correccionCerrada(escenario, CORRECCION, original);
+        var original = notaCerrada(NOTA_ID, escenario, CONTENIDO);
+        var correccionCerrada = correccionCerrada(CORRECCION_ID, escenario, CORRECCION, original);
         alojarLaNota(CORRECCION_ID, correccionCerrada);
         alojarElVinculoDelMedico();
 
-        assertThatThrownBy(() -> notaConsultaService.corregir(CORRECCION_ID, actor(), CORRECCION))
+        assertThatThrownBy(() -> notaConsultaService.corregir(CORRECCION_ID, actor(),
+                new CorreccionDeNotaRequest(CORRECCION)))
                 .as("corregir la corrección dejaría el expediente con dos cadenas paralelas")
                 .isInstanceOf(NotaNoCerradaException.class)
                 .hasMessageContaining("original");
@@ -427,11 +571,12 @@ class NotaConsultaServiceTest {
     @DisplayName("la corrección de la cita de otro médico es un rechazo de propiedad, sin guardar")
     void corregir_rechazaLaNotaDeOtroMedicoSinGuardar() {
         var escenario = escenario(EstadoCita.ATENDIDA, OTRO_MEDICO_ID);
-        var original = notaCerrada(escenario, CONTENIDO);
+        var original = notaCerrada(NOTA_ID, escenario, CONTENIDO);
         alojarLaNota(NOTA_ID, original);
         alojarElVinculoDelMedico();
 
-        assertThatThrownBy(() -> notaConsultaService.corregir(NOTA_ID, actor(), CORRECCION))
+        assertThatThrownBy(() -> notaConsultaService.corregir(NOTA_ID, actor(),
+                new CorreccionDeNotaRequest(CORRECCION)))
                 .as("en una corrección la cita se lee a través de la original")
                 .isInstanceOf(AgendaDeOtroMedicoException.class);
         afirmarQueNoGuardo();
@@ -443,7 +588,8 @@ class NotaConsultaServiceTest {
         when(notaConsultaRepository.buscarPorIdYOrganizacion(NOTA_ID, ORGANIZACION_ID))
                 .thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> notaConsultaService.corregir(NOTA_ID, actor(), CORRECCION))
+        assertThatThrownBy(() -> notaConsultaService.corregir(NOTA_ID, actor(),
+                new CorreccionDeNotaRequest(CORRECCION)))
                 .isInstanceOf(ResourceNotFoundException.class);
         afirmarQueNoGuardo();
     }
@@ -456,38 +602,42 @@ class NotaConsultaServiceTest {
     @DisplayName("quien no atiende no escribe el expediente: ni administración, ni recepción, ni paciente")
     void losRolesQueNoAtiendenNoEscribenElExpediente() {
         for (String rol : ROLES_SIN_ESCRITURA) {
-            assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(rol), CONTENIDO))
+            assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(rol),
+                    new NotaConsultaRequest(CONTENIDO)))
                     .as("el expediente es dato clínico y %s no lo crea", rol)
                     .isInstanceOf(AccessDeniedException.class);
-            assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(rol), CONTENIDO))
+            assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(rol),
+                    new ActualizacionDeNotaRequest(CONTENIDO)))
                     .as("%s no edita la nota de una consulta", rol)
                     .isInstanceOf(AccessDeniedException.class);
             assertThatThrownBy(() -> notaConsultaService.cerrar(NOTA_ID, actor(rol)))
                     .as("%s no cierra la nota de una consulta", rol)
                     .isInstanceOf(AccessDeniedException.class);
-            assertThatThrownBy(() -> notaConsultaService.corregir(NOTA_ID, actor(rol), CORRECCION))
+            assertThatThrownBy(() -> notaConsultaService.corregir(NOTA_ID, actor(rol),
+                    new CorreccionDeNotaRequest(CORRECCION)))
                     .as("%s no firma correcciones", rol)
                     .isInstanceOf(AccessDeniedException.class);
         }
-        verifyNoInteractions(notaConsultaRepository, citaRepository);
+        verifyNoInteractions(notaConsultaRepository, citaRepository, pacienteRepository);
     }
 
     @Test
     @DisplayName("un rechazo no escribe ni deja a medio escribir el registro")
     void unRechazoNoEscribeNiMutaElRegistro() {
         var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
-        var cerrada = notaCerrada(escenario, CONTENIDO);
-        var borrador = nota(escenario, CORRECCION);
+        var cerrada = notaCerrada(NOTA_ID, escenario, CONTENIDO);
+        var borrador = nota(CORRECCION_ID, escenario, CORRECCION);
         alojarElVinculoDelMedico();
         when(notaConsultaRepository.buscarPorIdYOrganizacion(NOTA_ID, ORGANIZACION_ID))
                 .thenReturn(Optional.of(cerrada));
         when(notaConsultaRepository.buscarPorIdYOrganizacion(CORRECCION_ID, ORGANIZACION_ID))
                 .thenReturn(Optional.of(borrador));
 
-        assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(), CONTENIDO_NUEVO))
+        assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(),
+                new ActualizacionDeNotaRequest(CONTENIDO_NUEVO)))
                 .isInstanceOf(NotaCerradaException.class);
         assertThatThrownBy(() -> notaConsultaService.corregir(CORRECCION_ID, actor(),
-                CONTENIDO_NUEVO))
+                new CorreccionDeNotaRequest(CONTENIDO_NUEVO)))
                 .isInstanceOf(NotaNoCerradaException.class);
 
         assertThat(cerrada.getContenido()).isEqualTo(CONTENIDO);
@@ -501,23 +651,27 @@ class NotaConsultaServiceTest {
     // Auxiliares
     // ─────────────────────────────────────────
 
-    /** Cita y cuentas de una prueba: la cita deriva la organización y el paciente que la nota no repite. */
-    private record Escenario(Cita cita, Usuario cuentaDelToken, Usuario otroAutor) {
+    /** Cita, paciente y cuentas de una prueba: la cita deriva el paciente que la nota no repite. */
+    private record Escenario(Cita cita, Paciente paciente, Usuario cuentaDelToken, Usuario otroAutor) {
     }
 
     /**
-     * Monta la cita en el estado pedido con el médico indicado. El médico se simula porque el servicio lee su
-     * identificador para decidir la propiedad; la cita y las demás entidades no exponen identidad aquí.
+     * Monta la cita en el estado pedido con el médico indicado. La cita, el paciente y las cuentas son espías
+     * con su identificador fijado: el servicio devuelve DTO y la respuesta lee esos identificadores de las
+     * asociaciones sin inicializarlas, igual que en producción.
      */
     private static Escenario escenario(EstadoCita estado, UUID medicoId) {
         var organizacion = new Organizacion("Clínica de pruebas", PlanTipo.SOLO, null);
-        var paciente = new Paciente(organizacion, "Paciente de pruebas", null, null, null, null, null);
+        var paciente = spy(new Paciente(organizacion, "Paciente de pruebas", null, null, null, null,
+                null));
+        lenient().doReturn(PACIENTE_ID).when(paciente).getId();
         var consultorio = new Consultorio(organizacion, "Consultorio de pruebas", null, null);
         var medico = spy(new Medico(organizacion, consultorio, "Dra. de pruebas", null, null, null,
                 new BigDecimal("600.00")));
         lenient().doReturn(medicoId).when(medico).getId();
-        var cita = new Cita(organizacion, paciente, medico, consultorio, FECHA_DE_LA_CITA,
-                DURACION_MIN, MOTIVO);
+        var cita = spy(new Cita(organizacion, paciente, medico, consultorio, FECHA_DE_LA_CITA,
+                DURACION_MIN, MOTIVO));
+        lenient().doReturn(CITA_ID).when(cita).getId();
         switch (estado) {
             case SIN_CONFIRMAR -> {
                 // La columna ya nace en este estado: no hay operación que aplicar.
@@ -529,7 +683,7 @@ class NotaConsultaServiceTest {
                     CanceladaPor.ADMIN);
             case REAGENDADA -> cita.marcarReagendada();
         }
-        return new Escenario(cita,
+        return new Escenario(cita, paciente,
                 usuario(organizacion, medico, USUARIO_ID, "medica@prueba.test"),
                 usuario(organizacion, medico, AUTOR_ID, "autora@prueba.test"));
     }
@@ -542,25 +696,29 @@ class NotaConsultaServiceTest {
     }
 
     /** La original la firma otra cuenta médica: la corrección no exige ser el autor. */
-    private static NotaConsulta nota(Escenario escenario, String contenido) {
-        return new NotaConsulta(escenario.cita(), escenario.otroAutor(), contenido);
+    private static NotaConsulta nota(UUID id, Escenario escenario, String contenido) {
+        var nota = spy(new NotaConsulta(escenario.cita(), escenario.otroAutor(), contenido));
+        lenient().doReturn(id).when(nota).getId();
+        return nota;
     }
 
-    private static NotaConsulta notaCerrada(Escenario escenario, String contenido) {
-        var nota = nota(escenario, contenido);
+    private static NotaConsulta notaCerrada(UUID id, Escenario escenario, String contenido) {
+        var nota = nota(id, escenario, contenido);
         nota.cerrar(CIERRE);
         return nota;
     }
 
     /** La corrección nace con la cita nula y llega a ella por su original. */
-    private static NotaConsulta correccion(Escenario escenario, String contenido,
+    private static NotaConsulta correccion(UUID id, Escenario escenario, String contenido,
             NotaConsulta original) {
-        return new NotaConsulta(escenario.cuentaDelToken(), contenido, original);
+        var correccion = spy(new NotaConsulta(escenario.cuentaDelToken(), contenido, original));
+        lenient().doReturn(id).when(correccion).getId();
+        return correccion;
     }
 
-    private static NotaConsulta correccionCerrada(Escenario escenario, String contenido,
+    private static NotaConsulta correccionCerrada(UUID id, Escenario escenario, String contenido,
             NotaConsulta original) {
-        var correccion = correccion(escenario, contenido, original);
+        var correccion = correccion(id, escenario, contenido, original);
         correccion.cerrar(CIERRE.plusHours(1));
         return correccion;
     }
@@ -576,6 +734,11 @@ class NotaConsultaServiceTest {
     private void alojarLaCita(Cita cita) {
         when(citaRepository.buscarPorIdYOrganizacion(CITA_ID, ORGANIZACION_ID))
                 .thenReturn(Optional.of(cita));
+    }
+
+    private void alojarElPaciente(Paciente paciente) {
+        when(pacienteRepository.buscarPorIdYOrganizacion(PACIENTE_ID, ORGANIZACION_ID))
+                .thenReturn(Optional.of(paciente));
     }
 
     private void alojarLaNota(UUID id, NotaConsulta nota) {
@@ -603,6 +766,19 @@ class NotaConsultaServiceTest {
     private void alojarLaEdicion() {
         when(notaConsultaRepository.save(any(NotaConsulta.class)))
                 .thenAnswer(invocacion -> invocacion.getArgument(0));
+    }
+
+    /** La fila que se iba a insertar: es lo que decide la base, y el DTO no la sustituye. */
+    private NotaConsulta capturarElAlta() {
+        var captor = ArgumentCaptor.forClass(NotaConsulta.class);
+        verify(notaConsultaRepository).saveAndFlush(captor.capture());
+        return captor.getValue();
+    }
+
+    private NotaConsulta capturarLaEdicion() {
+        var captor = ArgumentCaptor.forClass(NotaConsulta.class);
+        verify(notaConsultaRepository).save(captor.capture());
+        return captor.getValue();
     }
 
     /** Ninguna operación rechazada puede escribir, y el alta y la corrección no comparten verbo de guardado. */
