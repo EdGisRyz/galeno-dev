@@ -550,7 +550,7 @@ lugar donde se declaran, y respetar dos reglas:
 **Contexto:** `configuracion_tenant` guarda cuatro credenciales de integración por organización
 (`notif_api_key`, `storage_api_key`, `payment_api_key`, `audit_api_key`) como `TEXT` en claro. La
 regla de la casa es explícita: **nunca** almacenar una API key en claro (INTEGRACION-STAGING-vitalix
-§5). Hoy ningún código escribe esas columnas —los getters existen para el sprint que las consuma y
+sección 5). Hoy ningún código escribe esas columnas —los getters existen para el sprint que las consuma y
 no hay setters ni endpoint—, así que este es el momento de cerrar el hueco: antes de que exista el
 primer dato real y de que haya algo que migrar.
 
@@ -769,7 +769,7 @@ seguridad se resuelvan por omisión del lado seguro (R-SEG-09).
   que eso no ocurra en un flujo real; subirlos es una decisión de operación, no de código.
 - (-) Quien reparte sus intentos entre muchas IP (botnet, proxy residencial) ya no obtiene altas
   ilimitadas, pero sigue pudiendo consumir la cuota global del día y dejarla en cero. Ese hueco —encarecer
-  cada intento individual— lo cubre un captcha (§2.2 del documento de limitación), no este ADR.
+  cada intento individual— lo cubre un captcha (sección 2.2 del documento de limitación), no este ADR.
 - (-) `X-Forwarded-For` mal valorado sigue siendo el riesgo real: si alguien pone
   `app.seguridad.confiar-en-proxy=true` sin un proxy delante, el límite se salta con una cabecera. Está
   dicho en las propiedades, en el ADR y en el documento de limitación, y el valor por omisión es el
