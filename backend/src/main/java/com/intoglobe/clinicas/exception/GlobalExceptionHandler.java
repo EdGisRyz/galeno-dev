@@ -75,6 +75,14 @@ public class GlobalExceptionHandler {
             "paciente_organizacion_id_curp_key";
 
     /**
+     * Restricción de unicidad de la nota original por cita
+     * ({@code uq_nota_consulta_cita_original}, migración V13). La original ocupa el único hueco de su cita
+     * y las correcciones, con {@code cita_id} nulo, no compiten por él.
+     */
+    private static final String RESTRICCION_NOTA_ORIGINAL_UNICA_POR_CITA =
+            "uq_nota_consulta_cita_original";
+
+    /**
      * Responde 404 cuando la organización solicitada no existe.
      *
      * @param excepcion excepción de negocio con el mensaje seguro
@@ -332,7 +340,9 @@ public class GlobalExceptionHandler {
      * correo de una cuenta ({@code usuario_organizacion_id_email_key}) y la CURP de un paciente
      * ({@code paciente_organizacion_id_curp_key}). El servicio comprueba las dos antes de escribir,
      * pero dos peticiones simultáneas pueden pasar la comprobación, y entonces la última palabra la
-     * tiene el esquema: el cliente debe recibir el mismo 409, no un 500.
+     * tiene el esquema: el cliente debe recibir el mismo 409, no un 500. Cubre además la nota original
+     * única por cita ({@code uq_nota_consulta_cita_original}): ahí la restricción no ataja una carrera, es la
+     * única forma de saberlo, porque el alta no comprueba antes de insertar.
      *
      * <p><strong>Es la única rama que atiende {@code DataIntegrityViolationException}, y no cambia nada
      * fuera de estos dos módulos:</strong> si la restricción violada es cualquier otra —una clave
@@ -362,6 +372,12 @@ public class GlobalExceptionHandler {
                             + "de la organización, aunque el mismo paciente pueda estar registrado en "
                             + "otras organizaciones. Si el paciente con esa CURP fue dado de baja, hay que "
                             + "reactivarlo en lugar de registrarlo de nuevo",
+                    peticion);
+        }
+        if (violaAlgunaUnicidad(excepcion, RESTRICCION_NOTA_ORIGINAL_UNICA_POR_CITA)) {
+            return construir(HttpStatus.CONFLICT,
+                    "Esta cita ya tiene su nota de consulta. Cada cita tiene una sola nota original, "
+                            + "y lo que se enmienda se agrega como una corrección de esa nota",
                     peticion);
         }
         // Cualquier otra violación de integridad conserva su comportamiento: no se traduce aquí.
@@ -663,6 +679,48 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(TransicionDeEstadoNoPermitidaException.class)
     public ResponseEntity<ErrorResponse> manejarTransicionDeEstadoNoPermitida(
             TransicionDeEstadoNoPermitidaException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 409 cuando se edita una nota ya cerrada: la petición está bien y lo que cambió es el estado del
+     * registro. El mensaje no se limita a negar la edición: dice que la enmienda es otra fila.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 409 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(NotaCerradaException.class)
+    public ResponseEntity<ErrorResponse> manejarNotaCerrada(
+            NotaCerradaException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 409 cuando la nota destino de una corrección no es un original cerrado: el borrador se edita
+     * directamente y una corrección se agrega siempre a su original.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 409 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(NotaNoCerradaException.class)
+    public ResponseEntity<ErrorResponse> manejarNotaNoCerrada(
+            NotaNoCerradaException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
+    }
+
+    /**
+     * Responde 409 cuando se escribe una nota sobre una cita que no está atendida: una nota documenta una
+     * atención que ocurrió, así que el estado de la cita es una regla propia del alta.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 409 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(CitaNoAtendidaException.class)
+    public ResponseEntity<ErrorResponse> manejarCitaNoAtendida(
+            CitaNoAtendidaException excepcion, HttpServletRequest peticion) {
         return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
     }
 

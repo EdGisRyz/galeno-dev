@@ -1,0 +1,185 @@
+package com.intoglobe.clinicas.service;
+
+import java.time.OffsetDateTime;
+import java.util.UUID;
+
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.intoglobe.clinicas.exception.AgendaDeOtroMedicoException;
+import com.intoglobe.clinicas.exception.CitaNoAtendidaException;
+import com.intoglobe.clinicas.exception.NotaCerradaException;
+import com.intoglobe.clinicas.exception.NotaNoCerradaException;
+import com.intoglobe.clinicas.exception.ResourceNotFoundException;
+import com.intoglobe.clinicas.model.Cita;
+import com.intoglobe.clinicas.model.EstadoCita;
+import com.intoglobe.clinicas.model.NotaConsulta;
+import com.intoglobe.clinicas.model.Usuario;
+import com.intoglobe.clinicas.repository.CitaRepository;
+import com.intoglobe.clinicas.repository.NotaConsultaRepository;
+import com.intoglobe.clinicas.repository.UsuarioRepository;
+import com.intoglobe.clinicas.security.AuthenticatedUser;
+import com.intoglobe.clinicas.security.MedicoDelActor;
+
+/**
+ * Escritura del expediente: alta de la nota de una cita, edición del borrador, cierre y corrección.
+ *
+ * <p><strong>El orden de las comprobaciones es contractual</strong>: el rol del token —403 sin leer la
+ * base—, la pertenencia del recurso a la organización del actor —404, nunca 403, para no confirmar que
+ * existe en otra clínica—, la propiedad de la cita —403, y por eso un recurso ajeno responde 404 antes que
+ * 403— y las reglas de la nota. El estado de la cita se comprueba al final porque un rol sin permiso no
+ * necesita saber en qué estado está un recurso que no puede documentar.</p>
+ *
+ * <p><strong>El registro clínico no se reescribe.</strong> El borrador se edita; al cerrarlo la nota pasa a
+ * ser historia y la enmienda es una fila nueva que apunta a la original por {@code correccion_de}. La
+ * corrección la firma el médico de la cita aunque no sea el autor del original: el expediente pertenece al
+ * paciente y no al profesional, y quien firma queda en la fila nueva y en la auditoría, nunca reescribiendo
+ * la anterior.</p>
+ *
+ * <p><strong>La propiedad se lee de la cita.</strong> La nota no guarda organización, paciente ni médico: los
+ * hereda de su cita y, en una corrección —que nace sin {@code cita_id}—, de la cita de su original. El
+ * médico del actor lo resuelve {@link MedicoDelActor}, que es la única fuente de precedencia entre el claim
+ * del token y el vínculo de la cuenta.</p>
+ */
+@Service
+public class NotaConsultaService {
+
+    /** Único rol que escribe contenido clínico: administración y recepción operan la agenda, no el expediente. */
+    private static final String ROL_MEDICO = "MEDICO";
+
+    /** El rechazo por rol publica el 403 genérico de la plataforma; el motivo queda para el registro. */
+    private static final String MENSAJE_SOLO_EL_MEDICO_ESCRIBE =
+            "Solo el médico de la cita escribe el contenido clínico del expediente";
+
+    private final NotaConsultaRepository notaConsultaRepository;
+    private final CitaRepository citaRepository;
+    private final UsuarioRepository usuarioRepository;
+    private final MedicoDelActor medicoDelActor;
+
+    public NotaConsultaService(NotaConsultaRepository notaConsultaRepository,
+            CitaRepository citaRepository, UsuarioRepository usuarioRepository,
+            MedicoDelActor medicoDelActor) {
+        this.notaConsultaRepository = notaConsultaRepository;
+        this.citaRepository = citaRepository;
+        this.usuarioRepository = usuarioRepository;
+        this.medicoDelActor = medicoDelActor;
+    }
+
+    /**
+     * El alta documenta una atención que ocurrió: exige la cita atendida y al médico de esa cita, y el autor
+     * sale del token. Una sola original por cita la garantiza la restricción única de la tabla, que es la
+     * última palabra y el traductor publica como conflicto.
+     */
+    @Transactional
+    public NotaConsulta crear(UUID citaId, AuthenticatedUser actor, String contenido) {
+        exigirQueElRolEscriba(actor);
+        var cita = citaDelTenant(citaId, actor.tenantId());
+        exigirPropiedadDeLaCita(actor, cita);
+        exigirCitaAtendida(cita);
+        return notaConsultaRepository.saveAndFlush(
+                new NotaConsulta(cita, cuentaDelActor(actor), contenido));
+    }
+
+    /**
+     * El borrador se edita y la cerrada no: lo escrito al cerrar es registro clínico y su enmienda es otra
+     * fila. La edición no toca cita, autor, corrección ni cierre.
+     */
+    @Transactional
+    public NotaConsulta actualizar(UUID id, AuthenticatedUser actor, String contenido) {
+        exigirQueElRolEscriba(actor);
+        var nota = notaDelTenant(id, actor.tenantId());
+        exigirPropiedadDeLaNota(actor, nota);
+        if (nota.getCerradaEn() != null) {
+            throw NotaCerradaException.alEditar();
+        }
+        nota.editar(contenido);
+        return notaConsultaRepository.save(nota);
+    }
+
+    /**
+     * Cerrar dos veces devuelve el mismo estado: la marca se escribe una sola vez porque sobre esa fecha se
+     * cuenta la retención del expediente y moverla correría el plazo.
+     */
+    @Transactional
+    public NotaConsulta cerrar(UUID id, AuthenticatedUser actor) {
+        exigirQueElRolEscriba(actor);
+        var nota = notaDelTenant(id, actor.tenantId());
+        exigirPropiedadDeLaNota(actor, nota);
+        nota.cerrar(OffsetDateTime.now());
+        return notaConsultaRepository.save(nota);
+    }
+
+    /**
+     * La corrección es un registro nuevo: no reescribe el original, nace en borrador con su propio cierre y
+     * lo firma el médico de la cita aunque no sea el autor. Su cita se lee de la original, porque la fila
+     * nueva no lleva {@code cita_id}.
+     */
+    @Transactional
+    public NotaConsulta corregir(UUID id, AuthenticatedUser actor, String contenido) {
+        exigirQueElRolEscriba(actor);
+        var original = notaDelTenant(id, actor.tenantId());
+        exigirPropiedadDeLaNota(actor, original);
+        exigirQueSeCorrijaUnOriginalCerrado(original);
+        return notaConsultaRepository.saveAndFlush(
+                new NotaConsulta(cuentaDelActor(actor), contenido, original));
+    }
+
+    /** El expediente es dato clínico: la matriz de seguridad repite la celda y esta guarda es la que sobrevive. */
+    private static void exigirQueElRolEscriba(AuthenticatedUser actor) {
+        if (!ROL_MEDICO.equals(actor.role())) {
+            throw new AccessDeniedException(MENSAJE_SOLO_EL_MEDICO_ESCRIBE);
+        }
+    }
+
+    /** En una corrección no hay cita propia: la propiedad se comprueba contra la cita de su original. */
+    private void exigirPropiedadDeLaNota(AuthenticatedUser actor, NotaConsulta nota) {
+        exigirPropiedadDeLaCita(actor, citaDeLaNota(nota));
+    }
+
+    /** La nota del expediente de otro médico de la misma organización es un 403, no un 404. */
+    private void exigirPropiedadDeLaCita(AuthenticatedUser actor, Cita cita) {
+        if (!medicoDelActor.de(actor).equals(cita.getMedico().getId())) {
+            throw AgendaDeOtroMedicoException.porAgendaAjena();
+        }
+    }
+
+    /** El estado de la cita es una regla propia del alta y no un efecto de otra: cualquier otro estado la niega. */
+    private static void exigirCitaAtendida(Cita cita) {
+        if (cita.getEstado() != EstadoCita.ATENDIDA) {
+            throw CitaNoAtendidaException.porEstado(cita.getEstado());
+        }
+    }
+
+    /** Lo que se corrige es la original cerrada: el borrador se edita y la corrección se agrega al original. */
+    private static void exigirQueSeCorrijaUnOriginalCerrado(NotaConsulta nota) {
+        if (nota.getCorreccionDe() != null) {
+            throw NotaNoCerradaException.porSerCorreccion();
+        }
+        if (nota.getCerradaEn() == null) {
+            throw NotaNoCerradaException.porBorrador();
+        }
+    }
+
+    /** Quien firma es la cuenta del token: el autor de una nota no llega nunca en el cuerpo. */
+    private Usuario cuentaDelActor(AuthenticatedUser actor) {
+        return usuarioRepository.buscarPorIdYOrganizacion(actor.id(), actor.tenantId())
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario", actor.id()));
+    }
+
+    /** Un id de otra organización y uno inexistente producen el mismo 404; el acotamiento viaja en el WHERE. */
+    private Cita citaDelTenant(UUID citaId, UUID tenantId) {
+        return citaRepository.buscarPorIdYOrganizacion(citaId, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Cita", citaId));
+    }
+
+    private NotaConsulta notaDelTenant(UUID id, UUID tenantId) {
+        return notaConsultaRepository.buscarPorIdYOrganizacion(id, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("NotaConsulta", id));
+    }
+
+    /** Es la única vía de una corrección a su cita, a su organización y a su paciente. */
+    private static Cita citaDeLaNota(NotaConsulta nota) {
+        return nota.getCita() != null ? nota.getCita() : nota.getCorreccionDe().getCita();
+    }
+}
