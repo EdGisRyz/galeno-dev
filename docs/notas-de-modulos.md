@@ -1906,18 +1906,11 @@ sin datos del paciente y la forma de la excepción).]
 
 - **La interfaz sigue usando el mock.** Este módulo entrega el contrato real documentado en Swagger; la
   pantalla se adapta en una tarea aparte. No es un olvido y no se declara hecho.
-- **`MEDICO` sin claim y sin vínculo recibe 403.** Es el fallo cerrado de la decisión 8. La contraparte es
-  que **horarios y consultorios todavía no aplican esa precedencia**: esos dos resuelven al médico **solo**
-  por el claim, así que un usuario con rol `MEDICO` recibe 403 sobre su propia agenda cuando el emisor no
-  emite el claim —niega de más, no de menos—. Queda declarado en el **backlog transversal** («Precedencia del
-  médico en horarios y consultorios», 2026-12-10) con el arreglo propuesto: extraer la resolución a un
-  componente compartido y que los tres servicios lo usen. **No se toca aquí**: son dos módulos cerrados con
-  su propia matriz de pruebas.
-
-  **Corregido el 2026-12-12.** Lo anterior describe el estado previo a la unificación del médico del
-  actor: hoy `HorarioMedicoService` y `MedicoConsultorioService` resuelven con la misma precedencia que
-  citas y expediente —claim del token y, si falta, el vínculo `usuario.medico_id`—, así que el 403 de
-  más sobre la agenda propia ya no se produce.
+- **`MEDICO` sin claim y sin vínculo recibe 403.** Es el fallo cerrado de la decisión 8, y hoy es simétrico
+  en los cuatro servicios: la resolución del médico del actor es compartida —claim del token y, si falta, el
+  vínculo `usuario.medico_id`— y la usan citas, expediente, horarios y consultorios. El 403 sobre la propia
+  agenda de un médico cuyo emisor no emite el claim ya no se produce. *(Historia: hasta el 2026-12-10 horarios
+  y consultorios resolvían solo por el claim y negaban de más; quedó cerrado al unificar la resolución.)*
 - **El margen de solapamiento es de un día y la comprobación es de aplicación.** `MARGEN_DE_SOLAPAMIENTO`
   (24 h) amplía la ventana de la consulta y el predicado de intervalo se completa en Java sobre ese conjunto
   acotado: la garantía de no-solapamiento **no vive en el esquema**. La base tampoco limita `duracion_min`
@@ -2290,9 +2283,8 @@ refactor a `camelCase` cubrió los dos flujos reales.
 **Límite operativo declarado.** La cita sobre la que se escribe la nota se elige entre las citas
 `ATENDIDA` del paciente que están en la agenda del médico de la sesión y en los últimos 90 días. Si la
 atención no está ahí —la de otro médico, o una de hace más de 90 días— la pantalla no la ofrece y desde el
-expediente no se puede escribir la nota. Es una decisión de pantalla y no una regla del contrato, así que
-queda para contrastar con el equipo en «Decisiones de interfaz a validar con el equipo» del backlog
-transversal. [Probada: `frontend/src/features/expediente/citasParaLaNota.queries.ts` y
+expediente no se puede escribir la nota. Es una decisión de pantalla y no una regla del contrato: está pendiente de
+validación de producto. [Probada: `frontend/src/features/expediente/citasParaLaNota.queries.ts` y
 `NotaFormModal.tsx`, sobre el 409 de «cita no atendida» de `POST /citas/{citaId}/notas`.]
 
 ### Medición del ratio de comentarios (ADR-022)
