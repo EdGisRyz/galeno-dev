@@ -4,6 +4,8 @@ Registro de decisiones por módulo. Cada sección responde tres preguntas: qué 
 decidió, por qué, y qué queda abierto o sin verificar. Estas notas acompañan al
 código; **no sustituyen la review humana ni la review externa**.
 
+**Cómo leer los identificadores.** Donde aparece `R8.1`, `R20` o `S3` es el identificador de una regla o de una unidad en la especificación del módulo correspondiente, que no se guarda en este repositorio; se cita para que la decisión se pueda rastrear, y la frase de al lado dice qué establece.
+
 ## Estado de lectura rápida
 
 - Módulo `organizacion`: **referencia de facto de los módulos 1-10**. Las tarjetas 01,
@@ -956,7 +958,7 @@ es que sí, entra en el V2 agrupado.
 | `security/**`, incluido `SecurityConfig.java` | Sin cambios: el módulo 03 no toca seguridad |
 | `config/**` y su `.gitkeep` | Congelado, sin cambios |
 | `ErrorResponse`, `ResourceNotFoundException` | **Reutilizados** sin editar |
-| `GlobalExceptionHandler` | **Extendido**: +1 `@ExceptionHandler`, cero líneas existentes modificadas (R20) |
+| `GlobalExceptionHandler` | **Extendido**: +1 `@ExceptionHandler`, cero líneas existentes modificadas |
 | `pom.xml` | Sin cambios: no hizo falta ninguna dependencia nueva |
 | `application*.properties` | Sin cambios |
 
@@ -1153,8 +1155,8 @@ para una implementación futura, pero no hay cuentas de paciente (decisión de p
 
 ## paciente
 
-Corte **S1–S3**: dominio y repositorio (S1), DTOs, mapper y servicio (S2), y controller,
-pruebas MVC, celdas de autorización y estas notas (S3). Expone seis endpoints bajo
+Corte en tres unidades: dominio y repositorio; DTOs, mapper y servicio; y controlador con
+pruebas MVC, celdas de autorización y estas notas. Expone seis endpoints bajo
 `/api/v1`; la colección cuelga de la organización y el ítem va plano, la convención que
 fijaron los módulos 02 a 04 (ADR-005):
 
