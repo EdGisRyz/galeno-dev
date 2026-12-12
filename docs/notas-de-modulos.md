@@ -1913,6 +1913,11 @@ sin datos del paciente y la forma de la excepción).]
   médico en horarios y consultorios», 2026-12-10) con el arreglo propuesto: extraer la resolución a un
   componente compartido y que los tres servicios lo usen. **No se toca aquí**: son dos módulos cerrados con
   su propia matriz de pruebas.
+
+  **Corregido el 2026-12-12.** Lo anterior describe el estado previo a la unificación del médico del
+  actor: hoy `HorarioMedicoService` y `MedicoConsultorioService` resuelven con la misma precedencia que
+  citas y expediente —claim del token y, si falta, el vínculo `usuario.medico_id`—, así que el 403 de
+  más sobre la agenda propia ya no se produce.
 - **El margen de solapamiento es de un día y la comprobación es de aplicación.** `MARGEN_DE_SOLAPAMIENTO`
   (24 h) amplía la ventana de la consulta y el predicado de intervalo se completa en Java sobre ese conjunto
   acotado: la garantía de no-solapamiento **no vive en el esquema**. La base tampoco limita `duracion_min`
@@ -2041,7 +2046,7 @@ diferencia de que aquí no hay prosa que recortar:
 - [ ] Confirmé el reparto 400/409 y el orden de las comprobaciones.
 - [ ] Confirmé que la franja se interpreta en la zona de la clínica y que una zona inválida aborta el arranque.
 - [ ] Confirmé la precedencia claim → vínculo → 403 y que el 404 va antes que el 403.
-- [ ] Confirmé que la precedencia no está aplicada en horarios y consultorios y que eso remite al backlog transversal.
+- [ ] Confirmé la precedencia del médico en horarios y consultorios (corregido el 2026-12-12: ya está aplicada).
 - [ ] Confirmé la matriz final: `ADMIN` y `RECEPCIONISTA` con las seis, `MEDICO` con agenda, consulta y solo `ATENDIDA`/`NO_ASISTIO`, y el 403 del rol distinto del 409 de la matriz.
 - [ ] Confirmé que la migración solo está probada en H2 y que el 403 por rol lleva su mensaje, no el genérico de seguridad.
 - [ ] Confirmé que los conteos y el ratio salen de la corrida y del criterio de ADR-022, y que los cinco archivos por encima de 0.6 son los mínimos declarados.
