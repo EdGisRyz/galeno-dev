@@ -23,7 +23,11 @@ export interface AgendaCalendarioProps {
   onSeleccionarRango: (inicioIso: string, finIso: string) => void;
   /** El usuario hizo clic sobre una cita ya existente. */
   onClicEvento: (citaId: string) => void;
-  /** ADMIN solo consulta la agenda: ni arrastra para seleccionar un hueco ni da clic en un día vacío. */
+  /** El rango visible cambió (navegación, cambio de vista o primer render), en ISO. La agenda del
+   *  backend se pide por rango y exige los dos extremos, así que la pantalla sigue al calendario. */
+  onCambioDeRango: (desdeIso: string, hastaIso: string) => void;
+  /** Sin permiso para agendar ni para registrar ausencias: ni selecciona huecos ni da clic en un
+   *  día vacío (`MEDICO` en la Agenda). */
   soloLectura?: boolean;
 }
 
@@ -36,6 +40,7 @@ export function AgendaCalendario({
   eventos,
   onSeleccionarRango,
   onClicEvento,
+  onCambioDeRango,
   soloLectura = false,
 }: AgendaCalendarioProps) {
   const calendarRef = useRef<FullCalendar>(null);
@@ -57,7 +62,12 @@ export function AgendaCalendario({
     }
   };
 
-  const handleDatesSet = (arg: DatesSetArg) => setTitulo(arg.view.title);
+  const handleDatesSet = (arg: DatesSetArg) => {
+    setTitulo(arg.view.title);
+    // FullCalendar entrega los extremos de la vista completa (la semana entera en vista de mes),
+    // que es exactamente el tramo que la agenda debe pedir.
+    onCambioDeRango(arg.start.toISOString(), arg.end.toISOString());
+  };
 
   // Mes: un clic en el día no trae hora, así que se ofrece una por defecto razonable.
   const handleDateClick = (arg: DateClickArg) => {

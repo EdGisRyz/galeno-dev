@@ -1,6 +1,12 @@
 // Clientes HTTP de la aplicación. Este es el ÚNICO módulo que crea instancias de Axios
 // (GAL-Front001 sección 2, guardarraíl 1): ni componentes, ni features, ni páginas importan `axios`.
 //
+// La instancia (`api`, `authApi`) no es una convención: se importa SOLO desde un `*.service.ts`, y
+// `eslint.config.js` (`no-restricted-imports`) lo hace fallar al escribir. El camino es componente →
+// hook (`*.queries.ts`) → `*.service.ts` → `api`. Las exportaciones de fontanería
+// (`conectarSesionHttp`, `PuenteSesion`, las bases) siguen disponibles fuera de los servicios
+// porque el store las necesita y la dependencia va en un solo sentido: store → service → axios.
+//
 // El navegador habla con DOS orígenes (ADR-011):
 //   - `api`     → `VITE_API_URL`, el backend. Adjunta `Authorization: Bearer <token>` leyendo el
 //                 token de la memoria del cliente: nunca de `localStorage`.

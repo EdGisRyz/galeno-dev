@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, Input, Select, Modal, Alert } from '@/components/ui';
 import { CalendarPlus } from 'lucide-react';
-import type { Cita } from '@/features/citas/citas.types';
+import type { AltaDeCitaRequest, Cita } from '@/features/citas/citas.types';
 import type { Paciente } from '@/features/pacientes/pacientes.types';
 import type { Medico } from '@/features/medicos/medicos.types';
 import type { Consultorio } from '@/features/consultorios/consultorios.types';
@@ -10,16 +10,6 @@ import { listarAusencias } from '@/features/medicos/ausenciasMedico';
 import { fechaLocal, fechaYHoraLocal } from '@/lib/fechaLocal';
 import type { MotivoCita } from './motivosCita';
 import { calcularDisponibilidad } from './disponibilidadMedico';
-
-/** Cuerpo que consume `POST /citas` (ver `AgendaPage`/`mockAdapter`). */
-export interface NuevaCitaPayload {
-  paciente_id: string;
-  medico_id: string;
-  consultorio_id: string;
-  fecha_hora: string;
-  duracion_min: number;
-  motivo: string;
-}
 
 const FILTRO_TODOS = 'all';
 
@@ -31,12 +21,12 @@ export interface NuevaCitaModalProps {
   pacientes: Paciente[];
   medicos: Medico[];
   consultorios: Consultorio[];
-  /** Citas ya agendadas (mock): de ahí sale qué huecos del horario del médico siguen libres (H19). */
+  /** Citas ya agendadas: de ahí sale qué huecos del horario del médico siguen libres (H19). */
   citas: Cita[];
   motivos: MotivoCita[];
-  onSubmit: (payload: NuevaCitaPayload) => Promise<void>;
-  /** Un MEDICO solo agenda para sí mismo: el selector llega ya fijo en su propio id. */
-  medicoBloqueado?: boolean;
+  /** Cuerpo del alta del contrato: paciente, médico, consultorio, fecha y motivo. Sin duración ni
+   *  estado: los dicta el backend (el bloque de horario y la columna). */
+  onSubmit: (payload: AltaDeCitaRequest) => Promise<void>;
 }
 
 /**
@@ -61,7 +51,6 @@ export function NuevaCitaModal({
   citas,
   motivos,
   onSubmit,
-  medicoBloqueado = false,
 }: NuevaCitaModalProps) {
   const sugerido = fechaYHoraLocal(inicioSugerido);
   const hoy = fechaLocal(new Date());
@@ -110,12 +99,11 @@ export function NuevaCitaModal({
     if (!pacienteId || !medicoId || !motivoId || !slotElegido) return;
 
     const motivo = motivos.find((m) => m.id === motivoId);
-    const payload: NuevaCitaPayload = {
-      paciente_id: pacienteId,
-      medico_id: medicoId,
-      consultorio_id: slotElegido.consultorioId,
-      fecha_hora: new Date(`${fecha}T${slotElegido.inicio}:00`).toISOString(),
-      duracion_min: slotElegido.duracionMin,
+    const payload: AltaDeCitaRequest = {
+      pacienteId,
+      medicoId,
+      consultorioId: slotElegido.consultorioId,
+      fechaHora: new Date(`${fecha}T${slotElegido.inicio}:00`).toISOString(),
       motivo: notas ? `${motivo?.nombre ?? ''} — ${notas}` : motivo?.nombre ?? '',
     };
 
@@ -144,57 +132,53 @@ export function NuevaCitaModal({
           required
         />
 
-        {!medicoBloqueado && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Select
-              label="Filtrar por especialidad"
-              value={filtroEspecialidad}
-              onChange={(e) => setFiltroEspecialidad(e.target.value)}
-              options={[
-                { value: FILTRO_TODOS, label: 'Todas las especialidades' },
-                ...especialidades.map((e) => ({ value: e, label: e })),
-              ]}
-            />
-            <Select
-              label="Filtrar por consultorio"
-              value={filtroConsultorioId}
-              onChange={(e) => setFiltroConsultorioId(e.target.value)}
-              options={[
-                { value: FILTRO_TODOS, label: 'Todos los consultorios' },
-                ...consultorios.map((c) => ({ value: c.id, label: c.nombre })),
-              ]}
-            />
-          </div>
-        )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Select
+            label="Filtrar por especialidad"
+            value={filtroEspecialidad}
+            onChange={(e) => setFiltroEspecialidad(e.target.value)}
+            options={[
+              { value: FILTRO_TODOS, label: 'Todas las especialidades' },
+              ...especialidades.map((e) => ({ value: e, label: e })),
+            ]}
+          />
+          <Select
+            label="Filtrar por consultorio"
+            value={filtroConsultorioId}
+            onChange={(e) => setFiltroConsultorioId(e.target.value)}
+            options={[
+              { value: FILTRO_TODOS, label: 'Todos los consultorios' },
+              ...consultorios.map((c) => ({ value: c.id, label: c.nombre })),
+            ]}
+          />
+        </div>
 
         <Select
           label="Médico"
           value={medicoId}
           onChange={(e) => setMedicoId(e.target.value)}
           options={medicosFiltrados.map((m) => ({ value: m.id, label: `${m.nombre} (${m.especialidad || 'Gral.'})` }))}
-          disabled={medicoBloqueado}
-          helperText={medicoBloqueado ? 'Solo puedes agendar citas para ti mismo.' : undefined}
           required
         />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Input
-            label="Fecha de la cita"
-            type="date"
-            min={hoy}
-            value={fecha}
-            onChange={(e) => {
-              setFecha(e.target.value);
-              setSlotElegidoManualmente(null);
-            }}
-            required
+          label="Fecha de la cita"
+          type="date"
+          min={hoy}
+          value={fecha}
+          onChange={(e) => {
+            setFecha(e.target.value);
+            setSlotElegidoManualmente(null);
+          }}
+          required
           />
           <Select
-            label="Motivo de la cita"
-            value={motivoId}
-            onChange={(e) => setMotivoId(e.target.value)}
-            options={motivos.map((m) => ({ value: m.id, label: m.nombre }))}
-            required
+          label="Motivo de la cita"
+          value={motivoId}
+          onChange={(e) => setMotivoId(e.target.value)}
+          options={motivos.map((m) => ({ value: m.id, label: m.nombre }))}
+          required
           />
         </div>
 

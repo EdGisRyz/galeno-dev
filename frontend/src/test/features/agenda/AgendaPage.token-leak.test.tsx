@@ -1,4 +1,4 @@
-import { render, waitFor } from '@testing-library/react';
+import { waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AxiosError } from 'axios';
 import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
@@ -6,27 +6,33 @@ import { api, authApi } from '@/lib/axios';
 import { AgendaPage } from '@/features/agenda/AgendaPage';
 import { useAuthStore } from '@/store/auth.store';
 import { CLAIMS, makeToken } from '../../helpers/jwt';
+import { renderConQueryClient } from '../../testUtils';
 
 /**
  * F (T6b): un `console.error(err)` con el `AxiosError` completo publica el token en la consola del
  * navegador, porque el error lleva `config.headers.Authorization`. Cualquiera que abra DevTools lo
  * ve. El registro debe ser un resumen seguro: método, ruta y estado. Nunca el error ni el config.
  *
- * El segundo bloque fija las rutas que consume la agenda: la colección de pacientes cuelga de la
- * organización de la sesión, igual que en el contrato del backend. Las demás colecciones siguen
- * planas, así que la aserción nombra las cuatro.
+ * El segundo bloque fija las rutas que consume la agenda contra el contrato real: las tres
+ * colecciones del directorio cuelgan de la organización de la sesión (el backend ya no expone las
+ * planas) y las citas se piden por la agenda de cada médico, con su rango obligatorio.
  */
 
 const TOKEN = makeToken(CLAIMS);
 
-/** Organización del claim `tenantId` de la sesión: la dueña de la colección de pacientes. */
+/** Organización del claim `tenantId` de la sesión: la dueña de las tres colecciones. */
 const ORGANIZACION_ID = 'org-001';
 
-/** Colección del contrato anidado: `GET /organizaciones/{organizacionId}/pacientes`. */
-const RUTA_PACIENTES = `/organizaciones/${ORGANIZACION_ID}/pacientes`;
+/** Ruta de cada colección del contrato anidado: `GET /organizaciones/{organizacionId}/…`. */
+const RUTA_PACIENTES = `/organizaciones/${ORGANIZACION_ID}/pacientes?incluirInactivos=true`;
+const RUTA_MEDICOS = `/organizaciones/${ORGANIZACION_ID}/medicos?incluirInactivos=true`;
+const RUTA_CONSULTORIOS = `/organizaciones/${ORGANIZACION_ID}/consultorios?incluirInactivos=true`;
 
 /** Colección plana que el backend ya no expone: la agenda no puede volver a pedirla. */
 const RUTA_PACIENTES_PLANA = '/pacientes';
+
+/** Agenda del médico de la sesión: la única que un MEDICO puede leer. */
+const RUTA_AGENDA_DEL_MEDICO = `/medicos/${CLAIMS.medicoId}/citas`;
 
 function respuesta(config: InternalAxiosRequestConfig, status: number): AxiosResponse {
   return {
@@ -102,7 +108,7 @@ describe('AgendaPage · el token nunca llega a la consola', () => {
   it('registra un resumen sin el Bearer cuando una petición falla con 401', async () => {
     const espia = vi.mocked(console.error);
 
-    render(<AgendaPage />);
+    renderConQueryClient(<AgendaPage />);
 
     await waitFor(() => expect(espia).toHaveBeenCalled());
 
@@ -119,14 +125,22 @@ describe('AgendaPage · el token nunca llega a la consola', () => {
   });
 });
 
-describe('AgendaPage · rutas del contrato del backend (colección de pacientes anidada)', () => {
+describe('AgendaPage · rutas del contrato del backend', () => {
+  interface Peticion {
+    url: string | undefined;
+    params: Record<string, unknown> | undefined;
+  }
+
   /**
-   * Adaptador que anota cada ruta pedida y responde listas vacías. Se instala por prueba porque el
+   * Adaptador que anota cada petición y responde listas vacías. Se instala por prueba porque el
    * `beforeEach` deja la API rechazando todo con 401.
    */
-  function espiarPeticiones(peticiones: (string | undefined)[]) {
+  function espiarPeticiones(peticiones: Peticion[]) {
     api.defaults.adapter = async (config) => {
-      peticiones.push(config.url);
+      peticiones.push({
+        url: config.url,
+        params: config.params as Record<string, unknown> | undefined,
+      });
       return {
         data: [],
         status: 200,
@@ -137,23 +151,47 @@ describe('AgendaPage · rutas del contrato del backend (colección de pacientes 
     };
   }
 
-  it('pide el directorio en la colección de la organización de la sesión', async () => {
-    const peticiones: (string | undefined)[] = [];
+  it('pide las tres colecciones de la organización y la agenda de su médico con rango', async () => {
+    const peticiones: Peticion[] = [];
     espiarPeticiones(peticiones);
 
-    render(<AgendaPage />);
+    useAuthStore.setState({
+      accessToken: TOKEN,
+      user: {
+        id: 'usr-0001',
+        email: 'medico@clinica.mx',
+        role: 'MEDICO',
+        tenantId: ORGANIZACION_ID,
+        medicoId: CLAIMS.medicoId,
+      },
+      isAuthenticated: true,
+      inicializando: false,
+    });
 
-    await waitFor(() => expect(peticiones).toContain(RUTA_PACIENTES));
-    expect(peticiones).not.toContain(RUTA_PACIENTES_PLANA);
+    renderConQueryClient(<AgendaPage />);
 
-    // Las demás colecciones no cambian: el contrato solo anidó la de pacientes.
-    expect(peticiones).toContain('/citas');
-    expect(peticiones).toContain('/medicos');
-    expect(peticiones).toContain('/consultorios');
+    // La agenda cuelga del médico y su rango es obligatorio en el contrato.
+    await waitFor(() =>
+      expect(peticiones.some((peticion) => peticion.url === RUTA_AGENDA_DEL_MEDICO)).toBe(true),
+    );
+
+    const urls = peticiones.map((peticion) => peticion.url);
+    expect(urls).toContain(RUTA_PACIENTES);
+    expect(urls).toContain(RUTA_MEDICOS);
+    expect(urls).toContain(RUTA_CONSULTORIOS);
+
+    // Ni la colección plana de pacientes ni la colección plana de citas: no existen en el backend.
+    expect(urls).not.toContain(RUTA_PACIENTES_PLANA);
+    expect(urls).not.toContain('/citas');
+
+    // El tramo viaja con los dos extremos, `desde` y `hasta`.
+    const agenda = peticiones.find((peticion) => peticion.url === RUTA_AGENDA_DEL_MEDICO);
+    expect(typeof agenda?.params?.desde).toBe('string');
+    expect(typeof agenda?.params?.hasta).toBe('string');
   });
 
-  it('no pide el directorio si la sesión no trae organización', async () => {
-    const peticiones: (string | undefined)[] = [];
+  it('no pide ninguna colección si la sesión no trae organización', async () => {
+    const peticiones: Peticion[] = [];
     espiarPeticiones(peticiones);
 
     useAuthStore.setState({
@@ -165,10 +203,12 @@ describe('AgendaPage · rutas del contrato del backend (colección de pacientes 
       inicializando: false,
     });
 
-    render(<AgendaPage />);
+    renderConQueryClient(<AgendaPage />);
 
-    // El resto de la agenda sí carga; la colección que necesita organización no se pide.
-    await waitFor(() => expect(peticiones).toContain('/consultorios'));
-    expect(peticiones.some((url) => url?.includes('/pacientes'))).toBe(false);
+    // Sin organización no hay colección que pedir: no se inventa un tenant ni se cae a una ruta
+    // plana que el backend no expone.
+    await waitFor(() => expect(useAuthStore.getState().user).toBeNull());
+    expect(peticiones.filter((peticion) => peticion.url?.includes('/organizaciones/'))).toHaveLength(0);
+    expect(peticiones.some((peticion) => peticion.url?.includes('/citas'))).toBe(false);
   });
 });

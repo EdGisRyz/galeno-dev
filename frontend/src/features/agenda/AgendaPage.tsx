@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Alert, Button, Card, CardContent } from '@/components/ui';
-import type { Cita } from '@/features/citas/citas.types';
+import type { Cita, EstadoCita } from '@/features/citas/citas.types';
 import { useAuthStore } from '@/store/auth.store';
 import { RefreshCw } from 'lucide-react';
 import { AgendaSidebar } from './AgendaSidebar';
@@ -11,49 +11,76 @@ import { NuevaCitaModal } from './NuevaCitaModal';
 import { DetalleCitaModal } from './DetalleCitaModal';
 import { ReprogramarCitaModal } from './ReprogramarCitaModal';
 import { AusenciaModal } from './AusenciaModal';
-import { useCitasAgenda } from './useCitasAgenda';
+import { useCitasDeLaAgenda, useDirectorioDeLaAgenda } from './useCitasAgenda';
 import { colorDeMotivo, MOTIVOS_INICIALES, type MotivoCita } from './motivosCita';
 import { eventosDeAusencias } from './disponibilidadMedico';
 import { buscarAusenciaPorId, type AusenciaMedico } from '@/features/medicos/ausenciasMedico';
+import { canceladaPorDelRol, permisosDeCita } from './permisosDeCita';
+import { resolverNombresDeCita, SIN_PACIENTE } from './nombresDeCita';
 import { fechaLocal } from '@/lib/fechaLocal';
 import type { EventInput } from '@fullcalendar/core';
 
 const PREFIJO_EVENTO_AUSENCIA = 'ausencia-';
 
+/** Rango inicial: el día que el calendario muestra al abrir (`timeGridDay`), en ISO. */
+function rangoDelDia(ahora: Date): { desde: string; hasta: string } {
+  const inicio = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+  const fin = new Date(inicio);
+  fin.setDate(fin.getDate() + 1);
+  return { desde: inicio.toISOString(), hasta: fin.toISOString() };
+}
+
 export function AgendaPage() {
   /**
-   * Organización dueña del directorio de pacientes: sale del claim `tenantId` de la sesión, que es
-   * la autoridad del tenant, y **nunca** se rellena con un valor por defecto (plan sección 2,
-   * guardarraíl 4).
+   * Organización dueña del directorio: sale del claim `tenantId` de la sesión, que es la autoridad
+   * del tenant, y **nunca** se rellena con un valor por defecto (plan sección 2, guardarraíl 4).
    */
   const organizacionId = useAuthStore((state) => state.user?.tenantId ?? '');
   const sesionRole = useAuthStore((state) => state.user?.role);
   const sesionMedicoId = useAuthStore((state) => state.user?.medicoId);
 
-  // ADMIN solo consulta la agenda de toda la clínica: ni agenda citas ni cambia su estado.
-  // RECEPCIONISTA sí ve y agenda para cualquier médico (ya cubierto por `citasVisibles` abajo,
-  // que solo recorta para MEDICO). MEDICO ve y agenda únicamente sus propias citas.
-  const esAdmin = sesionRole === 'ADMIN';
-  const esMedico = sesionRole === 'MEDICO';
+  // Quién puede qué lo decide el contrato del backend, no la pantalla (`permisosDeCita.ts`):
+  // ADMIN y RECEPCIONISTA agendan, cancelan y reprograman; el MEDICO solo registra atención —y
+  // solo sobre su agenda—; ADMIN además mantiene las ausencias desde el calendario (H18).
+  const permisos = permisosDeCita(sesionRole);
+  const soloLectura = !permisos.puedeAgendar && !permisos.puedeRegistrarAusencias;
+
+  const directorio = useDirectorioDeLaAgenda(organizacionId);
 
   /**
-   * La colección de pacientes cuelga de la organización dueña:
-   * `GET /organizaciones/{id}/pacientes`. Sin ese claim no hay URL que pedir.
+   * La agenda del contrato es POR médico: un MEDICO lee la suya —el backend rechaza la de otro— y
+   * los roles administrativos la de cada médico del directorio, que es lo que compone la vista de
+   * toda la clínica.
    */
-  const rutaPacientes = organizacionId ? `/organizaciones/${organizacionId}/pacientes` : null;
+  const medicoIds = useMemo(() => {
+    if (sesionRole === 'MEDICO') return sesionMedicoId ? [sesionMedicoId] : [];
+    return directorio.doctors.map((medico) => medico.id);
+  }, [sesionRole, sesionMedicoId, directorio.doctors]);
 
-  const {
-    appointments,
-    doctors,
-    patients,
-    clinicRooms,
-    isLoading,
-    alertNotice,
-    handleRefresh,
-    handleUpdateStatus,
-    handleCreateAppointment,
-    handleReprogramar,
-  } = useCitasAgenda(rutaPacientes, esMedico);
+  // Tramo visible del calendario. El backend exige `desde` y `hasta`, así que la agenda se pide por
+  // el rango que el calendario está mostrando y se vuelve a pedir al navegar de mes o de semana.
+  const [rango, setRango] = useState(() => rangoDelDia(new Date()));
+  const manejarCambioDeRango = (desde: string, hasta: string) => {
+    setRango((previo) => (previo.desde === desde && previo.hasta === hasta ? previo : { desde, hasta }));
+  };
+
+  const agenda = useCitasDeLaAgenda({
+    organizacionId,
+    medicoIds,
+    desde: rango.desde,
+    hasta: rango.hasta,
+  });
+
+  const citas = agenda.citas;
+  const isLoading = directorio.isLoading || agenda.isLoading;
+
+  const { doctors, patients, clinicRooms } = directorio;
+
+  // Refresco manual (botón "Actualizar"): el directorio se relee y las agendas se invalidan.
+  const handleRefresh = () => {
+    directorio.recargar();
+    agenda.refrescar();
+  };
 
   const [motivos, setMotivos] = useState<MotivoCita[]>(MOTIVOS_INICIALES);
 
@@ -81,42 +108,37 @@ export function AgendaPage() {
   } | null>(null);
   const [ausenciasVersion, setAusenciasVersion] = useState(0);
 
-  // Un médico solo ve su propia agenda; un administrador ve la de toda la clínica. El recorte se
-  // hace aquí, antes de los filtros de la barra de búsqueda, para que ni las métricas ni el
-  // calendario puedan asomar la cita de otro médico.
-  const citasVisibles = useMemo(() => {
-    if (sesionRole !== 'MEDICO') return appointments;
-    return appointments.filter((apt) => apt.medico_id === sesionMedicoId);
-  }, [appointments, sesionRole, sesionMedicoId]);
-
   // Filtrado de citas
   const filteredAppointments = useMemo(() => {
-    return citasVisibles.filter((apt) => {
-      const matchDoc = selectedDoctorId === 'all' || apt.medico_id === selectedDoctorId;
+    return citas.filter((apt) => {
+      const matchDoc = selectedDoctorId === 'all' || apt.medicoId === selectedDoctorId;
       const matchStatus = selectedStatus === 'all' || apt.estado === selectedStatus;
-      const matchPatient = searchPatient === 'all' || apt.paciente_id === searchPatient;
+      const matchPatient = searchPatient === 'all' || apt.pacienteId === searchPatient;
       return matchDoc && matchStatus && matchPatient;
     });
-  }, [citasVisibles, selectedDoctorId, selectedStatus, searchPatient]);
+  }, [citas, selectedDoctorId, selectedStatus, searchPatient]);
 
-  const eventos = useMemo<EventInput[]>(
-    () =>
-      filteredAppointments.map((apt) => {
-        const inicio = new Date(apt.fecha_hora);
-        const fin = new Date(inicio.getTime() + apt.duracion_min * 60000);
-        const cancelada = apt.estado === 'CANCELADA';
-        return {
-          id: apt.id,
-          title: `${apt.paciente?.nombre || 'Paciente'}${apt.motivo ? ` · ${apt.motivo}` : ''}`,
-          start: inicio.toISOString(),
-          end: fin.toISOString(),
-          backgroundColor: cancelada ? '#94A3B8' : colorDeMotivo(apt.motivo || 'Consulta general'),
-          textColor: '#ffffff',
-          classNames: cancelada ? ['cita-cancelada'] : [],
-        };
-      }),
-    [filteredAppointments],
-  );
+  const eventos = useMemo<EventInput[]>(() => {
+    // La cita trae `pacienteId`; el nombre sale del directorio de pacientes ya cargado.
+    const pacientesPorId = new Map(patients.map((paciente) => [paciente.id, paciente]));
+
+    return filteredAppointments.map((apt) => {
+      const inicio = new Date(apt.fechaHora);
+      const fin = new Date(inicio.getTime() + apt.duracionMin * 60000);
+      const nombreDelPaciente = pacientesPorId.get(apt.pacienteId)?.nombre ?? SIN_PACIENTE;
+      return {
+        id: apt.id,
+        title: `${nombreDelPaciente}${apt.motivo ? ` · ${apt.motivo}` : ''}`,
+        start: inicio.toISOString(),
+        end: fin.toISOString(),
+        backgroundColor: apt.estado === 'CANCELADA' ? '#94A3B8' : colorDeMotivo(apt.motivo || 'Consulta general'),
+        textColor: '#ffffff',
+        // El estado se ve en el calendario, no solo al abrir el detalle: las citas que ya no están
+        // vivas se atenúan y las que no ocurrieron se tachan.
+        classNames: claseDeEstado(apt.estado),
+      };
+    });
+  }, [filteredAppointments, patients]);
 
   // Ausencias de todos los médicos, como banner en la fila "Todo el día": sin esto, nadie se
   // entera de que un médico está ausente salvo yendo a buscarlo al panel de Horarios.
@@ -143,23 +165,23 @@ export function AgendaPage() {
   // como la señal informativa que es, no como un botón.
   const handleClicEvento = (eventId: string) => {
     if (eventId.startsWith(PREFIJO_EVENTO_AUSENCIA)) {
-      if (!esAdmin) return;
+      if (!permisos.puedeRegistrarAusencias) return;
       const ausencia = buscarAusenciaPorId(eventId.slice(PREFIJO_EVENTO_AUSENCIA.length));
       if (ausencia) setAusenciaModal({ existente: ausencia });
       return;
     }
-    const cita = citasVisibles.find((apt) => apt.id === eventId);
+    const cita = citas.find((apt) => apt.id === eventId);
     if (cita) setCitaSeleccionada(cita);
   };
 
-  // ADMIN no agenda citas: su clic en una celda vacía del calendario registra una ausencia en vez
-  // de abrir "Nueva Cita".
+  // ADMIN sigue usando el clic en una celda vacía para registrar una ausencia (H18); el resto del
+  // personal que puede agendar abre "Nueva Cita".
   const manejarSeleccionDeRango = (inicioIso: string, finIso: string) => {
-    if (esAdmin) {
+    if (permisos.puedeRegistrarAusencias) {
       setAusenciaModal({ existente: null, fechaSugerida: fechaLocal(new Date(inicioIso)) });
       return;
     }
-    abrirNuevaCita(inicioIso, finIso);
+    if (permisos.puedeAgendar) abrirNuevaCita(inicioIso, finIso);
   };
 
   const cerrarAusenciaModal = () => setAusenciaModal(null);
@@ -192,9 +214,12 @@ export function AgendaPage() {
         </Button>
       </div>
 
-      {alertNotice && (
-        <Alert variant="success" title="Notificación">
-          {alertNotice}
+      {agenda.aviso && (
+        <Alert
+          variant={agenda.aviso.variante}
+          title={agenda.aviso.variante === 'error' ? 'No se pudo completar la operación' : 'Notificación'}
+        >
+          {agenda.aviso.mensaje}
         </Alert>
       )}
 
@@ -202,11 +227,11 @@ export function AgendaPage() {
           MÉTRICAS
           ───────────────────────────────────────── */}
       <AgendaMetricas
-        citas={citasVisibles}
+        citas={citas}
         doctors={doctors}
         patients={patients}
         clinicRooms={clinicRooms}
-        esAdmin={esAdmin}
+        esAdmin={sesionRole === 'ADMIN'}
       />
 
       {/* ─────────────────────────────────────────
@@ -215,7 +240,7 @@ export function AgendaPage() {
       <AgendaFiltros
         patients={patients}
         doctors={doctors}
-        mostrarFiltroDeMedico={!esMedico}
+        mostrarFiltroDeMedico={sesionRole !== 'MEDICO'}
         searchPatient={searchPatient}
         onSearchPatientChange={setSearchPatient}
         selectedDoctorId={selectedDoctorId}
@@ -236,9 +261,16 @@ export function AgendaPage() {
         <AgendaSidebar
           motivos={motivos}
           onAgregarMotivo={handleAgregarMotivo}
-          onNuevaCita={() => abrirNuevaCita(new Date().toISOString(), new Date(Date.now() + 30 * 60000).toISOString())}
-          puedeAgendar={!esAdmin}
-          onRegistrarAusencia={esAdmin ? () => setAusenciaModal({ existente: null }) : undefined}
+          onNuevaCita={() =>
+            abrirNuevaCita(
+              new Date().toISOString(),
+              new Date(Date.now() + 30 * 60000).toISOString(),
+            )
+          }
+          puedeAgendar={permisos.puedeAgendar}
+          onRegistrarAusencia={
+            permisos.puedeRegistrarAusencias ? () => setAusenciaModal({ existente: null }) : undefined
+          }
         />
 
         <Card>
@@ -247,61 +279,79 @@ export function AgendaPage() {
               eventos={[...eventos, ...eventosAusencias]}
               onSeleccionarRango={manejarSeleccionDeRango}
               onClicEvento={handleClicEvento}
+              onCambioDeRango={manejarCambioDeRango}
+              soloLectura={soloLectura}
             />
           </CardContent>
         </Card>
       </div>
 
-      {rangoSugerido && !esAdmin && (
+      {rangoSugerido && permisos.puedeAgendar && (
         <NuevaCitaModal
           key={formKey}
           onClose={() => setRangoSugerido(null)}
           inicioSugerido={rangoSugerido.inicio}
           pacientes={patients}
-          medicos={esMedico ? doctors.filter((d) => d.id === sesionMedicoId) : doctors}
+          medicos={doctors}
           consultorios={clinicRooms}
-          citas={citasVisibles}
+          citas={citas}
           motivos={motivos}
           onSubmit={async (payload) => {
-            if (await handleCreateAppointment(payload)) setRangoSugerido(null);
+            if (await agenda.crearCita(payload)) setRangoSugerido(null);
           }}
-          medicoBloqueado={esMedico}
         />
       )}
 
       {citaSeleccionada && (
         <DetalleCitaModal
           cita={citaSeleccionada}
+          nombres={resolverNombresDeCita(citaSeleccionada, {
+            pacientes: patients,
+            medicos: doctors,
+            consultorios: clinicRooms,
+          })}
+          permisos={permisos}
+          canceladaPorDeLaSesion={canceladaPorDelRol(sesionRole)}
           onClose={() => setCitaSeleccionada(null)}
           onConfirmar={(cita) => {
-            void handleUpdateStatus(cita.id, 'CONFIRMADA').then((ok) => ok && setCitaSeleccionada(null));
-          }}
-          onCancelar={(cita, motivo, canceladaPor) => {
-            void handleUpdateStatus(cita.id, 'CANCELADA', motivo, canceladaPor).then(
+            void agenda.cambiarEstado(cita.id, 'CONFIRMADA').then(
               (ok) => ok && setCitaSeleccionada(null),
             );
           }}
+          onCancelar={(cita, motivo) => {
+            void agenda.cancelarCita(cita.id, motivo).then((ok) => ok && setCitaSeleccionada(null));
+          }}
           onMarcarAtendida={(cita) => {
-            void handleUpdateStatus(cita.id, 'ATENDIDA').then((ok) => ok && setCitaSeleccionada(null));
+            void agenda.cambiarEstado(cita.id, 'ATENDIDA').then(
+              (ok) => ok && setCitaSeleccionada(null),
+            );
           }}
           onMarcarNoAsistio={(cita) => {
-            void handleUpdateStatus(cita.id, 'NO_ASISTIO').then((ok) => ok && setCitaSeleccionada(null));
+            void agenda.cambiarEstado(cita.id, 'NO_ASISTIO').then(
+              (ok) => ok && setCitaSeleccionada(null),
+            );
           }}
           onReprogramar={(cita) => {
             setCitaSeleccionada(null);
             setCitaAReprogramar(cita);
           }}
-          soloLectura={esAdmin}
         />
       )}
 
       {citaAReprogramar && (
         <ReprogramarCitaModal
           cita={citaAReprogramar}
-          citas={citasVisibles}
+          nombres={resolverNombresDeCita(citaAReprogramar, {
+            pacientes: patients,
+            medicos: doctors,
+            consultorios: clinicRooms,
+          })}
+          citas={citas}
           onClose={() => setCitaAReprogramar(null)}
-          onSubmit={async (nuevoHorario) => {
-            if (await handleReprogramar(citaAReprogramar, nuevoHorario)) setCitaAReprogramar(null);
+          onSubmit={async (payload) => {
+            if (await agenda.reprogramarCita(citaAReprogramar.id, payload)) {
+              setCitaAReprogramar(null);
+            }
           }}
         />
       )}
@@ -317,4 +367,20 @@ export function AgendaPage() {
       )}
     </div>
   );
+}
+
+/** Clases de estado del evento: las citas vivas se pintan normales, el resto se atenúa. */
+function claseDeEstado(estado: EstadoCita): string[] {
+  switch (estado) {
+    case 'CANCELADA':
+      return ['cita-cancelada'];
+    case 'ATENDIDA':
+      return ['cita-atendida'];
+    case 'NO_ASISTIO':
+      return ['cita-no-asistio'];
+    case 'REAGENDADA':
+      return ['cita-reagendada'];
+    default:
+      return [];
+  }
 }

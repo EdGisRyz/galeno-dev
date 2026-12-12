@@ -1,23 +1,22 @@
 import { useState } from 'react';
 import { Alert, Button, Input, Modal, Select } from '@/components/ui';
 import { CalendarClock } from 'lucide-react';
-import type { Cita } from '@/features/citas/citas.types';
+import type { Cita, ReprogramacionDeCitaRequest } from '@/features/citas/citas.types';
 import { useHorarios } from '@/features/medicos/medicos.queries';
 import { listarAusencias } from '@/features/medicos/ausenciasMedico';
 import { fechaLocal, fechaYHoraLocal } from '@/lib/fechaLocal';
+import type { NombresDeCita } from './nombresDeCita';
 import { calcularDisponibilidad, type SlotDisponible } from './disponibilidadMedico';
-
-export interface NuevoHorarioCita {
-  fechaHoraIso: string;
-  consultorioId: string;
-  duracionMin: number;
-}
 
 export interface ReprogramarCitaModalProps {
   cita: Cita;
+  /** Nombres resueltos contra el directorio: la cita solo trae los identificadores. */
+  nombres: NombresDeCita;
   citas: Cita[];
   onClose: () => void;
-  onSubmit: (nuevoHorario: NuevoHorarioCita) => Promise<void>;
+  /** Cuerpo de `POST /citas/{id}/reprogramar`: el backend copia paciente, médico y motivo del
+   *  origen y hereda la duración del bloque de horario de la fecha nueva. */
+  onSubmit: (payload: ReprogramacionDeCitaRequest) => Promise<void>;
 }
 
 /**
@@ -26,23 +25,23 @@ export interface ReprogramarCitaModalProps {
  * cita que se está moviendo se excluye de "ocupado", o su propio horario se vería como un choque
  * consigo misma.
  */
-export function ReprogramarCitaModal({ cita, citas, onClose, onSubmit }: ReprogramarCitaModalProps) {
-  const sugerido = fechaYHoraLocal(cita.fecha_hora);
+export function ReprogramarCitaModal({ cita, nombres, citas, onClose, onSubmit }: ReprogramarCitaModalProps) {
+  const sugerido = fechaYHoraLocal(cita.fechaHora);
   const hoy = fechaLocal(new Date());
 
   const [fecha, setFecha] = useState(sugerido.fecha < hoy ? hoy : sugerido.fecha);
   const [slotElegidoManualmente, setSlotElegidoManualmente] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const horariosQuery = useHorarios(cita.medico_id);
-  const ausencias = listarAusencias(cita.medico_id);
+  const horariosQuery = useHorarios(cita.medicoId);
+  const ausencias = listarAusencias(cita.medicoId);
   const otrasCitas = citas.filter((c) => c.id !== cita.id);
 
   const slotsDisponibles = calcularDisponibilidad({
     horarios: horariosQuery.data ?? [],
     ausencias,
     citas: otrasCitas,
-    medicoId: cita.medico_id,
+    medicoId: cita.medicoId,
     fecha,
   });
 
@@ -61,9 +60,8 @@ export function ReprogramarCitaModal({ cita, citas, onClose, onSubmit }: Reprogr
     try {
       setIsSubmitting(true);
       await onSubmit({
-        fechaHoraIso: new Date(`${fecha}T${slotElegido.inicio}:00`).toISOString(),
+        fechaHora: new Date(`${fecha}T${slotElegido.inicio}:00`).toISOString(),
         consultorioId: slotElegido.consultorioId,
-        duracionMin: slotElegido.duracionMin,
       });
     } finally {
       setIsSubmitting(false);
@@ -75,7 +73,7 @@ export function ReprogramarCitaModal({ cita, citas, onClose, onSubmit }: Reprogr
       isOpen
       onClose={onClose}
       title="Reprogramar cita"
-      description={`${cita.paciente?.nombre || 'Paciente'} con ${cita.medico?.nombre || 'el médico'}: elige el nuevo horario.`}
+      description={`${nombres.paciente} con ${nombres.medico}: elige el nuevo horario.`}
       maxWidth="sm"
     >
       <form onSubmit={handleSubmit} className="space-y-4">

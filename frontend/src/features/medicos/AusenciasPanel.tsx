@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Alert, Button, Input, Select } from '@/components/ui';
 import { CalendarOff, CalendarX2 } from 'lucide-react';
-import { api } from '@/lib/axios';
+import { mensajeDelBackend } from '@/lib/apiError';
 import { fechaLocal } from '@/lib/fechaLocal';
-import type { Cita } from '@/features/citas/citas.types';
+import { useAgendaDelMedico } from '@/features/citas/citas.queries';
 import type { Medico } from './medicos.types';
 import {
   crearAusencia,
@@ -15,16 +15,29 @@ import {
 
 const MENSAJE_RANGO_INVERTIDO = 'La fecha de fin debe ser igual o posterior a la de inicio.';
 const MENSAJE_MOTIVO_REQUERIDO = 'Indica el motivo de la ausencia.';
+const MENSAJE_SIN_MEDICO = 'No se consultó la agenda: falta el médico de la ausencia.';
+const MENSAJE_RANGO_INVALIDO = 'No se consultó la agenda: el rango de fechas no es válido.';
+const MENSAJE_AGENDA_ILEGIBLE = 'No fue posible consultar la agenda del médico.';
 
 function formularioVacio() {
   const hoy = fechaLocal(new Date());
   return { fechaInicio: hoy, fechaFin: hoy, motivo: MOTIVOS_DE_AUSENCIA[0].value, motivoOtro: '' };
 }
 
-/** `true` si el rango `[inicio, fin]` de la ausencia (fechas, sin hora) incluye la fecha de `iso`. */
-function citaDentroDelRango(iso: string, fechaInicio: string, fechaFin: string): boolean {
-  const fecha = fechaLocal(new Date(iso));
-  return fecha >= fechaInicio && fecha <= fechaFin;
+/**
+ * Rango ISO de la agenda para la ausencia: `[inicio, fin + 1 día)`, porque el contrato exige los
+ * dos extremos y su rango es semiabierto. `null` si falta un extremo o está invertido: ahí no hay
+ * nada que pedir ni que el backend pueda responder.
+ */
+function rangoIso(fechaInicio: string, fechaFin: string): { desde: string; hasta: string } | null {
+  if (!fechaInicio || !fechaFin || fechaFin < fechaInicio) return null;
+
+  const inicio = new Date(`${fechaInicio}T00:00:00`);
+  const fin = new Date(`${fechaFin}T00:00:00`);
+  if (Number.isNaN(inicio.getTime()) || Number.isNaN(fin.getTime())) return null;
+  fin.setDate(fin.getDate() + 1);
+
+  return { desde: inicio.toISOString(), hasta: fin.toISOString() };
 }
 
 export interface AusenciasPanelProps {
@@ -32,42 +45,24 @@ export interface AusenciasPanelProps {
 }
 
 /**
- * Ausencias del médico (H18): fechas en las que no estará disponible, para que recepción no
- * programe citas en esos periodos. Es de ADMIN —a diferencia de los horarios, que el propio
- * médico también puede gestionar—, porque es quien decide altas de personal.
- *
- * Citas es un mock sin contrato real (igual que el resto de la Agenda), así que la advertencia de
- * "ya hay citas en este periodo" lee del mismo `/citas` que consume `AgendaPage`, filtrado del
- * lado del cliente: no bloquea el registro, solo avisa, tal como pide el criterio de aceptación.
+ * Ausencias del médico: fechas en las que no estará disponible, para que recepción no programe
+ * citas en esos periodos. Es de ADMIN porque es quien decide las altas de personal. Antes de
+ * registrar avisa si ya hay citas: la agenda se pide por médico y rango, y un fallo se muestra.
  */
 export function AusenciasPanel({ medico }: AusenciasPanelProps) {
   const [ausencias, setAusencias] = useState<AusenciaMedico[]>(() => listarAusencias(medico.id));
-  const [citas, setCitas] = useState<Cita[]>([]);
   const [form, setForm] = useState(formularioVacio);
   const [formError, setFormError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelado = false;
-    api
-      .get<Cita[]>('/citas')
-      .then((res) => {
-        if (!cancelado) setCitas(res.data);
-      })
-      .catch(() => {
-        // Es solo la advertencia de solapamiento: si no se puede consultar, el registro de la
-        // ausencia sigue funcionando, simplemente sin ese aviso.
-      });
-    return () => {
-      cancelado = true;
-    };
-  }, []);
+  // Aviso de solapamiento: el contrato solo expone la agenda POR médico, así que se pide el tramo
+  // del formulario. Sin médico o con el rango invertido no se dispara ninguna petición.
+  const medicoId = medico?.id || null;
+  const rango = rangoIso(form.fechaInicio, form.fechaFin);
+  const agenda = useAgendaDelMedico(medicoId, rango?.desde ?? null, rango?.hasta ?? null);
 
-  const citasEnElRango = citas.filter(
-    (c) =>
-      c.medico_id === medico.id &&
-      c.estado !== 'CANCELADA' &&
-      citaDentroDelRango(c.fecha_hora, form.fechaInicio, form.fechaFin),
-  );
+  // El backend ya acota el rango y el médico; solo quedan fuera las canceladas, que no ocupan
+  // agenda aunque su inicio caiga dentro del periodo.
+  const citasEnElRango = (agenda.data ?? []).filter((c) => c.estado !== 'CANCELADA');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -124,6 +119,15 @@ export function AusenciasPanel({ medico }: AusenciasPanelProps) {
 
       <form onSubmit={handleSubmit} className="space-y-3">
         {formError && <Alert variant="error">{formError}</Alert>}
+
+        {!medicoId && <Alert variant="info">{MENSAJE_SIN_MEDICO}</Alert>}
+        {medicoId && !rango && <Alert variant="info">{MENSAJE_RANGO_INVALIDO}</Alert>}
+
+        {agenda.isError && (
+          <Alert variant="error" title="No se pudo comprobar si hay citas en el periodo">
+            {mensajeDelBackend(agenda.error, MENSAJE_AGENDA_ILEGIBLE)}
+          </Alert>
+        )}
 
         {citasEnElRango.length > 0 && (
           <Alert variant="warning" title="Hay citas programadas en este periodo">

@@ -5,11 +5,10 @@
 // clínica"). Esta pantalla solo habla con el mock mientras ese contrato no exista.
 
 import { useState, useEffect } from 'react';
-import { api } from '@/lib/axios';
+import { marcaClinicaService } from './marcaClinica.service';
 import { resumenDeErrorHttp } from '@/lib/apiError';
 import { useAuthStore } from '@/store/auth.store';
 import { Button, Select, Alert, Card, CardContent } from '@/components/ui';
-import type { MarcaClinica } from '@/types/futuro.types';
 import { Palette, Stethoscope, Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -37,37 +36,38 @@ export function MarcaClinicaPage() {
   // Organización dueña de la configuración: sale del claim `tenantId` de la sesión y nunca se
   // rellena con un valor por defecto (plan sección 2, guardarraíl 4).
   const organizacionId = useAuthStore((state) => state.user?.tenantId ?? '');
-  const ruta = organizacionId ? `/organizaciones/${organizacionId}/marca` : null;
 
   const [colorPrimario, setColorPrimario] = useState('#0A4D68');
   const [fuenteTitulos, setFuenteTitulos] = useState('Plus Jakarta Sans');
-  const [isLoading, setIsLoading] = useState(() => ruta !== null);
-  const [loadError, setLoadError] = useState<string | null>(() => (ruta ? null : MENSAJE_ERROR_CARGA));
+  const [isLoading, setIsLoading] = useState(() => organizacionId !== '');
+  const [loadError, setLoadError] = useState<string | null>(() =>
+    organizacionId ? null : MENSAJE_ERROR_CARGA,
+  );
   const [isSaving, setIsSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!ruta) return;
-    api
-      .get<MarcaClinica>(ruta)
-      .then((res) => {
-        setColorPrimario(res.data.color_primario);
-        setFuenteTitulos(res.data.fuente_titulos);
+    if (!organizacionId) return;
+    marcaClinicaService
+      .obtener(organizacionId)
+      .then((marca) => {
+        setColorPrimario(marca.color_primario);
+        setFuenteTitulos(marca.fuente_titulos);
       })
       .catch((err) => {
         console.error('Error al cargar la marca de la clínica:', resumenDeErrorHttp(err));
         setLoadError(MENSAJE_ERROR_CARGA);
       })
       .finally(() => setIsLoading(false));
-  }, [ruta]);
+  }, [organizacionId]);
 
   const handleGuardar = async () => {
-    if (!ruta) return;
+    if (!organizacionId) return;
     try {
       setIsSaving(true);
       setSaveError(null);
-      await api.put<MarcaClinica>(ruta, {
+      await marcaClinicaService.guardar(organizacionId, {
         color_primario: colorPrimario,
         fuente_titulos: fuenteTitulos,
       });
