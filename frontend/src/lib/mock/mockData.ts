@@ -1,12 +1,12 @@
 import type { Usuario } from '@/features/usuarios/usuarios.types';
 import type { Cita } from '@/features/citas/citas.types';
 import type { Consultorio } from '@/features/consultorios/consultorios.types';
-import type { Diagnostico } from '@/features/expediente/expediente.types';
+import type { Diagnostico, NotaConsulta } from '@/features/expediente/expediente.types';
 import type { HorarioMedico, Medico } from '@/features/medicos/medicos.types';
 import type { Organizacion } from '@/features/organizaciones/organizaciones.types';
 import type { Paciente } from '@/features/pacientes/pacientes.types';
 import type { Pago } from '@/features/pagos/pagos.types';
-import type { Prescription, SoapNote } from '@/types/futuro.types';
+import type { Prescription } from '@/types/futuro.types';
 
 export const mockOrganization: Organizacion = {
   id: 'org-001',
@@ -284,39 +284,81 @@ export const mockPayments: Pago[] = [
   },
 ];
 
-export const mockSoapNotes: SoapNote[] = [
+/**
+ * Notas de consulta del mock, con la forma de `NotaConsultaResponse` y sus ocho campos en orden.
+ *
+ * Son las filas que la pestaña de notas del expediente lee por paciente y rango: sin ellas, en
+ * `pnpm dev` con mocks la pantalla se vería vacía (o con su error de lectura). La original está
+ * cerrada y su corrección es una fila aparte enlazada por `correccionDe`, que es como las devuelve
+ * el backend: una corrección nunca reescribe la nota corregida. La última queda en borrador para
+ * poder ejercitar la edición en desarrollo.
+ *
+ * La cita es solo el ancla de la nota y la agenda de esta fixture cubre únicamente la jornada de
+ * hoy, así que las notas apuntan a esas citas. Escribir una nota **nueva** sí exige una cita
+ * `ATENDIDA`, y esa regla la aplica el adaptador, no la fixture.
+ */
+const DIA_MS = 86_400_000;
+const haceDias = (dias: number) => new Date(Date.now() - DIA_MS * dias).toISOString();
+
+export const mockNotasConsulta: NotaConsulta[] = [
   {
     id: 'note-001',
-    organizacion_id: 'org-001',
-    paciente_id: 'pac-001',
-    medico_id: 'med-001',
-    cita_id: 'apt-001',
-    subjetivo: 'Paciente femenina de 38 años refiere cefalea holocraneana de 3 días de evolución, EVA 6/10. Niega náusea.',
-    objetivo: 'Paciente consciente, orientada. Signos vitales estables. Campos pulmonares limpios, ruidos cardíacos rítmicos.',
-    signos_vitales: {
-      temperatura: 36.6,
-      presion: '120/80',
-      fc: 74,
-      fr: 18,
-      peso: 62.5,
-      talla: 1.63,
-      imc: 23.52,
-    },
-    analisis: 'Cefalea tensional primaria secundaria a estrés laboral. Presión arterial dentro de parámetros normales.',
-    plan: 'Se prescribe paracetamol 500mg vía oral cada 8h por 3 días. Medidas higiénico-dietéticas, hidratación abundante y reducción de pantallas.',
-    inmutable: true,
-    created_at: new Date(Date.now() - 86400000 * 5).toISOString(),
-    correcciones: [
-      {
-        id: 'corr-001',
-        nota_evolucion_id: 'note-001',
-        medico_id: 'med-001',
-        texto: 'Se indicó no exceder 3 gramos de paracetamol al día.',
-        created_at: new Date(Date.now() - 86400000 * 4).toISOString(),
-      },
-    ],
+    citaId: 'apt-001',
+    pacienteId: 'pac-001',
+    autorId: 'usr-doc-1',
+    contenido:
+      'Paciente femenina de 38 años con cefalea holocraneana de tres días de evolución, EVA 6/10. ' +
+      'Signos vitales estables y exploración sin hallazgos de alarma. Cefalea tensional primaria ' +
+      'secundaria a estrés laboral. Se indica paracetamol 500 mg cada 8 h por tres días, hidratación ' +
+      'abundante y reducción de pantallas.',
+    cerradaEn: haceDias(5),
+    correccionDe: null,
+    createdAt: haceDias(5),
+  },
+  {
+    id: 'note-002',
+    citaId: 'apt-001',
+    pacienteId: 'pac-001',
+    autorId: 'usr-doc-1',
+    contenido:
+      'Corrección: el paracetamol se indica 500 mg cada 8 h sin exceder 3 g al día. Se agrega ' +
+      'control en consulta si la cefalea persiste más de una semana.',
+    cerradaEn: haceDias(4),
+    correccionDe: 'note-001',
+    createdAt: haceDias(4),
+  },
+  {
+    id: 'note-003',
+    citaId: 'apt-002',
+    pacienteId: 'pac-002',
+    autorId: 'usr-doc-1',
+    contenido:
+      'Revisión general por fatiga persistente. Se solicita biometría hemática y perfil tiroideo; ' +
+      'se ajusta el tratamiento antihipertensivo en la próxima consulta.',
+    cerradaEn: haceDias(2),
+    correccionDe: null,
+    createdAt: haceDias(2),
+  },
+  {
+    id: 'note-004',
+    citaId: 'apt-003',
+    pacienteId: 'pac-003',
+    autorId: 'usr-doc-2',
+    contenido:
+      'Control de crecimiento de los 6 años. Peso y talla en percentil 50, esquema de vacunación ' +
+      'completo. Se expide certificado médico escolar.',
+    cerradaEn: null,
+    correccionDe: null,
+    createdAt: haceDias(1),
   },
 ];
+
+// ─────────────────────────────────────────
+// DEMOSTRACIÓN, SIN BACKEND
+// ─────────────────────────────────────────
+// CIE-10, diagnósticos y prescripciones no tienen contrato ni endpoint en el backend: son la vista
+// de demostración de la pantalla del expediente (S4). Solo existen aquí, para el mock de
+// desarrollo, y no los consume ninguna ruta real.
 
 export const mockCie10Catalog = [
   { codigo: 'G44.2', descripcion: 'Cefalea debida a tensión' },

@@ -10,7 +10,7 @@ import {
   mockOrganization,
   mockAppointments,
   mockPayments,
-  mockSoapNotes,
+  mockNotasConsulta,
   mockCie10Catalog,
   mockDiagnoses,
   mockPrescriptions,
@@ -20,8 +20,8 @@ import type { Paciente } from '@/features/pacientes/pacientes.types';
 import type { Consultorio } from '@/features/consultorios/consultorios.types';
 import type { Medico, HorarioMedico } from '@/features/medicos/medicos.types';
 import type { Usuario } from '@/features/usuarios/usuarios.types';
-import type { Diagnostico } from '@/features/expediente/expediente.types';
-import type { MarcaClinica, SoapNote, Prescription } from '@/types/futuro.types';
+import type { Diagnostico, NotaConsulta } from '@/features/expediente/expediente.types';
+import type { MarcaClinica, Prescription } from '@/types/futuro.types';
 import { fechaYHoraLocal } from '@/lib/fechaLocal';
 
 type MedicoMock = Medico & { duracionConsultaMin?: number };
@@ -146,7 +146,9 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
   // limita las opciones de cada bloque de horario.
   const asignaciones: { medicoId: string; consultorioId: string }[] = [...mockMedicoConsultorios];
   let appointments = [...mockAppointments];
-  let soapNotes = [...mockSoapNotes];
+  // Notas de consulta del contrato real (`NotaConsultaResponse`): la original y sus correcciones
+  // son filas de la misma lista, enlazadas por `correccionDe`.
+  let notas = [...mockNotasConsulta];
   const diagnosticos: Diagnostico[] = [...mockDiagnoses];
   const prescripciones: Prescription[] = [...mockPrescriptions];
   // Marca por organización: sin contrato real, cada tenant parte de los mismos valores por
@@ -1629,68 +1631,116 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
     }
 
     // ─────────────────────────────────────────
-    // EXPEDIENTE CLINICO & SOAP (sin contrato real: NOM-004/NOM-024, declarado fuera de alcance de
-    // V1 — ver `futuro.types.ts`. Las rutas filtran por `paciente_id` en query string porque la
-    // pantalla siempre entra desde un paciente elegido, nunca lista notas de toda la clínica.)
+    // EXPEDIENTE — NOTA DE CONSULTA (contrato real)
+    //
+    // Las siete rutas del `NotaConsultaController`: el alta y el listado cuelgan de la cita, el
+    // historial del paciente exige rango y el resto son planas sobre `/notas/{id}`. La nota es
+    // `NotaConsultaResponse` plana en camelCase —`contenido` libre, `cerradaEn`, `correccionDe`—,
+    // no la nota SOAP con secciones que el backend no tiene. El mock reproduce los rechazos que la
+    // pantalla muestra tal cual en desarrollo: solo se documenta una atención realizada, una sola
+    // original por cita, se edita solo el borrador y se corrige solo la original cerrada.
     // ─────────────────────────────────────────
-    if (
-      ruta.includes('/expediente/notas') &&
-      method === 'get' &&
-      !ruta.includes('/cerrar') &&
-      !ruta.includes('/correccion')
-    ) {
-      await delay();
-      const pacienteId = new URLSearchParams(url.split('?')[1] || '').get('paciente_id');
-      const filtradas = pacienteId ? soapNotes.filter((n) => n.paciente_id === pacienteId) : soapNotes;
-      config.adapter = async () => ({
-        data: [...filtradas],
-        status: 200,
-        statusText: 'OK',
-        headers: {},
-        config,
-      });
-      return config;
-    }
+    const notasDeLaCita = ruta.match(/^\/citas\/([^/]+)\/notas\/?$/);
+    const notasDelPaciente = ruta.match(/^\/pacientes\/([^/]+)\/notas\/?$/);
+    const notaPorId = ruta.match(/^\/notas\/([^/]+)\/?$/);
+    const cierreDeNota = ruta.match(/^\/notas\/([^/]+)\/cerrar\/?$/);
+    const correccionesDeNota = ruta.match(/^\/notas\/([^/]+)\/correcciones\/?$/);
 
-    if (ruta.includes('/expediente/notas') && method === 'post' && !ruta.includes('/cerrar') && !ruta.includes('/correccion')) {
+    /**
+     * `contenido` es el único campo del DTO y es obligatorio: en blanco no documenta nada, así que
+     * una cadena vacía responde 400 igual que un cuerpo sin el campo. Se guarda tal cual llegó.
+     */
+    const contenidoDeLaNota = (): string | null => {
+      const body = cuerpoDeLaPeticion();
+      const contenido = typeof body?.contenido === 'string' ? body.contenido : '';
+      return contenido.trim() === '' ? null : contenido;
+    };
+
+    /**
+     * La cuenta que firma sale del token (`sub`), como en el backend: `autorId` es la cuenta, no el
+     * médico. Sin sesión en la petición se usa la cuenta del médico de la cita, que es la que el
+     * token llevaría en el flujo real.
+     */
+    const autorDeLaNota = (cfg: InternalAxiosRequestConfig, porDefecto: string): string =>
+      subDeLaSesion(cfg) ?? porDefecto;
+
+    /** Cuenta de usuario del médico de la cita: el autor cuando la petición no trae token. */
+    const cuentaDelMedico = (medicoId: string): string =>
+      usuarios.find((u) => u.medicoId === medicoId)?.id ?? 'usr-doc-1';
+
+    const notaDelMock = (id: string) => notas.find((n) => n.id === id);
+
+    const reemplazarNota = (actualizada: NotaConsulta) => {
+      notas = notas.map((n) => (n.id === actualizada.id ? actualizada : n));
+    };
+
+    const respuestaNota = (
+      nota: NotaConsulta,
+      status = 200,
+      statusText = 'OK',
+      headers: Record<string, string> = {},
+    ) => {
+      config.adapter = async () => ({ data: nota, status, statusText, headers, config });
+      return config;
+    };
+
+    /** Orden del servidor: la original primero y, tras ella, sus correcciones por `createdAt`. */
+    const ordenDeLasNotas = (a: NotaConsulta, b: NotaConsulta) => {
+      const correccion = Number(a.correccionDe !== null) - Number(b.correccionDe !== null);
+      return correccion !== 0 ? correccion : Date.parse(a.createdAt) - Date.parse(b.createdAt);
+    };
+
+    // POST /citas/{citaId}/notas — 201 + Location. Nace en borrador: `cerradaEn` lo pone el cierre.
+    if (notasDeLaCita && method === 'post') {
       await delay();
-      const body = typeof config.data === 'string' ? JSON.parse(config.data) : config.data;
-      const newNote: SoapNote = {
+      const contenido = contenidoDeLaNota();
+      if (contenido === null) {
+        return rechazo(400, 'Bad Request', 'La nota exige `contenido`: sin texto no documenta nada');
+      }
+
+      const cita = citaDelMock(notasDeLaCita[1]);
+      if (!cita) return rechazo(404, 'Not Found', 'Cita no encontrada');
+
+      // Misma regla que el backend: el expediente documenta una atención que ya ocurrió.
+      if (cita.estado !== 'ATENDIDA') {
+        return rechazo(
+          409,
+          'Conflict',
+          `La nota documenta una atención realizada: la cita está ${cita.estado} y debe estar ATENDIDA`,
+        );
+      }
+
+      // Una sola original por cita: la enmienda va como corrección sobre la cerrada.
+      if (notas.some((n) => n.citaId === cita.id && n.correccionDe === null)) {
+        return rechazo(
+          409,
+          'Conflict',
+          `La cita ${cita.id} ya tiene su nota original: corrígela en lugar de registrar otra`,
+        );
+      }
+
+      const nueva: NotaConsulta = {
         id: `note-${Date.now()}`,
-        organizacion_id: 'org-001',
-        paciente_id: body.paciente_id,
-        medico_id: body.medico_id || 'med-001',
-        cita_id: body.cita_id,
-        subjetivo: body.subjetivo,
-        objetivo: body.objetivo,
-        signos_vitales: body.signos_vitales,
-        analisis: body.analisis,
-        plan: body.plan,
-        inmutable: false,
-        created_at: new Date().toISOString(),
+        citaId: cita.id,
+        pacienteId: cita.pacienteId,
+        autorId: autorDeLaNota(config, cuentaDelMedico(cita.medicoId)),
+        contenido,
+        cerradaEn: null,
+        correccionDe: null,
+        createdAt: new Date().toISOString(),
       };
-      soapNotes.unshift(newNote);
-      config.adapter = async () => ({
-        data: newNote,
-        status: 201,
-        statusText: 'Created',
-        headers: {},
-        config,
-      });
-      return config;
+      notas.unshift(nueva);
+      return respuestaNota(nueva, 201, 'Created', { Location: `/api/v1/notas/${nueva.id}` });
     }
 
-    // Cerrar nota SOAP (hacer inmutable según NOM-004)
-    if (ruta.includes('/expediente/notas/') && ruta.includes('/cerrar') && method === 'post') {
+    // GET /citas/{citaId}/notas — la original y sus correcciones, en el orden del servidor.
+    if (notasDeLaCita && method === 'get') {
       await delay();
-      const match = ruta.match(/\/expediente\/notas\/([^/]+)\/cerrar/);
-      const noteId = match ? match[1] : '';
-
-      soapNotes = soapNotes.map((n) => (n.id === noteId ? { ...n, inmutable: true } : n));
-      const closedNote = soapNotes.find((n) => n.id === noteId);
+      const cita = citaDelMock(notasDeLaCita[1]);
+      if (!cita) return rechazo(404, 'Not Found', 'Cita no encontrada');
 
       config.adapter = async () => ({
-        data: closedNote,
+        data: notas.filter((n) => n.citaId === cita.id).sort(ordenDeLasNotas),
         status: 200,
         statusText: 'OK',
         headers: {},
@@ -1699,36 +1749,44 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
       return config;
     }
 
-    // Agregar corrección a nota cerrada (NOM-004)
-    if (ruta.includes('/expediente/notas/') && ruta.includes('/correccion') && method === 'post') {
+    // GET /notas/{id}
+    if (notaPorId && method === 'get') {
       await delay();
-      const match = ruta.match(/\/expediente\/notas\/([^/]+)\/correccion/);
-      const noteId = match ? match[1] : '';
-      const body = typeof config.data === 'string' ? JSON.parse(config.data) : config.data;
+      const nota = notaDelMock(notaPorId[1]);
+      if (!nota) return rechazo(404, 'Not Found', 'Nota no encontrada');
+      return respuestaNota(nota);
+    }
 
-      soapNotes = soapNotes.map((n) => {
-        if (n.id === noteId) {
-          const correcciones = n.correcciones || [];
-          return {
-            ...n,
-            correcciones: [
-              ...correcciones,
-              {
-                id: `corr-${Date.now()}`,
-                nota_evolucion_id: noteId,
-                medico_id: body.medico_id || 'med-001',
-                texto: body.texto,
-                created_at: new Date().toISOString(),
-              },
-            ],
-          };
-        }
-        return n;
-      });
+    // GET /pacientes/{pacienteId}/notas?desde=&hasta= — rango semiabierto por `createdAt`, con los
+    // dos extremos obligatorios: el contrato no ofrece una lectura sin rango.
+    if (notasDelPaciente && method === 'get') {
+      await delay();
+      const desde = parametro('desde');
+      const hasta = parametro('hasta');
+      const desdeMs = Date.parse(desde ?? '');
+      const hastaMs = Date.parse(hasta ?? '');
+      if (Number.isNaN(desdeMs) || Number.isNaN(hastaMs)) {
+        return rechazo(
+          400,
+          'Bad Request',
+          'El historial es obligatorio: `desde` y `hasta` en ISO-8601',
+        );
+      }
+      if (desdeMs >= hastaMs) {
+        return rechazo(
+          400,
+          'Bad Request',
+          `El rango del historial está invertido: ${desde} no es anterior a ${hasta}`,
+        );
+      }
 
-      const updated = soapNotes.find((n) => n.id === noteId);
       config.adapter = async () => ({
-        data: updated,
+        data: notas
+          .filter((n) => {
+            const instante = Date.parse(n.createdAt);
+            return n.pacienteId === notasDelPaciente[1] && instante >= desdeMs && instante < hastaMs;
+          })
+          .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
         status: 200,
         statusText: 'OK',
         headers: {},
@@ -1737,7 +1795,102 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
       return config;
     }
 
-    // Búsqueda en catálogo CIE-10
+    // PUT /notas/{id} — solo el borrador se reescribe; la cerrada se corrige con otra fila.
+    if (notaPorId && method === 'put') {
+      await delay();
+      const nota = notaDelMock(notaPorId[1]);
+      if (!nota) return rechazo(404, 'Not Found', 'Nota no encontrada');
+
+      const contenido = contenidoDeLaNota();
+      if (contenido === null) {
+        return rechazo(400, 'Bad Request', 'La nota exige `contenido`: sin texto no documenta nada');
+      }
+      if (nota.cerradaEn !== null) {
+        return rechazo(
+          409,
+          'Conflict',
+          'La nota está cerrada y no se edita: su enmienda es una corrección sobre la original',
+        );
+      }
+
+      const actualizada: NotaConsulta = { ...nota, contenido };
+      reemplazarNota(actualizada);
+      return respuestaNota(actualizada);
+    }
+
+    // POST /notas/{id}/cerrar — 200 idempotente: cerrar la que ya estaba cerrada devuelve la misma
+    // nota y conserva su `cerradaEn`, sin volver a sellarla.
+    if (cierreDeNota && method === 'post') {
+      await delay();
+      const nota = notaDelMock(cierreDeNota[1]);
+      if (!nota) return rechazo(404, 'Not Found', 'Nota no encontrada');
+      if (nota.cerradaEn !== null) return respuestaNota(nota);
+
+      const cerrada: NotaConsulta = { ...nota, cerradaEn: new Date().toISOString() };
+      reemplazarNota(cerrada);
+      return respuestaNota(cerrada);
+    }
+
+    // POST /notas/{id}/correcciones — 201 + Location con la corrección, que es otra nota: la
+    // original sigue cerrada y con su texto.
+    if (correccionesDeNota && method === 'post') {
+      await delay();
+      const original = notaDelMock(correccionesDeNota[1]);
+      if (!original) return rechazo(404, 'Not Found', 'Nota no encontrada');
+
+      // Una corrección no se corrige: la enmienda va sobre la nota original.
+      if (original.correccionDe !== null) {
+        return rechazo(
+          409,
+          'Conflict',
+          `La nota ${original.id} es una corrección: corrige la nota original ${original.correccionDe}`,
+        );
+      }
+      if (original.cerradaEn === null) {
+        return rechazo(
+          409,
+          'Conflict',
+          'La nota está en borrador y todavía se puede editar: ciérrala antes de corregirla',
+        );
+      }
+
+      const contenido = contenidoDeLaNota();
+      if (contenido === null) {
+        return rechazo(
+          400,
+          'Bad Request',
+          'La corrección exige `contenido`: sin texto no documenta nada',
+        );
+      }
+
+      const ahora = new Date().toISOString();
+      const correccion: NotaConsulta = {
+        id: `note-${Date.now()}`,
+        citaId: original.citaId,
+        pacienteId: original.pacienteId,
+        autorId: autorDeLaNota(config, original.autorId),
+        contenido,
+        // Nace cerrada: es una enmienda firmada, no un borrador editable.
+        cerradaEn: ahora,
+        correccionDe: original.id,
+        createdAt: ahora,
+      };
+      notas.unshift(correccion);
+      return respuestaNota(correccion, 201, 'Created', {
+        Location: `/api/v1/notas/${correccion.id}`,
+      });
+    }
+
+    // ─────────────────────────────────────────
+    // DEMOSTRACIÓN, SIN BACKEND — CIE-10, diagnósticos y prescripciones
+    //
+    // Estas tres rutas no tienen contrato ni endpoint en el backend: son la vista de demostración
+    // de la pantalla del expediente (S4), no clínica real. Solo existen en este mock de desarrollo
+    // y filtran por `paciente_id` en query string porque la pantalla siempre entra desde un paciente
+    // elegido, nunca lista diagnósticos de toda la clínica.
+    // ─────────────────────────────────────────
+
+    // Búsqueda en catálogo CIE-10 (demostración, sin backend)
     if (ruta.includes('/expediente/cie10/buscar') && method === 'get') {
       await delay(100);
       const searchParams = new URLSearchParams(url.split('?')[1] || '');
@@ -1757,7 +1910,7 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
     }
 
     // ─────────────────────────────────────────
-    // DIAGNÓSTICOS (sin contrato real, mismo alcance que Notas SOAP)
+    // DIAGNÓSTICOS (demostración, sin backend)
     // ─────────────────────────────────────────
     if (ruta.includes('/expediente/diagnosticos') && method === 'get') {
       await delay();
@@ -1796,7 +1949,7 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
     }
 
     // ─────────────────────────────────────────
-    // PRESCRIPCIONES (sin contrato real, mismo alcance que Notas SOAP)
+    // PRESCRIPCIONES (demostración, sin backend)
     // ─────────────────────────────────────────
     if (
       ruta.includes('/expediente/prescripciones') &&
