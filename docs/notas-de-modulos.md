@@ -27,7 +27,9 @@ código; **no sustituyen la review humana ni la review externa**.
   acciones del ciclo—; la interfaz sigue sobre el mock hasta que haya una tarea de adaptación aparte. La
   matriz de la tarjeta quedó alineada con el código: el médico lee su agenda y solo registra la atención.
   Verificación de esta tarea: backend **1278 tests**, 0 fallos, 0 errores, 0 omitidos. Notas al final de
-  este archivo.
+  este archivo. **Corregido el 2026-12-12:** la interfaz ya no está sobre el mock —la Agenda usa las seis
+  rutas del contrato, con `fechaHora` en `camelCase`—; ver la nota de la fase de frontend al final de la
+  sección `cita`.
 - Módulo `expediente`: alcance **COMPLETO** en backend —siete rutas, migración `V13` y auditoría de las
   siete operaciones—. La entrega es la nota de consulta de la cita; el diagnóstico, la receta y los adjuntos
   quedan fuera y el paciente todavía no puede leer su propio expediente. Última corrida completa registrada
@@ -1928,6 +1930,38 @@ sin datos del paciente y la forma de la excepción).]
   + `ADD` de los dos `CHECK` sobre una tabla con datos es exactamente la clase de sentencia donde los dos
   motores pueden divergir; la validación contra PostgreSQL queda pendiente.
 
+### Nota (2026-12-12) — la Agenda ya habla el contrato real
+
+El primer punto de «Lo que queda abierto o sin verificar» quedó vencido y se corrige aquí sin borrarlo: la
+pantalla ya no está sobre el mock, y adaptarla dejó de ser «una tarea aparte».
+
+**Qué quedó conectado.** La Agenda usa las seis rutas del `CitaController` desde
+`frontend/src/features/citas/citas.service.ts`, con el cuerpo y la respuesta del contrato publicado:
+`CitaResponse` plano —ids, `fechaHora`, `duracionMin`, `estado`, `canceladaEn`, `canceladaPor`,
+`citaOrigenId`— y **sin** `paciente`, `medico`, `consultorio` ni `pago` embebidos. Los nombres que la
+tabla muestra se resuelven en la pantalla contra las colecciones de pacientes, médicos y consultorios que
+ya carga, no en el servicio, que devuelve el contrato tal cual llega. Los parámetros viajan con los
+nombres del backend (`medicoId`, `desde`, `hasta`, `fechaHora`): un `paciente_id` en estos flujos es un
+error, no una variante aceptada. `ATENDIDA` está en el selector, la regla de la atención futura se ve en el
+detalle de la cita —no se ofrece marcar atendida ni «no asistió» una cita que todavía no empieza— y el 409
+del servidor se muestra tal cual. `AusenciasPanel` dejó de pedir `GET /citas`, que no existe, y su aviso de
+solapamiento va por la agenda del médico y su rango. [Probada:
+`test/features/agenda/conductaDeLaAgenda.test.tsx`, `test/features/citas/citas.service.test.ts`,
+`test/features/agenda/mockDeCitas.test.ts` y `test/features/medicos/AusenciasPanel.agenda.test.tsx`.]
+
+**El mock no se retiró.** Sigue siendo el conmutador de desarrollo: con `VITE_USE_MOCKS=true` y servidor de
+desarrollo, el adaptador responde con datos de prueba alineados al contrato —las seis rutas de citas y las
+siete del expediente, con los rechazos que el backend aplica—; en build, o con la variable apagada, la
+pantalla va al backend. En producción la rama del mock es código muerto y el bundler la descarta. [Probada:
+`frontend/src/lib/mock/mockAdapter.ts`, `test/lib/mock/mockAdapter.expediente.test.ts` y
+`test/lib/mock/mockAdapter.test.ts`.]
+
+**Qué sigue siendo demostración.** Nada del flujo de citas: las cifras de la agenda —el total, los
+contadores por estado y el resumen del día— se calculan sobre las citas del contrato, no sobre datos de
+prueba. Lo que sigue siendo demostración es el expediente: el catálogo CIE-10, los diagnósticos, las
+prescripciones y las recetas que se imprimen de ellas. Está declarado en la nota que cierra la sección
+siguiente.
+
 ### Medición del ratio de comentarios (ADR-022)
 
 Mismo criterio del ADR —línea de comentario es la que pertenece a un bloque `//`, `/* */` o `/** */`,
@@ -2225,6 +2259,36 @@ y esa es la migración siguiente. [Probada: la `V13` no declara disparadores; `N
   instante real para no depender de la hora de la corrida. Inyectar un reloj queda como deuda declarada, no como
   olvido. [Probada: `NotaConsultaService.cerrar` y `AislamientoYMatrizRbacTest`, que siembra la cita atendida en
   un día anterior de la semana.]
+
+### Nota (2026-12-12) — el expediente ya habla el contrato real
+
+La decisión sobre `camelCase` y el refactor del cliente decía que adaptar la pantalla era una tarea aparte
+y dejaba el `snake_case` como pendiente. Quedó pagada, y se anota aquí sin borrar el registro: la pantalla
+del expediente usa las siete rutas del `NotaConsultaController` desde
+`frontend/src/features/expediente/expediente.service.ts`, con `NotaConsultaRequest` (`contenido`) y
+`NotaConsultaResponse` de ocho campos —`cerradaEn` y `correccionDe`, sin secciones SOAP ni correcciones
+anidadas—, en `camelCase`. La edición solo toca el borrador, el cierre es idempotente y la corrección es
+una fila nueva. `ExpedientePage` quedó como orquestador de 231 líneas y cada pestaña carga lo suyo: un
+fallo de la demostración ya no vacía las notas reales, ni al revés. [Probada:
+`test/features/expediente/expediente.service.test.ts`, `NotasPanel.test.tsx`,
+`ExpedientePage.pestanas.test.tsx` y `ExpedientePage.historial.test.tsx`.]
+
+**El corte entre lo real y lo demostrado sigue en pie.** El catálogo CIE-10, los diagnósticos y las
+prescripciones no tienen backend: viven en el mock de desarrollo y en su propia capa
+(`expedienteDemo.service.ts`, `expedienteDemo.queries.ts`), con su aviso en pantalla
+(`AvisoDeDemostracion.tsx`). Las recetas que se imprimen desde una prescripción salen de esos mismos datos
+—con sus cifras de dosis, frecuencia y duración—, y el PDF del expediente rotula «datos de demostración»
+las secciones de diagnóstico y de prescripción. **Los cuerpos de esas rutas de demostración conservan el
+`snake_case` con el que los inventó el mock**: es deliberado, porque no hay contrato al que alinearlas y el
+refactor a `camelCase` cubrió los dos flujos reales.
+
+**Límite operativo declarado.** La cita sobre la que se escribe la nota se elige entre las citas
+`ATENDIDA` del paciente que están en la agenda del médico de la sesión y en los últimos 90 días. Si la
+atención no está ahí —la de otro médico, o una de hace más de 90 días— la pantalla no la ofrece y desde el
+expediente no se puede escribir la nota. Es una decisión de pantalla y no una regla del contrato, así que
+queda para contrastar con el equipo en «Decisiones de interfaz a validar con el equipo» del backlog
+transversal. [Probada: `frontend/src/features/expediente/citasParaLaNota.queries.ts` y
+`NotaFormModal.tsx`, sobre el 409 de «cita no atendida» de `POST /citas/{citaId}/notas`.]
 
 ### Medición del ratio de comentarios (ADR-022)
 
