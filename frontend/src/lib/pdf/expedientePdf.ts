@@ -12,8 +12,9 @@ import autoTable from 'jspdf-autotable';
 import type { Paciente } from '@/features/pacientes/pacientes.types';
 import type { Medico } from '@/features/medicos/medicos.types';
 import type { Organizacion } from '@/features/organizaciones/organizaciones.types';
-import type { Diagnostico } from '@/features/expediente/expediente.types';
-import type { SoapNote, Prescription } from '@/types/futuro.types';
+import type { Diagnostico, NotaConsulta } from '@/features/expediente/expediente.types';
+import { AUTOR_NO_IDENTIFICADO } from '@/features/expediente/autoria';
+import type { Prescription } from '@/types/futuro.types';
 
 const MARGEN = 14;
 const ANCHO_UTIL = 210 - MARGEN * 2; // A4 en mm
@@ -231,17 +232,28 @@ export interface DatosExpediente {
   organizacion: Organizacion;
   paciente: Paciente;
   medicosPorId: Map<string, Medico>;
-  soapNotes: SoapNote[];
+  /** Notas del contrato real (`NotaConsulta`): texto libre, cierre y corrección como fila aparte. */
+  notas: NotaConsulta[];
+  /** Nombre visible de quien firmó cada nota, indexado por `autorId` (la cuenta, no el médico). */
+  autoresPorId: Map<string, string>;
+  /** Diagnósticos y prescripciones siguen siendo datos de demostración: sin backend. */
   diagnosticos: Diagnostico[];
   prescripciones: Prescription[];
 }
 
-/** Genera y descarga el expediente clínico completo de un paciente (notas, diagnósticos, Rx). */
+/**
+ * Genera y descarga el expediente clínico de un paciente.
+ *
+ * Las notas salen del contrato real —`contenido`, `cerradaEn` y `correccionDe`—, y el documento las
+ * imprime tal cual, sin reconstruir secciones SOAP que el backend no guarda. Los diagnósticos y las
+ * prescripciones siguen viniendo de la demostración y se rotulan como tales en el documento.
+ */
 export function descargarExpedientePdf({
   organizacion,
   paciente,
   medicosPorId,
-  soapNotes,
+  notas,
+  autoresPorId,
   diagnosticos,
   prescripciones,
 }: DatosExpediente) {
@@ -259,50 +271,55 @@ export function descargarExpedientePdf({
   doc.text(`Generado: ${new Date().toLocaleString('es-MX')}`, MARGEN, y);
   y += 10;
 
-  // ───────────────────────────── Notas SOAP
+  // ───────────────────────────── Notas de consulta (contrato real)
   doc.setFontSize(12);
   doc.setFont('helvetica', 'bold');
-  doc.text('Notas de evolución (SOAP)', MARGEN, y);
+  doc.text('Notas de consulta', MARGEN, y);
   y += 7;
 
-  if (soapNotes.length === 0) {
+  const notasOrdenadas = [...notas].sort(
+    (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+  );
+  const notasOriginales = notasOrdenadas.filter((nota) => nota.correccionDe === null);
+  const correccionesDe = (id: string) =>
+    notasOrdenadas.filter((nota) => nota.correccionDe === id);
+
+  if (notasOrdenadas.length === 0) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
     doc.text('Sin notas registradas.', MARGEN, y);
     y += 8;
   }
 
-  for (const nota of soapNotes) {
+  for (const nota of notasOriginales) {
     y = asegurarEspacio(doc, y, 40);
     doc.setFontSize(9);
     doc.setFont('helvetica', 'bold');
     doc.text(
-      `${new Date(nota.created_at).toLocaleString('es-MX')} · ${nota.inmutable ? 'Cerrada' : 'Abierta'}`,
+      `${new Date(nota.createdAt).toLocaleString('es-MX')} · ${nota.cerradaEn ? 'Cerrada' : 'Borrador'}`,
       MARGEN,
       y,
     );
     doc.setFont('helvetica', 'normal');
-    doc.text(identificacionMedico(medicosPorId.get(nota.medico_id)), MARGEN + 90, y);
+    doc.text(autoresPorId.get(nota.autorId) ?? AUTOR_NO_IDENTIFICADO, MARGEN + 90, y);
     y += 6;
 
     y = asegurarEspacio(doc, y, 20);
-    y = escribirParrafo(doc, 'S · Subjetivo', nota.subjetivo, y);
-    y = asegurarEspacio(doc, y, 20);
-    y = escribirParrafo(doc, 'O · Objetivo', nota.objetivo, y);
-    y = asegurarEspacio(doc, y, 20);
-    y = escribirParrafo(doc, 'A · Análisis', nota.analisis, y);
-    y = asegurarEspacio(doc, y, 20);
-    y = escribirParrafo(doc, 'P · Plan', nota.plan, y);
+    y = escribirParrafo(doc, 'Contenido', nota.contenido, y);
 
-    if (nota.correcciones && nota.correcciones.length > 0) {
-      y = asegurarEspacio(doc, y, 10 + nota.correcciones.length * 5);
+    const correcciones = correccionesDe(nota.id);
+    if (correcciones.length > 0) {
+      y = asegurarEspacio(doc, y, 10 + correcciones.length * 5);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9);
       doc.text('Correcciones', MARGEN, y);
       y += 5;
       doc.setFont('helvetica', 'normal');
-      for (const c of nota.correcciones) {
-        const lineas = doc.splitTextToSize(`Aclaración: ${c.texto}`, ANCHO_UTIL);
+      for (const correccion of correcciones) {
+        const lineas = doc.splitTextToSize(
+          `${autoresPorId.get(correccion.autorId) ?? AUTOR_NO_IDENTIFICADO}: ${correccion.contenido}`,
+          ANCHO_UTIL,
+        );
         doc.text(lineas, MARGEN, y);
         y += lineas.length * 4.5;
       }
@@ -314,11 +331,11 @@ export function descargarExpedientePdf({
     y += 8;
   }
 
-  // ───────────────────────────── Diagnósticos
+  // ───────────────────────────── Diagnósticos (demostración)
   y = asegurarEspacio(doc, y, 20);
   doc.setFontSize(12);
   doc.setFont('helvetica', 'bold');
-  doc.text('Diagnósticos', MARGEN, y);
+  doc.text('Diagnósticos (datos de demostración)', MARGEN, y);
   y += 4;
 
   autoTable(doc, {
@@ -343,7 +360,7 @@ export function descargarExpedientePdf({
   const yTrasDiagnosticos = (doc as JsPdfConUltimaTabla).lastAutoTable!.finalY + 10;
   doc.setFontSize(12);
   doc.setFont('helvetica', 'bold');
-  doc.text('Prescripciones', MARGEN, yTrasDiagnosticos);
+  doc.text('Prescripciones (datos de demostración)', MARGEN, yTrasDiagnosticos);
 
   autoTable(doc, {
     startY: yTrasDiagnosticos + 4,
