@@ -8,7 +8,7 @@ import {
   type PlanDisponible,
   type RegistroClinicaValues,
 } from './registro.schema';
-import { api } from '@/lib/axios';
+import { registroService } from './registro.service';
 import { mensajeDelBackend, resumenDeErrorHttp } from '@/lib/apiError';
 import { Button, Input, Select, Alert, Card, CardContent } from '@/components/ui';
 import { Stethoscope, Building2, Users, UserCog, CheckCircle2 } from 'lucide-react';
@@ -78,10 +78,10 @@ export function RegistroClinicaPage() {
 
   useEffect(() => {
     let vigente = true;
-    api
-      .get<PlanDisponible[]>('/onboarding/planes')
-      .then((respuesta) => {
-        if (vigente) aplicarPlanes(respuesta.data);
+    registroService
+      .listarPlanes()
+      .then((planesRecibidos) => {
+        if (vigente) aplicarPlanes(planesRecibidos);
       })
       .catch((err: unknown) => {
         if (vigente) mostrarErrorDePlanes(err);
@@ -98,9 +98,9 @@ export function RegistroClinicaPage() {
   const reintentarPlanes = () => {
     setCargandoPlanes(true);
     setErrorPlanes(null);
-    api
-      .get<PlanDisponible[]>('/onboarding/planes')
-      .then((respuesta) => aplicarPlanes(respuesta.data))
+    registroService
+      .listarPlanes()
+      .then(aplicarPlanes)
       .catch((err: unknown) => mostrarErrorDePlanes(err))
       .finally(() => setCargandoPlanes(false));
   };
@@ -118,12 +118,9 @@ export function RegistroClinicaPage() {
     try {
       setIsSubmitting(true);
       setErrorMessage(null);
-      const respuesta = await api.post<{ organizacionId: string; nombreClinica: string }>(
-        '/onboarding/registro-clinica',
-        cuerpoDeRegistro(values),
-      );
+      const registrada = await registroService.registrarClinica(cuerpoDeRegistro(values));
       setResultado({
-        nombreClinica: respuesta.data.nombreClinica,
+        nombreClinica: registrada.nombreClinica,
         correoAdmin: values.correoAdmin.trim(),
       });
     } catch (err) {

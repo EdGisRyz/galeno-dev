@@ -7,14 +7,12 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { api } from '@/lib/axios';
+import { clinicaPublicaService, type MedicoPublico } from './clinicaPublica.service';
 import { resumenDeErrorHttp } from '@/lib/apiError';
 import { Button, Input, Badge, Modal, Card, CardContent } from '@/components/ui';
-import type { Medico, HorarioMedico } from '@/features/medicos/medicos.types';
+import type { HorarioMedico } from '@/features/medicos/medicos.types';
 import type { Organizacion } from '@/features/organizaciones/organizaciones.types';
 import { Stethoscope, Search, Clock, IdCard, MapPin } from 'lucide-react';
-
-type MedicoPublico = Medico & { horarios: HorarioMedico[]; consultorio?: string };
 
 const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
@@ -74,20 +72,17 @@ export function ClinicaPublicaPage() {
   useEffect(() => {
     if (!organizacionId) return;
 
-    Promise.all([
-      api.get<Organizacion>(`/publico/clinicas/${organizacionId}`, { validateStatus: () => true }),
-      api.get<MedicoPublico[]>(`/publico/clinicas/${organizacionId}/medicos`),
-    ])
-      .then(([orgRes, medicosRes]) => {
-        // El adaptador de mock resuelve siempre (nunca rechaza), status incluido: un 404 de
-        // clínica inexistente llega aquí como respuesta normal, no como excepción. `validateStatus`
-        // evita que axios lo trate como error contra el backend real, donde sí rechazaría.
-        if (orgRes.status === 404) {
+    clinicaPublicaService
+      .obtenerDirectorio(organizacionId)
+      .then((directorio) => {
+        // `null` es «esa clínica no existe», no un fallo: el 404 lo traduce el servicio, que es
+        // quien conoce el estado HTTP. La pantalla solo pinta el aviso de clínica inexistente.
+        if (!directorio) {
           setNotFound(true);
           return;
         }
-        setOrganizacion(orgRes.data);
-        setMedicos(medicosRes.data);
+        setOrganizacion(directorio.organizacion);
+        setMedicos(directorio.medicos);
       })
       .catch((err) => {
         console.error('Error al cargar directorio público:', resumenDeErrorHttp(err));
