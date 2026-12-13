@@ -739,24 +739,6 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
     }
 
     // ─────────────────────────────────────────
-    // MEDICOS (listado plano, sin contrato real: la Agenda lo consume así porque Citas no tiene
-    // backend todavía)
-    // ─────────────────────────────────────────
-    // Comparación exacta: las rutas anidadas de Médicos y Horarios usan patrones distintos más
-    // abajo y no deben quedar atrapadas por un `.includes('/medicos')` ni colisionar con él.
-    if (ruta === '/medicos' && method === 'get') {
-      await delay();
-      config.adapter = async () => ({
-        data: [...medicos],
-        status: 200,
-        statusText: 'OK',
-        headers: {},
-        config,
-      });
-      return config;
-    }
-
-    // ─────────────────────────────────────────
     // MEDICOS (HU3-5, contrato real)
     // ─────────────────────────────────────────
     // Mismo contrato que Consultorios: colección anidada a la organización dueña
@@ -1214,21 +1196,7 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
     // CONSULTORIOS (HU3-5)
     // ─────────────────────────────────────────
     // Mismo contrato real que Pacientes: colección anidada a la organización dueña
-    // (`/organizaciones/{id}/consultorios`) e ítem plano (`/consultorios/{id}`). La comparación es
-    // exacta para no colisionar con el listado plano `/consultorios` que todavía consume la Agenda
-    // (sin contrato real de Citas) ni con la ruta anidada.
-    if (ruta === '/consultorios' && method === 'get') {
-      await delay();
-      config.adapter = async () => ({
-        data: [...consultorios],
-        status: 200,
-        statusText: 'OK',
-        headers: {},
-        config,
-      });
-      return config;
-    }
-
+    // (`/organizaciones/{id}/consultorios`) e ítem plano (`/consultorios/{id}`).
     const coleccionDeConsultorios = ruta.match(/^\/organizaciones\/([^/]+)\/consultorios\/?$/);
     const consultorioPorId = ruta.match(/^\/consultorios\/([^/]+)\/?$/);
 

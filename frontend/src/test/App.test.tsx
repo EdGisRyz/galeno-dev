@@ -11,9 +11,10 @@ import { renderConQueryClient } from './testUtils';
 /**
  * T7 · cableado de roles en `App` (ADR-013).
  *
- * `/agenda` la comparten `ADMIN` y `MEDICO`. S5 suma `RECEPCIONISTA` a las cinco secciones
- * clínicas —agenda, pacientes, consultorios, médicos y expediente— y deja Administración y
- * Usuarios solo para `ADMIN`: recepción no tiene celdas sobre cuentas ni sobre la organización.
+ * `/agenda` la comparten `ADMIN` y `MEDICO`. S5 suma `RECEPCIONISTA` a cuatro secciones clínicas
+ * —agenda, pacientes, consultorios y médicos— y deja Administración, Usuarios y Expediente fuera
+ * de su alcance: recepción no tiene celdas sobre cuentas ni sobre la organización, y el backend
+ * (`SecurityConfig`) le niega explícitamente la lectura de notas de consulta.
  * `PACIENTE` sigue sin pantalla: se le manda al login con `reason=sin_acceso` en vez de dejarlo
  * entrar a una agenda clínica que la matriz de ADR-013 no le concede.
  *
@@ -65,13 +66,22 @@ const SECCIONES_CLINICAS = [
   { ruta: '/pacientes', marcador: 'pantalla-pacientes' },
   { ruta: '/consultorios', marcador: 'pantalla-consultorios' },
   { ruta: '/medicos', marcador: 'pantalla-medicos' },
-  { ruta: '/expediente', marcador: 'pantalla-expediente' },
 ];
 
 /** Secciones que S5 mantiene vedadas para recepción (solo ADMIN). */
 const SECCIONES_DE_ADMINISTRACION = [
   { ruta: '/administracion/marca', marcador: 'pantalla-marca' },
   { ruta: '/administracion/usuarios', marcador: 'pantalla-usuarios' },
+];
+
+/**
+ * Secciones vedadas a recepción además de Administración: Expediente queda solo para ADMIN y
+ * MEDICO porque el backend (`SecurityConfig`) le niega explícitamente la lectura de notas de
+ * consulta ("RECEPCIONISTA no entra").
+ */
+const SECCIONES_VEDADAS_A_RECEPCION = [
+  ...SECCIONES_DE_ADMINISTRACION,
+  { ruta: '/expediente', marcador: 'pantalla-expediente' },
 ];
 
 /** Sesión anónima con el refresco de arranque todavía en vuelo, como al abrir la pestaña. */
@@ -157,21 +167,23 @@ describe('App · recepción entra a las secciones clínicas (S5)', () => {
     expect(await screen.findByText(marcador)).toBeInTheDocument();
   });
 
-  it.each(SECCIONES_DE_ADMINISTRACION)(
+  it.each(SECCIONES_VEDADAS_A_RECEPCION)(
     'un RECEPCIONISTA no llega a $ruta: vuelve al login',
     async ({ ruta, marcador }) => {
       montarAppConSesion('RECEPCIONISTA', ruta);
 
       expect(await screen.findByText('Iniciar Sesión')).toBeInTheDocument();
-      // La sección vedada no se renderiza: la guarda anidada de ADMIN decide primero.
+      // La sección vedada no se renderiza: la guarda anidada decide primero.
       expect(screen.queryByText(marcador)).not.toBeInTheDocument();
     },
   );
 
-  it('en la barra ve lo mismo que un MEDICO y ninguna sección de administración', async () => {
+  it('en la barra ve los mismos enlaces que un médico, pero sin Expediente ni administración', async () => {
     montarAppConSesion('MEDICO');
     await screen.findByText('agenda-clinica');
     const barraDelMedico = etiquetasDeLaBarra();
+    // Expediente sí se anuncia para MEDICO (aunque sea como texto sin enlace: "próximamente").
+    expect(screen.getByText('Expediente Clínico')).toBeInTheDocument();
     cleanup();
 
     reiniciarSesion();
@@ -179,14 +191,13 @@ describe('App · recepción entra a las secciones clínicas (S5)', () => {
     await screen.findByText('agenda-clinica');
     const barraDeRecepcion = etiquetasDeLaBarra();
 
-    // Recepción ve exactamente el mismo menú que un médico: ni más ni menos módulos.
+    // Recepción ve exactamente los mismos enlaces reales que un médico: ni más ni menos módulos.
     expect(barraDeRecepcion).toEqual(barraDelMedico);
-    // Expediente y cobros se anuncian pero no navegan (no tienen backend todavía), así que el
-    // nombre está en la barra sin ser un enlace: se comprueba la mitad que importa acá. Agenda sí
-    // navega: tiene una vista de demostración real, con su propio aviso dentro de la pantalla.
+    // Cobros se anuncia pero no navega (no tiene backend todavía), así que el nombre está en la
+    // barra sin ser un enlace. Expediente, en cambio, ni se anuncia: el backend le niega la
+    // lectura de notas de consulta, así que la sección directamente no existe para este rol.
     expect(screen.getByRole('link', { name: /Agenda y Citas/ })).toBeInTheDocument();
-    expect(screen.getByText('Expediente Clínico')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Expediente Clínico' })).toBeNull();
+    expect(screen.queryByText('Expediente Clínico')).not.toBeInTheDocument();
     expect(barraDeRecepcion).not.toContain('Administración');
     expect(barraDeRecepcion).not.toContain('Usuarios');
     // El badge del perfil identifica el rol de la sesión, no un valor por defecto.

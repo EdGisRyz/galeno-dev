@@ -295,12 +295,13 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PUT, RUTA_USUARIOS + "/*").hasRole(ROL_ADMIN)
                         .requestMatchers(HttpMethod.DELETE, RUTA_USUARIOS + "/*").hasRole(ROL_ADMIN)
                         .requestMatchers(HttpMethod.POST, RUTA_USUARIOS + "/*/activar").hasRole(ROL_ADMIN)
-                        // Citas: la agenda completa la opera el mostrador y la administración; el
-                        // médico lee la suya y solo registra la atención, y esa mitad la aplica
-                        // CitaService contra el vínculo y el rol del token. PACIENTE no lleva celda:
-                        // la ausencia la cierra el fallback.
+                        // Citas: el mostrador y la administración operan la agenda completa; el
+                        // médico agenda y lee la suya propia y solo registra la atención, y esa
+                        // mitad la aplica CitaService contra el vínculo y el rol del token
+                        // (`exigirAgendaPropia` ya rechaza a un MEDICO que intente agendar para
+                        // otro). PACIENTE no lleva celda: la ausencia la cierra el fallback.
                         .requestMatchers(HttpMethod.POST, RUTA_ORGANIZACIONES + "/*/citas")
-                        .hasAnyRole(ROL_ADMIN, ROL_RECEPCIONISTA)
+                        .hasAnyRole(ROL_ADMIN, ROL_MEDICO, ROL_RECEPCIONISTA)
                         .requestMatchers(HttpMethod.GET, RUTA_MEDICOS + "/*/citas")
                         .hasAnyRole(ROL_ADMIN, ROL_MEDICO, ROL_RECEPCIONISTA)
                         .requestMatchers(HttpMethod.GET, RUTA_CITAS + "/*")

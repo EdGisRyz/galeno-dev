@@ -45,17 +45,23 @@ function App() {
         <Route path="/login" element={<LoginForm />} />
       </Route>
 
-      {/* Rutas protegidas de la estación clínica. ADR-013 más S5: agenda, pacientes, consultorios,
-          médicos y expediente son de `ADMIN`, `MEDICO` y `RECEPCIONISTA`; recepción consulta para
-          responder en el mostrador. `PACIENTE` no tiene pantalla todavía y ProtectedRoute lo
-          devuelve al login con `reason=sin_acceso`. */}
+      {/* Rutas protegidas de la estación clínica. ADR-013 más S5: agenda, pacientes, consultorios y
+          médicos son de `ADMIN`, `MEDICO` y `RECEPCIONISTA`; recepción consulta para responder en
+          el mostrador. `PACIENTE` no tiene pantalla todavía y ProtectedRoute lo devuelve al login
+          con `reason=sin_acceso`. */}
       <Route element={<ProtectedRoute allowedRoles={['ADMIN', 'MEDICO', 'RECEPCIONISTA']} />}>
         <Route element={<MainLayout />}>
           <Route path="/agenda" element={<AgendaPage />} />
           <Route path="/pacientes" element={<PacientesPage />} />
           <Route path="/consultorios" element={<ConsultoriosPage />} />
           <Route path="/medicos" element={<MedicosPage />} />
-          <Route path="/expediente" element={<ExpedientePage />} />
+
+          {/* Expediente: solo ADMIN y MEDICO. El backend (`SecurityConfig`) niega explícitamente
+              a RECEPCIONISTA la lectura de notas de consulta ("RECEPCIONISTA no entra"), así que la
+              pantalla no puede ofrecerle esta pestaña: entraría a ver un 403 en vez del contenido. */}
+          <Route element={<ProtectedRoute allowedRoles={['ADMIN', 'MEDICO']} />}>
+            <Route path="/expediente" element={<ExpedientePage />} />
+          </Route>
 
           {/* Marca y usuarios: solo ADMIN. ProtectedRoute anidado porque el grupo exterior ya
               admite ADMIN, MEDICO y RECEPCIONISTA; aquí se acota más. Recepción no tiene celdas

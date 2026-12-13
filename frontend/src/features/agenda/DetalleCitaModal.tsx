@@ -17,6 +17,9 @@ export interface DetalleCitaModalProps {
   /** Categoría con la que el backend registrará la cancelación: la deriva del rol del token, no
    *  del cuerpo de la petición, así que la pantalla solo la anuncia. */
   canceladaPorDeLaSesion: CanceladaPor;
+  /** Motivo del último intento fallido, si lo hay: el modal sigue abierto en ese caso y es el único
+   *  lugar donde el usuario puede leerlo (el banner de la página queda tapado por este overlay). */
+  error?: string | null;
   onClose: () => void;
   onConfirmar: (cita: Cita) => void;
   /** H23: la cancelación pide motivo. La fecha y la categoría de quien cancela las pone el
@@ -35,6 +38,7 @@ export function DetalleCitaModal({
   nombres,
   permisos,
   canceladaPorDeLaSesion,
+  error,
   onClose,
   onConfirmar,
   onCancelar,
@@ -98,6 +102,12 @@ export function DetalleCitaModal({
                 </p>
               )}
             </div>
+          </Alert>
+        )}
+
+        {error && (
+          <Alert variant="error" title="No se pudo completar la operación">
+            {error}
           </Alert>
         )}
 

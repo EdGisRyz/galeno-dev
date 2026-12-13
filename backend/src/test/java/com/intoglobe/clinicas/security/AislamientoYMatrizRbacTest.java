@@ -1414,9 +1414,9 @@ class AislamientoYMatrizRbacTest {
     }
 
     /**
-     * Las tres celdas de citas del rol {@code MEDICO}: lee la agenda, consulta la cita por id y registra
-     * la atención. El alta, la cancelación y la reprogramación las corta la cadena; el estado que no es
-     * la atención lo rechaza el servicio con su propio motivo.
+     * Las cuatro celdas de citas del rol {@code MEDICO}: agenda la suya propia, lee su agenda, consulta
+     * la cita por id y registra la atención. La cancelación y la reprogramación las corta la cadena; el
+     * estado que no es la atención lo rechaza el servicio con su propio motivo.
      *
      * @throws Exception si una aserción de MockMvc falla
      */
@@ -1476,10 +1476,13 @@ class AislamientoYMatrizRbacTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(cuerpoDeReprogramacionDeCita(9, 30)), tokenMedicoA),
                 "/api/v1/citas/" + segunda + "/reprogramar");
-        afirmar403(ejecutar(post(rutaAlta)
+        // El alta sobre su propia agenda sí llega al servicio y lo autoriza: el médico agenda su propia
+        // consulta igual que recepción, `exigirAgendaPropia` solo corta cuando el médico del cuerpo es
+        // otro (ver `medicoNoOperaLaAgendaDeOtroMedico`).
+        ejecutar(post(rutaAlta)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(cuerpoDeAltaDeCita(medicoA.getId(), 10, 30)), tokenMedicoA),
-                rutaAlta);
+                        .content(cuerpoDeAltaDeCita(medicoA.getId(), 10, 30)), tokenMedicoA)
+                .andExpect(status().isCreated());
     }
 
     /**
@@ -1517,11 +1520,12 @@ class AislamientoYMatrizRbacTest {
     }
 
     /**
-     * La segunda capa sobre la agenda de un colega: la agenda, la consulta por id y el cambio de estado
-     * responden {@code 403} con el motivo de propiedad cuando el médico del token está vinculado a otro
-     * médico, y la cita ajena queda intacta. El alta, la cancelación y la reprogramación ni siquiera
-     * llegan al servicio: las corta la cadena con su {@code 403} genérico. El de propiedad lleva su
-     * motivo de negocio, así que no se afirma con {@link #afirmar403(ResultActions, String)}.
+     * La segunda capa sobre la agenda de un colega: la agenda, la consulta por id, el cambio de estado y
+     * ahora también el alta responden {@code 403} con el motivo de propiedad cuando el médico del cuerpo
+     * o del vínculo es otro médico —la ruta ya autoriza a MEDICO, así que es {@code exigirAgendaPropia}
+     * quien corta—, y la cita ajena queda intacta. La cancelación y la reprogramación ni siquiera llegan
+     * al servicio: las corta la cadena con su {@code 403} genérico. El de propiedad lleva su motivo de
+     * negocio, así que no se afirma con {@link #afirmar403(ResultActions, String)}.
      *
      * @throws Exception si una aserción de MockMvc falla
      */
@@ -1561,10 +1565,10 @@ class AislamientoYMatrizRbacTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(cuerpoDeReprogramacionDeCita(9, 30)), tokenMedicoA),
                 "/api/v1/citas/" + citaAjena + "/reprogramar");
-        afirmar403(ejecutar(post(rutaAlta)
+        afirmar403DePropiedad(ejecutar(post(rutaAlta)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(cuerpoDeAltaDeCita(colega.getId(), 10, 30)), tokenMedicoA),
-                rutaAlta);
+                rutaAlta, "su propia agenda");
 
         ejecutar(get("/api/v1/citas/" + citaAjena), tokenAdminA)
                 .andExpect(status().isOk())

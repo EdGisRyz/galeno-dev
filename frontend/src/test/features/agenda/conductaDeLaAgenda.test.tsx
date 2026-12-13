@@ -66,8 +66,10 @@ function renderDetalle(cambios: Partial<Cita> = {}, rol: 'ADMIN' | 'MEDICO' | 'R
 }
 
 describe('DetalleCitaModal · la atención futura en la interfaz', () => {
+  // RECEPCIONISTA: el único rol con los cuatro permisos a la vez (cambiar estado, reprogramar y
+  // cancelar). ADMIN ya no gestiona citas directamente (solo registra ausencias, H18).
   it('no ofrece marcar atendida una cita que todavía no ha empezado', () => {
-    renderDetalle({ fechaHora: DENTRO_DE_UNA_HORA, estado: 'CONFIRMADA' });
+    renderDetalle({ fechaHora: DENTRO_DE_UNA_HORA, estado: 'CONFIRMADA' }, 'RECEPCIONISTA');
 
     expect(screen.queryByRole('button', { name: /Atendida/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /No asistió/i })).toBeNull();
@@ -77,7 +79,7 @@ describe('DetalleCitaModal · la atención futura en la interfaz', () => {
   });
 
   it('ofrece marcar atendida una cita cuya hora de inicio ya pasó', () => {
-    renderDetalle({ fechaHora: HACE_UNA_HORA, estado: 'CONFIRMADA' });
+    renderDetalle({ fechaHora: HACE_UNA_HORA, estado: 'CONFIRMADA' }, 'RECEPCIONISTA');
 
     expect(screen.getByRole('button', { name: /Atendida/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /No asistió/i })).toBeInTheDocument();
@@ -100,6 +102,19 @@ describe('DetalleCitaModal · permisos del contrato', () => {
     expect(screen.getByRole('button', { name: /Confirmar$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Cancelar cita/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Reprogramar/i })).toBeInTheDocument();
+  });
+
+  // ADMIN opera el negocio y registra ausencias de médico (H18), no agenda pacientes: aunque el
+  // backend (SecurityConfig) lo autoriza igual que a RECEPCIONISTA, la pantalla lo deja en solo
+  // lectura sobre las citas a propósito.
+  it('ADMIN solo consulta: no confirma, cancela, reprograma ni cambia el estado', () => {
+    renderDetalle({ fechaHora: HACE_UNA_HORA, estado: 'SIN_CONFIRMAR' }, 'ADMIN');
+
+    expect(screen.queryByRole('button', { name: /Confirmar$/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Cancelar cita/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Reprogramar/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Atendida/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /No asistió/i })).toBeNull();
   });
 });
 
@@ -159,6 +174,11 @@ describe('useCitasDeLaAgenda · el 409 del backend se muestra tal cual', () => {
   let consola: ReturnType<typeof vi.spyOn> | null = null;
 
   beforeEach(() => {
+    // Sin esto, el interceptor de mocks (activo por defecto en las pruebas, `.env` trae
+    // `VITE_USE_MOCKS=true`) reescribe `config.adapter` en cada petición e ignora por completo el
+    // adaptador de abajo: la ruta cae en el mock real, que no conoce 'apt-1' y responde 404.
+    vi.stubEnv('VITE_USE_MOCKS', 'false');
+
     // El registro del error es parte de la conducta (y debe ser un resumen, no el error completo).
     consola = vi.spyOn(console, 'error').mockImplementation(() => {});
 
@@ -184,6 +204,7 @@ describe('useCitasDeLaAgenda · el 409 del backend se muestra tal cual', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     consola?.mockRestore();
     consola = null;
   });

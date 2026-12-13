@@ -1,9 +1,15 @@
-// Quién puede qué en la Agenda, según el contrato del backend.
+// Quién puede qué en la Agenda.
 //
-// Las reglas no las elige la pantalla: salen de `SecurityConfig` y del `CitaService`.
-//   - Alta (`POST /organizaciones/{id}/citas`), cancelación y reprogramación: ADMIN y RECEPCIONISTA.
-//   - Cambio de estado (`PATCH /citas/{id}/estado`): los tres roles de personal, y el MEDICO solo
-//     hacia ATENDIDA o NO_ASISTIO —confirmar es de recepción—.
+// Gestionar la agenda del día a día no es función de ADMIN —ese rol opera el negocio y registra
+// ausencias de médico (H18), no agenda pacientes—, así que aquí se acota a propósito más de lo que
+// el backend (`SecurityConfig`) exige:
+//   - Alta (`POST /organizaciones/{id}/citas`): RECEPCIONISTA y MEDICO, cada uno sobre su propia
+//     agenda —`CitaService.exigirAgendaPropia` rechaza a un MEDICO que intente agendar para otro—.
+//   - Confirmación, cancelación y reprogramación: solo RECEPCIONISTA (el backend hoy ni siquiera
+//     autoriza a MEDICO en esas rutas: `POST /citas/{id}/cancelar` y `/reprogramar` son solo ADMIN
+//     y RECEPCIONISTA).
+//   - Cambio de estado hacia ATENDIDA o NO_ASISTIO: RECEPCIONISTA y MEDICO (el médico registra su
+//     propia atención; confirmar sigue siendo de recepción).
 //   - Agenda: los tres, con el MEDICO acotado a la suya (por eso su agenda se pide solo con su id).
 // PACIENTE no entra en ninguna de estas pantallas.
 
@@ -11,7 +17,7 @@ import type { UserRole } from '@/features/auth/auth.types';
 import type { CanceladaPor } from '@/features/citas/citas.types';
 
 export interface PermisosDeCita {
-  /** Alta de cita y selección de un hueco vacío en el calendario. */
+  /** Alta de cita y selección de un hueco vacío en el calendario (cada quien, la suya). */
   puedeAgendar: boolean;
   /** `PATCH /citas/{id}/estado` en general (ATENDIDA y NO_ASISTIO incluidas). */
   puedeCambiarEstado: boolean;
@@ -27,14 +33,13 @@ export function permisosDeCita(rol: UserRole | undefined): PermisosDeCita {
   const esAdmin = rol === 'ADMIN';
   const esRecepcionista = rol === 'RECEPCIONISTA';
   const esMedico = rol === 'MEDICO';
-  const esAdministrativo = esAdmin || esRecepcionista;
 
   return {
-    puedeAgendar: esAdministrativo,
-    puedeCambiarEstado: esAdministrativo || esMedico,
-    puedeConfirmar: esAdministrativo,
-    puedeCancelar: esAdministrativo,
-    puedeReprogramar: esAdministrativo,
+    puedeAgendar: esRecepcionista || esMedico,
+    puedeCambiarEstado: esRecepcionista || esMedico,
+    puedeConfirmar: esRecepcionista,
+    puedeCancelar: esRecepcionista,
+    puedeReprogramar: esRecepcionista,
     puedeRegistrarAusencias: esAdmin,
   };
 }
