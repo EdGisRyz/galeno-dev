@@ -5,9 +5,6 @@ import java.time.Duration;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import com.intoglobe.clinicas.security.limite.DecisionDeLimite;
-import com.intoglobe.clinicas.security.limite.MotivoDeRechazo;
-import com.intoglobe.clinicas.security.limite.RegistroDeIntentosPorIp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

@@ -2229,25 +2229,6 @@ class AislamientoYMatrizRbacTest {
                 .param("hasta", ahora.plusDays(1).toString());
     }
 
-    /**
-     * Cuerpo del alta de una cita para los recursos indicados: el sembrado de los dos tenants necesita
-     * paciente y consultorio de cada uno, que el cuerpo de las pruebas de citas fija al tenant A.
-     *
-     * @param paciente    paciente atendido
-     * @param medico      médico que atiende
-     * @param consultorio consultorio de la atención
-     * @param hora        hora de inicio, dentro del bloque sembrado (09:00–11:00)
-     * @param minuto      minuto de inicio
-     * @return cuerpo JSON de la petición
-     */
-    private static String cuerpoDeAltaDeCitaDe(Paciente paciente, Medico medico,
-            Consultorio consultorio, int hora, int minuto) {
-        return """
-                {"pacienteId":"%s","medicoId":"%s","consultorioId":"%s","fechaHora":"%s","motivo":"Revisión de control"}
-                """.formatted(paciente.getId(), medico.getId(), consultorio.getId(),
-                fechaDeCita(hora, minuto));
-    }
-
     // ------------------------------------------------------------------
     // PACIENTE y MEDICO: celdas denegadas de la matriz
     // ------------------------------------------------------------------

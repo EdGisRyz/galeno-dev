@@ -223,7 +223,6 @@ class CitaRepositoryTest {
         var propia = persistirEscenario("Clínica Propia");
         var ajena = persistirEscenario("Clínica Ajena");
         UUID propiaId = propia.organizacion().getId();
-        UUID ajenaId = ajena.organizacion().getId();
         UUID citaPropiaId = persistirCita(propia, FECHA_HORA).getId();
         UUID citaAjenaId = persistirCita(ajena, FECHA_HORA).getId();
         entityManager.clear();

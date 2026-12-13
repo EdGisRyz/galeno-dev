@@ -168,11 +168,7 @@ class MedicoConsultorioServiceTest {
     @DisplayName("listar de un médico de otra organización responde 404 y no devuelve sus consultorios")
     void listar_shouldThrowResourceNotFoundException_whenMedicoBelongsToAnotherTenant() {
         var tenantDelToken = UUID.randomUUID();
-        var tenantAjeno = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
-        var organizacionAjena = organizacionConId(tenantAjeno);
-        var consultorioAjeno = consultorioConId(UUID.randomUUID(), organizacionAjena, "Consultorio Ajeno");
-        var medicoAjeno = medicoConId(medicoId, organizacionAjena, consultorioAjeno);
         when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantDelToken)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> medicoConsultorioService.listar(adminDe(tenantDelToken), medicoId))
@@ -268,11 +264,7 @@ class MedicoConsultorioServiceTest {
     @DisplayName("listar gana el 404 del médico ajeno antes que el 403 de propiedad: no confirma que exista")
     void listar_shouldThrowResourceNotFoundExceptionBeforeOwnership_whenBothFail() {
         var tenantDelToken = UUID.randomUUID();
-        var tenantAjeno = UUID.randomUUID();
         var medicoPedido = UUID.randomUUID();
-        var organizacionAjena = organizacionConId(tenantAjeno);
-        var consultorioAjeno = consultorioConId(UUID.randomUUID(), organizacionAjena, "Consultorio Ajeno");
-        var medicoAjeno = medicoConId(medicoPedido, organizacionAjena, consultorioAjeno);
         var actor = medicoDe(tenantDelToken, UUID.randomUUID());
         when(medicoRepository.buscarPorIdYOrganizacion(medicoPedido, tenantDelToken))
                 .thenReturn(Optional.empty());
@@ -355,11 +347,7 @@ class MedicoConsultorioServiceTest {
     @DisplayName("asignar a un médico de otra organización responde 404 y no toca la asignación")
     void asignar_shouldThrowResourceNotFoundException_whenMedicoBelongsToAnotherTenant() {
         var tenantDelToken = UUID.randomUUID();
-        var tenantAjeno = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
-        var organizacionAjena = organizacionConId(tenantAjeno);
-        var consultorioAjeno = consultorioConId(UUID.randomUUID(), organizacionAjena, "Consultorio Ajeno");
-        var medicoAjeno = medicoConId(medicoId, organizacionAjena, consultorioAjeno);
         when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantDelToken)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> medicoConsultorioService.asignar(adminDe(tenantDelToken), medicoId,

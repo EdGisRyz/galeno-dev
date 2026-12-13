@@ -3,8 +3,6 @@ package com.intoglobe.clinicas.security.limite;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import com.intoglobe.clinicas.security.limite.DireccionDeOrigen;
-
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
