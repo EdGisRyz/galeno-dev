@@ -581,8 +581,11 @@ class CitaControllerTest {
     }
 
     @Test
-    @DisplayName("MEDICO entra en la agenda, la consulta por id y el cambio de estado de su propia cita")
+    @DisplayName("MEDICO agenda su propia cita, entra en la agenda, la consulta por id y cambia el estado")
     void todasLasRutas_shouldAllowMedicoEnLasCeldasDeSuAgenda() throws Exception {
+        when(citaService.crear(eq(TENANT_ID), any(AuthenticatedUser.class), eq(PACIENTE_ID),
+                eq(MEDICO_ID), eq(CONSULTORIO_ID), any(OffsetDateTime.class), eq(MOTIVO)))
+                .thenReturn(respuesta(CITA_ID, EstadoCita.SIN_CONFIRMAR));
         when(citaService.listarPorMedicoYRango(eq(MEDICO_ID), any(AuthenticatedUser.class),
                 any(OffsetDateTime.class), any(OffsetDateTime.class)))
                 .thenReturn(List.of());
@@ -593,6 +596,13 @@ class CitaControllerTest {
         when(citaService.cambiarEstado(eq(CITA_ID), any(AuthenticatedUser.class),
                 eq(EstadoCita.NO_ASISTIO))).thenReturn(respuesta(CITA_ID, EstadoCita.NO_ASISTIO));
 
+        // La ruta ya autoriza a MEDICO; la restricción de "solo su propia agenda" la aplica
+        // `CitaService.exigirAgendaPropia`, que aquí está simulado, no la cadena de seguridad —se
+        // ejerce de extremo a extremo en `AislamientoYMatrizRbacTest`.
+        perform(post("/api/v1/organizaciones/{organizacionId}/citas", TENANT_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(CUERPO_ALTA), TOKEN_MEDICO)
+                .andExpect(status().isCreated());
         perform(get("/api/v1/medicos/{medicoId}/citas", MEDICO_ID)
                         .param("desde", DESDE)
                         .param("hasta", HASTA), TOKEN_MEDICO)
@@ -615,12 +625,8 @@ class CitaControllerTest {
     }
 
     @Test
-    @DisplayName("MEDICO recibe 403 al agendar, cancelar y reprogramar, también en su propia agenda")
+    @DisplayName("MEDICO recibe 403 al cancelar y reprogramar, también en su propia agenda")
     void lasRutasDelCiclo_shouldReturn403_whenActorIsMedico() throws Exception {
-        afirmar403(perform(post("/api/v1/organizaciones/{organizacionId}/citas", TENANT_ID)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(CUERPO_ALTA), TOKEN_MEDICO),
-                "/api/v1/organizaciones/" + TENANT_ID + "/citas");
         afirmar403(perform(post("/api/v1/citas/{id}/cancelar", CITA_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(CUERPO_CANCELACION), TOKEN_MEDICO),

@@ -7,7 +7,7 @@ export interface AgendaSidebarProps {
   motivos: MotivoCita[];
   onAgregarMotivo: (nombre: string) => void;
   onNuevaCita: () => void;
-  /** Alta de cita: ADMIN y RECEPCIONISTA (ver `permisosDeCita.ts`). */
+  /** Alta de cita: RECEPCIONISTA y MEDICO, cada uno sobre su propia agenda (ver `permisosDeCita.ts`). */
   puedeAgendar?: boolean;
   /** Solo ADMIN (H18): registra una ausencia sin salir de Agenda. */
   onRegistrarAusencia?: () => void;
@@ -53,17 +53,9 @@ export function AgendaSidebar({
           >
             Registrar Ausencia
           </Button>
-          {puedeAgendar && (
-            <p className="text-[11px] text-[#94A3B8] px-1 text-center">
-              Una ausencia bloquea los huecos del médico en el calendario.
-            </p>
-          )}
-        </div>
-      )}
-
-      {!puedeAgendar && !onRegistrarAusencia && (
-        <div className="px-3 py-2.5 rounded-xl bg-[#F1F5F9] text-[#64748B] text-xs text-center">
-          Modo de solo lectura: el alta de citas es de recepción y administración.
+          <p className="text-[11px] text-[#94A3B8] px-1 text-center">
+            Una ausencia bloquea los huecos del médico en el calendario.
+          </p>
         </div>
       )}
 
