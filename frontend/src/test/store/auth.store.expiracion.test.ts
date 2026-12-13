@@ -89,13 +89,17 @@ describe('auth.store · vigencia del token en el login (ADR-010, ADR-012)', () =
   });
 
   it('un token que vence en unos segundos todavía autentica', async () => {
-    const usuario = await intentarEntrarCon({ ...CLAIMS, exp: expVigente(60) });
+    // `exp` se fija una sola vez: `expVigente` lee el reloj real, y pedirlo de nuevo para el
+    // valor esperado podía caer en el segundo siguiente al del login y fabricar un token distinto
+    // —incluso con la sesión bien abierta— por una comparación de cadenas, no por un fallo real.
+    const claims = { ...CLAIMS, exp: expVigente(60) };
+    const usuario = await intentarEntrarCon(claims);
 
     expect(usuario).toEqual(USUARIO);
     const estado = useAuthStore.getState();
     expect(estado.isAuthenticated).toBe(true);
     expect(estado.user).toEqual(USUARIO);
-    expect(estado.accessToken).toBe(makeToken({ ...CLAIMS, exp: expVigente(60) }));
+    expect(estado.accessToken).toBe(makeToken(claims));
   });
 
   it('un token que venció hace unos segundos ya no autentica', async () => {
