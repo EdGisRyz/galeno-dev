@@ -13,6 +13,9 @@ export interface ReprogramarCitaModalProps {
   /** Nombres resueltos contra el directorio: la cita solo trae los identificadores. */
   nombres: NombresDeCita;
   citas: Cita[];
+  /** Motivo del último intento fallido, si lo hay: el modal sigue abierto en ese caso y es el único
+   *  lugar donde el usuario puede leerlo (el banner de la página queda tapado por este overlay). */
+  error?: string | null;
   onClose: () => void;
   /** Cuerpo de `POST /citas/{id}/reprogramar`: el backend copia paciente, médico y motivo del
    *  origen y hereda la duración del bloque de horario de la fecha nueva. */
@@ -25,7 +28,14 @@ export interface ReprogramarCitaModalProps {
  * cita que se está moviendo se excluye de "ocupado", o su propio horario se vería como un choque
  * consigo misma.
  */
-export function ReprogramarCitaModal({ cita, nombres, citas, onClose, onSubmit }: ReprogramarCitaModalProps) {
+export function ReprogramarCitaModal({
+  cita,
+  nombres,
+  citas,
+  error,
+  onClose,
+  onSubmit,
+}: ReprogramarCitaModalProps) {
   const sugerido = fechaYHoraLocal(cita.fechaHora);
   const hoy = fechaLocal(new Date());
 
@@ -105,6 +115,12 @@ export function ReprogramarCitaModal({ cita, nombres, citas, onClose, onSubmit }
             {horariosQuery.isLoading
               ? 'Consultando el horario del médico...'
               : 'El médico no tiene huecos libres para esta fecha. Prueba otra fecha.'}
+          </Alert>
+        )}
+
+        {error && (
+          <Alert variant="error" title="No se pudo reprogramar la cita">
+            {error}
           </Alert>
         )}
 

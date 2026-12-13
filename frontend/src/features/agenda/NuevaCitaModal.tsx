@@ -24,6 +24,9 @@ export interface NuevaCitaModalProps {
   /** Citas ya agendadas: de ahí sale qué huecos del horario del médico siguen libres (H19). */
   citas: Cita[];
   motivos: MotivoCita[];
+  /** Motivo del último intento fallido, si lo hay: el modal sigue abierto en ese caso y es el único
+   *  lugar donde el usuario puede leerlo (el banner de la página queda tapado por este overlay). */
+  error?: string | null;
   /** Cuerpo del alta del contrato: paciente, médico, consultorio, fecha y motivo. Sin duración ni
    *  estado: los dicta el backend (el bloque de horario y la columna). */
   onSubmit: (payload: AltaDeCitaRequest) => Promise<void>;
@@ -50,6 +53,7 @@ export function NuevaCitaModal({
   consultorios,
   citas,
   motivos,
+  error,
   onSubmit,
 }: NuevaCitaModalProps) {
   const sugerido = fechaYHoraLocal(inicioSugerido);
@@ -132,34 +136,40 @@ export function NuevaCitaModal({
           required
         />
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Select
-            label="Filtrar por especialidad"
-            value={filtroEspecialidad}
-            onChange={(e) => setFiltroEspecialidad(e.target.value)}
-            options={[
-              { value: FILTRO_TODOS, label: 'Todas las especialidades' },
-              ...especialidades.map((e) => ({ value: e, label: e })),
-            ]}
-          />
-          <Select
-            label="Filtrar por consultorio"
-            value={filtroConsultorioId}
-            onChange={(e) => setFiltroConsultorioId(e.target.value)}
-            options={[
-              { value: FILTRO_TODOS, label: 'Todos los consultorios' },
-              ...consultorios.map((c) => ({ value: c.id, label: c.nombre })),
-            ]}
-          />
-        </div>
+        {/* Filtrar y elegir entre colegas no aplica cuando el que agenda es el propio médico: solo
+            puede ofrecerse a sí mismo (ver `AgendaPage.medicosParaAgendar`). */}
+        {medicos.length > 1 && (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Select
+                label="Filtrar por especialidad"
+                value={filtroEspecialidad}
+                onChange={(e) => setFiltroEspecialidad(e.target.value)}
+                options={[
+                  { value: FILTRO_TODOS, label: 'Todas las especialidades' },
+                  ...especialidades.map((e) => ({ value: e, label: e })),
+                ]}
+              />
+              <Select
+                label="Filtrar por consultorio"
+                value={filtroConsultorioId}
+                onChange={(e) => setFiltroConsultorioId(e.target.value)}
+                options={[
+                  { value: FILTRO_TODOS, label: 'Todos los consultorios' },
+                  ...consultorios.map((c) => ({ value: c.id, label: c.nombre })),
+                ]}
+              />
+            </div>
 
-        <Select
-          label="Médico"
-          value={medicoId}
-          onChange={(e) => setMedicoId(e.target.value)}
-          options={medicosFiltrados.map((m) => ({ value: m.id, label: `${m.nombre} (${m.especialidad || 'Gral.'})` }))}
-          required
-        />
+            <Select
+              label="Médico"
+              value={medicoId}
+              onChange={(e) => setMedicoId(e.target.value)}
+              options={medicosFiltrados.map((m) => ({ value: m.id, label: `${m.nombre} (${m.especialidad || 'Gral.'})` }))}
+              required
+            />
+          </>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Input
@@ -213,6 +223,12 @@ export function NuevaCitaModal({
             onChange={(e) => setNotas(e.target.value)}
           />
         </div>
+
+        {error && (
+          <Alert variant="error" title="No se pudo agendar la cita">
+            {error}
+          </Alert>
+        )}
 
         <div className="flex justify-end gap-2 pt-4 border-t border-[#F1F5F9]">
           <Button type="button" variant="outline" onClick={onClose}>

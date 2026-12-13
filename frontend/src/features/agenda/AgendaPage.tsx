@@ -57,6 +57,14 @@ export function AgendaPage() {
     return directorio.doctors.map((medico) => medico.id);
   }, [sesionRole, sesionMedicoId, directorio.doctors]);
 
+  // Nueva Cita: un MEDICO solo puede ofrecerse a sí mismo —`CitaService.exigirAgendaPropia`
+  // rechaza el alta en agenda ajena—, así que el selector de "Médico" del modal ni siquiera debe
+  // listar a sus colegas.
+  const medicosParaAgendar = useMemo(() => {
+    if (sesionRole !== 'MEDICO') return directorio.doctors;
+    return directorio.doctors.filter((medico) => medico.id === sesionMedicoId);
+  }, [sesionRole, sesionMedicoId, directorio.doctors]);
+
   // Tramo visible del calendario. El backend exige `desde` y `hasta`, así que la agenda se pide por
   // el rango que el calendario está mostrando y se vuelve a pedir al navegar de mes o de semana.
   const [rango, setRango] = useState(() => rangoDelDia(new Date()));
@@ -73,6 +81,11 @@ export function AgendaPage() {
 
   const citas = agenda.citas;
   const isLoading = directorio.isLoading || agenda.isLoading;
+
+  // El banner de la página (más abajo) queda tapado por el overlay del modal mientras uno está
+  // abierto, así que el motivo de un error se repite aquí para que cada modal lo muestre donde el
+  // usuario sí lo puede leer.
+  const errorDeAgenda = agenda.aviso?.variante === 'error' ? agenda.aviso.mensaje : null;
 
   const { doctors, patients, clinicRooms } = directorio;
 
@@ -292,10 +305,11 @@ export function AgendaPage() {
           onClose={() => setRangoSugerido(null)}
           inicioSugerido={rangoSugerido.inicio}
           pacientes={patients}
-          medicos={doctors}
+          medicos={medicosParaAgendar}
           consultorios={clinicRooms}
           citas={citas}
           motivos={motivos}
+          error={errorDeAgenda}
           onSubmit={async (payload) => {
             if (await agenda.crearCita(payload)) setRangoSugerido(null);
           }}
@@ -312,6 +326,7 @@ export function AgendaPage() {
           })}
           permisos={permisos}
           canceladaPorDeLaSesion={canceladaPorDelRol(sesionRole)}
+          error={errorDeAgenda}
           onClose={() => setCitaSeleccionada(null)}
           onConfirmar={(cita) => {
             void agenda.cambiarEstado(cita.id, 'CONFIRMADA').then(
@@ -347,6 +362,7 @@ export function AgendaPage() {
             consultorios: clinicRooms,
           })}
           citas={citas}
+          error={errorDeAgenda}
           onClose={() => setCitaAReprogramar(null)}
           onSubmit={async (payload) => {
             if (await agenda.reprogramarCita(citaAReprogramar.id, payload)) {
