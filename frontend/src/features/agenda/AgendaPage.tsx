@@ -59,11 +59,20 @@ export function AgendaPage() {
 
   // Nueva Cita: un MEDICO solo puede ofrecerse a sí mismo —`CitaService.exigirAgendaPropia`
   // rechaza el alta en agenda ajena—, así que el selector de "Médico" del modal ni siquiera debe
-  // listar a sus colegas.
+  // listar a sus colegas. El directorio trae también las bajas para nombrarlas en citas ya
+  // existentes (igual que `MedicosPage.consultoriosDisponibles`), pero el alta no debe ofrecer un
+  // médico que ya no atiende.
   const medicosParaAgendar = useMemo(() => {
-    if (sesionRole !== 'MEDICO') return directorio.doctors;
-    return directorio.doctors.filter((medico) => medico.id === sesionMedicoId);
+    const activos = directorio.doctors.filter((medico) => medico.activo);
+    if (sesionRole !== 'MEDICO') return activos;
+    return activos.filter((medico) => medico.id === sesionMedicoId);
   }, [sesionRole, sesionMedicoId, directorio.doctors]);
+
+  // Mismo criterio: el alta no debe ofrecer un consultorio cerrado.
+  const consultoriosParaAgendar = useMemo(
+    () => directorio.clinicRooms.filter((consultorio) => consultorio.activo),
+    [directorio.clinicRooms],
+  );
 
   // Tramo visible del calendario. El backend exige `desde` y `hasta`, así que la agenda se pide por
   // el rango que el calendario está mostrando y se vuelve a pedir al navegar de mes o de semana.
@@ -306,7 +315,7 @@ export function AgendaPage() {
           inicioSugerido={rangoSugerido.inicio}
           pacientes={patients}
           medicos={medicosParaAgendar}
-          consultorios={clinicRooms}
+          consultorios={consultoriosParaAgendar}
           citas={citas}
           motivos={motivos}
           error={errorDeAgenda}
