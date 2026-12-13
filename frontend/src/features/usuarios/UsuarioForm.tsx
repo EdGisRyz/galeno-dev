@@ -85,6 +85,13 @@ export function UsuarioForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  // `medicos` trae también los dados de baja, para que `UsuarioTable` pueda nombrar una cuenta ya
+  // vinculada a uno (igual que `MedicosPage.consultoriosDisponibles`), pero el alta o el cambio de
+  // vínculo no debe ofrecer un médico que ya no atiende. Si la cuenta en edición ya estaba
+  // vinculada a uno que entre tanto se dio de baja, se conserva en la lista para no vaciar el
+  // selector por debajo de ella sin que haya tocado nada.
+  const medicosDisponibles = medicos.filter((m) => m.activo || m.id === form.medicoId);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     // S6: los espacios de los extremos no forman parte del dato. Se recorta antes de validar y se
@@ -202,7 +209,7 @@ export function UsuarioForm({
             label="Médico asociado"
             value={form.medicoId}
             onChange={(e) => setForm((f) => ({ ...f, medicoId: e.target.value }))}
-            options={medicos.map((m) => ({ value: m.id, label: m.nombre }))}
+            options={medicosDisponibles.map((m) => ({ value: m.id, label: m.nombre }))}
             placeholder="Selecciona..."
             required
           />
