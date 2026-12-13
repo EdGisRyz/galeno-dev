@@ -56,9 +56,11 @@ export function Modal({
   };
 
   return (
-    <div
-      className={`fixed inset-0 ${nivelSuperior ? 'z-[60]' : 'z-50'} flex items-center justify-center p-4 sm:p-6 overflow-y-auto`}
-    >
+    // El scroll vive en este contenedor de bloque, no en el que centra: un flex con
+    // `items-center` y `overflow-y-auto` a la vez dibuja de más arriba hacia abajo, así que un
+    // diálogo más alto que la pantalla deja su cabecera por encima del área visible sin forma de
+    // desplazarse hasta ella. Separar el scroll (aquí) del centrado (abajo) evita ese recorte.
+    <div className={`fixed inset-0 ${nivelSuperior ? 'z-[60]' : 'z-50'} overflow-y-auto`}>
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in"
@@ -66,31 +68,34 @@ export function Modal({
         aria-hidden="true"
       />
 
-      {/* Modal Dialog Box */}
-      <div
-        role="dialog"
-        aria-modal="true"
-        className={cn(
-          'relative w-full bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden z-10 transition-all transform animate-in fade-in zoom-in-95',
-          maxWidths[maxWidth],
-          className
-        )}
-      >
-        <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-gray-100">
-          <div>
-            {title && <h3 className="text-lg font-semibold text-gray-900 leading-6">{title}</h3>}
-            {description && <p className="text-xs text-gray-500 mt-1">{description}</p>}
+      <div className="flex min-h-full items-center justify-center p-4 sm:p-6">
+        {/* Modal Dialog Box: alto acotado a la ventana y columna con la cabecera fija, para que un
+            formulario largo desplace su propio contenido sin arrastrar el título fuera de vista. */}
+        <div
+          role="dialog"
+          aria-modal="true"
+          className={cn(
+            'relative w-full max-h-[90vh] flex flex-col bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden z-10 transition-all transform animate-in fade-in zoom-in-95',
+            maxWidths[maxWidth],
+            className
+          )}
+        >
+          <div className="shrink-0 flex items-center justify-between px-6 pt-5 pb-4 border-b border-gray-100">
+            <div>
+              {title && <h3 className="text-lg font-semibold text-gray-900 leading-6">{title}</h3>}
+              {description && <p className="text-xs text-gray-500 mt-1">{description}</p>}
+            </div>
+            <button
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors cursor-pointer"
+              aria-label="Cerrar modal"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
-          <button
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors cursor-pointer"
-            aria-label="Cerrar modal"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
 
-        <div className="p-6">{children}</div>
+          <div className="p-6 overflow-y-auto">{children}</div>
+        </div>
       </div>
     </div>
   );
