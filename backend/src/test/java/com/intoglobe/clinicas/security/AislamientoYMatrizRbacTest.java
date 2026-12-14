@@ -77,9 +77,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *   <li><strong>ADMIN</strong>: las veinticinco operaciones permitidas sobre su propio tenant
  *       ({@link #adminOperaLasVeinticincoOperacionesPermitidasSobreSuPropioTenant()}); las seis
  *       rutas de cuentas de usuario sobre su propio tenant
- *       ({@link #adminAdministraLasCuentasDeSuPropioTenant()}); las tres lecturas del expediente de
- *       su organización, que no escribe
- *       ({@link #adminLeeElExpedientePeroNoLoEscribe()}); el alta de
+ *       ({@link #adminAdministraLasCuentasDeSuPropioTenant()}); ningún acceso al expediente clínico,
+ *       que es exclusivo del médico también para leerlo
+ *       ({@link #adminNoAccedeAlExpediente()}); el alta de
  *       organizaciones {@code 403} para los tres roles
  *       ({@link #crearOrganizacionResponde403ParaLosTresRoles()}); y las rutas con el
  *       {@code organizacionId} de otro tenant, todas {@code 403} sin excepción de rol
@@ -1881,33 +1881,31 @@ class AislamientoYMatrizRbacTest {
     }
 
     /**
-     * S7: la administración lee el expediente de su organización y no lo escribe. Las cuatro escrituras
-     * las corta la cadena, y la nota queda como estaba: sin cambios, sin cierre y sin corrección.
+     * S7: el expediente es exclusivo del médico también para leerlo —confidencialidad clínica,
+     * NOM-004—, así que ADMIN recibe 403 en las siete celdas. Las cuatro escrituras las corta la
+     * cadena igual que antes, y las verificaciones de que la nota no cambió se hacen con el médico de
+     * la cita, que sí puede leerla.
      *
      * @throws Exception si una aserción de MockMvc falla
      */
     @Test
-    @DisplayName("ADMIN lee el expediente de su organización y recibe 403 al intentar escribirlo")
-    void adminLeeElExpedientePeroNoLoEscribe() throws Exception {
+    @DisplayName("ADMIN no accede al expediente: ni lo lee ni lo escribe")
+    void adminNoAccedeAlExpediente() throws Exception {
         Usuario autora = sembrarCuentaDelMedico(organizacionA, medicoA);
         sembrarHorarioDe(medicoA, tokenAdminA);
         String cita = sembrarCitaAtendida(organizacionA, pacienteA, medicoA, consultorioA, tokenAdminA);
         String rutaDeLaCita = "/api/v1/citas/" + cita + "/notas";
         String rutaDeLaNota = "/api/v1/notas/";
         String nota = sembrarNotaDeLaCita(cita, autora);
+        String tokenMedicoA = tokenMedicoDeSuAgenda();
 
         // Las tres lecturas del expediente: la cita, la nota por id y el paciente.
-        ejecutar(get(rutaDeLaCita), tokenAdminA)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(nota)));
-        ejecutar(get(rutaDeLaNota + nota), tokenAdminA)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_NOTA));
-        ejecutar(expedienteDe(pacienteA), tokenAdminA)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(nota)));
+        afirmar403(ejecutar(get(rutaDeLaCita), tokenAdminA), rutaDeLaCita);
+        afirmar403(ejecutar(get(rutaDeLaNota + nota), tokenAdminA), rutaDeLaNota + nota);
+        afirmar403(ejecutar(expedienteDe(pacienteA), tokenAdminA),
+                "/api/v1/pacientes/" + pacienteA.getId() + "/notas");
 
-        // Las cuatro escrituras: 403 de rol, no de aislamiento.
+        // Las cuatro escrituras: el mismo 403 de rol.
         afirmar403(ejecutar(post(rutaDeLaCita)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(CUERPO_DE_LA_NOTA), tokenAdminA), rutaDeLaCita);
@@ -1921,12 +1919,12 @@ class AislamientoYMatrizRbacTest {
                 .content(CUERPO_DE_LA_CORRECCION), tokenAdminA),
                 rutaDeLaNota + nota + "/correcciones");
 
-        // Ninguna de las cuatro dejó rastro: sigue siendo un borrador con su contenido y sin corrección.
-        ejecutar(get(rutaDeLaNota + nota), tokenAdminA)
+        // Ninguna de las siete dejó rastro: sigue siendo un borrador con su contenido y sin corrección.
+        ejecutar(get(rutaDeLaNota + nota), tokenMedicoA)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_NOTA))
                 .andExpect(jsonPath("$.cerradaEn").isEmpty());
-        ejecutar(get(rutaDeLaCita), tokenAdminA)
+        ejecutar(get(rutaDeLaCita), tokenMedicoA)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1));
     }
@@ -1948,14 +1946,7 @@ class AislamientoYMatrizRbacTest {
         String rutaDeLasNotasB = "/api/v1/citas/" + citaB + "/notas";
         String rutaDeLaNotaB = "/api/v1/notas/" + notaB;
         String tokenMedicoA = tokenMedicoDeSuAgenda();
-
-        // La administración de A no alcanza la nota, la cita ni el paciente de B.
-        afirmar404(ejecutar(get(rutaDeLaNotaB), tokenAdminA), rutaDeLaNotaB, "NotaConsulta",
-                UUID.fromString(notaB));
-        afirmar404(ejecutar(get(rutaDeLasNotasB), tokenAdminA), rutaDeLasNotasB, "Cita",
-                UUID.fromString(citaB));
-        afirmar404(ejecutar(expedienteDe(pacienteB), tokenAdminA),
-                "/api/v1/pacientes/" + pacienteB.getId() + "/notas", "Paciente", pacienteB.getId());
+        String tokenMedicoB = tokenMedicoDeSuAgendaB();
 
         // El médico de A no lee ni escribe la nota de la cita de otra organización.
         afirmar404(ejecutar(get(rutaDeLaNotaB), tokenMedicoA), rutaDeLaNotaB, "NotaConsulta",
@@ -1976,11 +1967,11 @@ class AislamientoYMatrizRbacTest {
                 UUID.fromString(citaB));
 
         // La nota de B quedó intacta y sin correcciones: ni el contenido ni el cierre se movieron.
-        ejecutar(get(rutaDeLaNotaB), tokenAdminB)
+        ejecutar(get(rutaDeLaNotaB), tokenMedicoB)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_NOTA))
                 .andExpect(jsonPath("$.cerradaEn").isEmpty());
-        ejecutar(get(rutaDeLasNotasB), tokenAdminB)
+        ejecutar(get(rutaDeLasNotasB), tokenMedicoB)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1));
     }
@@ -2002,16 +1993,17 @@ class AislamientoYMatrizRbacTest {
         String correccionB = sembrarCorreccionDeLaNota(originalB, autoraB);
         String rutaDeLaCorreccionB = "/api/v1/notas/" + correccionB;
         String tokenMedicoA = tokenMedicoDeSuAgenda();
+        String tokenMedicoB = tokenMedicoDeSuAgendaB();
 
         // Desde su organización la corrección se lee y declara la cita y el paciente de la original.
-        ejecutar(get(rutaDeLaCorreccionB), tokenAdminB)
+        ejecutar(get(rutaDeLaCorreccionB), tokenMedicoB)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.correccionDe").value(originalB))
                 .andExpect(jsonPath("$.citaId").value(citaB))
                 .andExpect(jsonPath("$.pacienteId").value(pacienteB.getId().toString()));
 
         // Desde A la corrección no existe: no se lee, ni se edita, ni se cierra, ni se corrige.
-        afirmar404(ejecutar(get(rutaDeLaCorreccionB), tokenAdminA), rutaDeLaCorreccionB,
+        afirmar404(ejecutar(get(rutaDeLaCorreccionB), tokenMedicoA), rutaDeLaCorreccionB,
                 "NotaConsulta", UUID.fromString(correccionB));
         afirmar404(ejecutar(put(rutaDeLaCorreccionB)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -2025,10 +2017,10 @@ class AislamientoYMatrizRbacTest {
                 rutaDeLaCorreccionB + "/correcciones", "NotaConsulta", UUID.fromString(correccionB));
 
         // La cadena del original sigue con dos filas y la corrección sin cerrar.
-        ejecutar(get("/api/v1/citas/" + citaB + "/notas"), tokenAdminB)
+        ejecutar(get("/api/v1/citas/" + citaB + "/notas"), tokenMedicoB)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2));
-        ejecutar(get(rutaDeLaCorreccionB), tokenAdminB)
+        ejecutar(get(rutaDeLaCorreccionB), tokenMedicoB)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.cerradaEn").isEmpty())
                 .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_CORRECCION));
@@ -2053,9 +2045,9 @@ class AislamientoYMatrizRbacTest {
         int rutas = 0;
         String tabla = """
                 POST /api/v1/citas/{cita}/notas ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
-                GET /api/v1/citas/{cita}/notas ADMIN=PERMITIDA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
-                GET /api/v1/pacientes/{paciente}/notas ADMIN=PERMITIDA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
-                GET /api/v1/notas/{nota} ADMIN=PERMITIDA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
+                GET /api/v1/citas/{cita}/notas ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
+                GET /api/v1/pacientes/{paciente}/notas ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
+                GET /api/v1/notas/{nota} ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
                 PUT /api/v1/notas/{nota} ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
                 POST /api/v1/notas/{nota}/cerrar ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
                 POST /api/v1/notas/{nota}/correcciones ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
@@ -2086,13 +2078,12 @@ class AislamientoYMatrizRbacTest {
         }
 
         assertThat(rutas).as("la matriz del expediente tiene siete rutas").isEqualTo(7);
-        assertThat(permitidas).as("las dos únicas lecturas que la administración conserva")
-                .containsOnlyKeys(ROL_ADMIN, ROL_MEDICO)
-                .containsEntry(ROL_ADMIN, 3)
+        assertThat(permitidas).as("el médico es el único rol que opera el expediente")
+                .containsOnlyKeys(ROL_MEDICO)
                 .containsEntry(ROL_MEDICO, 7);
-        assertThat(denegadas).as("las celdas denegadas del expediente, incluida la escritura de ADMIN")
+        assertThat(denegadas).as("las celdas denegadas del expediente: todas las de ADMIN, RECEPCIONISTA y PACIENTE")
                 .containsOnlyKeys(ROL_ADMIN, ROL_RECEPCIONISTA, ROL_PACIENTE)
-                .containsEntry(ROL_ADMIN, 4)
+                .containsEntry(ROL_ADMIN, 7)
                 .containsEntry(ROL_RECEPCIONISTA, 7)
                 .containsEntry(ROL_PACIENTE, 7);
         assertThat(rolesEvaluados).as("cada fila evalúa los cuatro roles")
@@ -2819,6 +2810,15 @@ class AislamientoYMatrizRbacTest {
                 .conRol(ROL_MEDICO)
                 .conInquilino(organizacionA.getId().toString())
                 .conMedico(medicoA.getId().toString())
+                .compactar();
+    }
+
+    /** El mismo token de arriba, pero de {@link #medicoB} en {@link #organizacionB}. */
+    private String tokenMedicoDeSuAgendaB() {
+        return ClaveRsaDePrueba.token()
+                .conRol(ROL_MEDICO)
+                .conInquilino(organizacionB.getId().toString())
+                .conMedico(medicoB.getId().toString())
                 .compactar();
     }
 

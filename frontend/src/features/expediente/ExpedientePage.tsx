@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth.store';
 import { usePacientesDirectorio } from '@/features/pacientes/pacientes.queries';
 import { useMedicosDirectorio } from '@/features/medicos/medicos.queries';
-import { useUsuariosDirectorio } from '@/features/usuarios/usuarios.queries';
+import type { Usuario } from '@/features/usuarios/usuarios.types';
 import { useOrganizacionDelExpediente } from './contextoDelExpediente.queries';
 import { useCitasAtendidasDelPaciente } from './citasParaLaNota.queries';
 import { nombreDelAutor as nombreDelAutorDe } from './autoria';
@@ -42,18 +42,12 @@ export function ExpedientePage() {
   const organizacionId = usuario?.tenantId ?? '';
   const medicoIdDeSesion = usuario?.medicoId ?? null;
   const puedeRegistrar = usuario?.role === 'MEDICO' && Boolean(medicoIdDeSesion);
-  // El directorio de cuentas lo reserva el backend a ADMIN: un MEDICO no puede resolver nombres
-  // ajenos y la pantalla no lo intenta.
-  const puedeLeerCuentas = usuario?.role === 'ADMIN';
 
   const rutaPacientes = organizacionId ? `/organizaciones/${organizacionId}/pacientes` : null;
   const rutaMedicos = organizacionId ? `/organizaciones/${organizacionId}/medicos` : null;
-  const rutaUsuarios =
-    puedeLeerCuentas && organizacionId ? `/organizaciones/${organizacionId}/usuarios` : null;
 
   const pacientesQ = usePacientesDirectorio(rutaPacientes);
   const medicosQ = useMedicosDirectorio(rutaMedicos, null);
-  const usuariosQ = useUsuariosDirectorio(rutaUsuarios, null);
   const organizacionQ = useOrganizacionDelExpediente(organizacionId || null);
 
   // El tramo del historial se fija por montaje y se reparte como propiedad: si se recalculara por
@@ -76,10 +70,9 @@ export function ExpedientePage() {
     () => new Map((medicosQ.data?.medicos ?? []).map((medico) => [medico.id, medico])),
     [medicosQ.data],
   );
-  const usuariosPorId = useMemo(
-    () => new Map((usuariosQ.data?.usuarios ?? []).map((cuenta) => [cuenta.id, cuenta])),
-    [usuariosQ.data],
-  );
+  // El directorio de cuentas lo reserva el backend a ADMIN, que ya no abre esta pantalla: un
+  // MEDICO no puede resolver el nombre de una firma ajena y no lo intenta.
+  const usuariosPorId = useMemo(() => new Map<string, Usuario>(), []);
   const nombreDeLaSesion = medicoIdDeSesion
     ? (medicosPorId.get(medicoIdDeSesion)?.nombre ?? null)
     : null;

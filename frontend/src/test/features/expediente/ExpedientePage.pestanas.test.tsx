@@ -39,7 +39,6 @@ const PACIENTE_ID = 'pac-0001';
 const RUTA_PACIENTES = `/organizaciones/${ORGANIZACION_ID}/pacientes?incluirInactivos=true`;
 const RUTA_MEDICOS = `/organizaciones/${ORGANIZACION_ID}/medicos?incluirInactivos=true`;
 const RUTA_ORGANIZACION = `/organizaciones/${ORGANIZACION_ID}`;
-const RUTA_USUARIOS = `/organizaciones/${ORGANIZACION_ID}/usuarios`;
 const RUTA_NOTAS = `/pacientes/${PACIENTE_ID}/notas`;
 const RUTA_AGENDA = `/medicos/${MEDICO_ID}/citas`;
 const RUTA_DIAGNOSTICOS = `/expediente/diagnosticos?paciente_id=${PACIENTE_ID}`;
@@ -99,7 +98,7 @@ function rechazoHttp(estado: number, mensaje: string): Error {
 }
 
 /** Rutas comunes a toda la pantalla; cada prueba decide qué responden notas y demo. */
-function responderDirectorio(rol: 'MEDICO' | 'ADMIN') {
+function responderDirectorio() {
   getMock.mockImplementation((url) => {
     if (url === RUTA_PACIENTES) return Promise.resolve(respuestaCon<Paciente[]>([PACIENTE]));
     if (url === RUTA_MEDICOS) {
@@ -128,22 +127,6 @@ function responderDirectorio(rol: 'MEDICO' | 'ADMIN') {
           activo: true,
           createdAt: '2026-01-01T00:00:00.000Z',
         }),
-      );
-    }
-    if (url === RUTA_USUARIOS) {
-      return Promise.resolve(
-        respuestaCon([
-          {
-            id: 'usr-doc-1',
-            organizacionId: ORGANIZACION_ID,
-            medicoId: MEDICO_ID,
-            nombre: 'Dra. Elena Ruiz Morales',
-            email: 'dra.elena@sanrafael.com',
-            rol,
-            activo: true,
-            createdAt: '2026-01-02T00:00:00.000Z',
-          },
-        ]),
       );
     }
     if (url === RUTA_AGENDA) return Promise.resolve(respuestaCon<Cita[]>([]));
@@ -181,7 +164,7 @@ async function elegirPaciente() {
 
 describe('ExpedientePage · pestañas independientes', () => {
   it('las pestañas de demostración cargan aunque falle la lectura de notas', async () => {
-    responderDirectorio('MEDICO');
+    responderDirectorio();
     getMock.mockImplementation((url) => {
       if (url === RUTA_NOTAS) {
         return Promise.reject(rechazoHttp(503, 'El expediente no está disponible.'));
@@ -218,7 +201,7 @@ describe('ExpedientePage · pestañas independientes', () => {
   });
 
   it('un fallo de la demo no vacía las notas reales', async () => {
-    responderDirectorio('MEDICO');
+    responderDirectorio();
     getMock.mockImplementation((url) => {
       if (url === RUTA_NOTAS) return Promise.resolve(respuestaCon([NOTA]));
       if (url === RUTA_DIAGNOSTICOS) {
@@ -245,7 +228,7 @@ describe('ExpedientePage · pestañas independientes', () => {
   });
 
   it('la nota real no lleva el aviso de demostración; las pestañas de demo sí', async () => {
-    responderDirectorio('MEDICO');
+    responderDirectorio();
     getMock.mockImplementation((url) => {
       if (url === RUTA_NOTAS) return Promise.resolve(respuestaCon([NOTA]));
       if (url === RUTA_DIAGNOSTICOS) return Promise.resolve(respuestaCon([DIAGNOSTICO]));
@@ -265,56 +248,5 @@ describe('ExpedientePage · pestañas independientes', () => {
     fireEvent.click(screen.getByRole('button', { name: /diagnósticos/i }));
     expect(await screen.findByText(/vista de demostración/i)).toBeInTheDocument();
     expect(await screen.findByText(DIAGNOSTICO.descripcion)).toBeInTheDocument();
-  });
-
-  it('un ADMIN lee las notas pero no las escribe', async () => {
-    useAuthStore.setState({
-      accessToken: null,
-      user: {
-        id: 'usr-admin-1',
-        email: 'admin@sanrafael.com',
-        role: 'ADMIN',
-        tenantId: ORGANIZACION_ID,
-        medicoId: null,
-      },
-      isAuthenticated: true,
-      inicializando: false,
-      tenantSlug: ORGANIZACION_ID,
-      lastActivity: Date.now(),
-      showInactivityWarning: false,
-    });
-
-    responderDirectorio('ADMIN');
-    getMock.mockImplementation((url) => {
-      if (url === RUTA_NOTAS) return Promise.resolve(respuestaCon([NOTA]));
-      if (url === RUTA_PACIENTES) return Promise.resolve(respuestaCon<Paciente[]>([PACIENTE]));
-      if (url === RUTA_MEDICOS) return Promise.resolve(respuestaCon([]));
-      if (url === RUTA_USUARIOS) {
-        return Promise.resolve(
-          respuestaCon([
-            {
-              id: 'usr-doc-1',
-              organizacionId: ORGANIZACION_ID,
-              medicoId: MEDICO_ID,
-              nombre: 'Dra. Elena Ruiz Morales',
-              email: 'dra.elena@sanrafael.com',
-              rol: 'MEDICO',
-              activo: true,
-              createdAt: '2026-01-02T00:00:00.000Z',
-            },
-          ]),
-        );
-      }
-      return Promise.resolve(respuestaCon([]));
-    });
-
-    renderConQueryClient(<ExpedientePage />);
-    await elegirPaciente();
-
-    expect(await screen.findByText(NOTA.contenido)).toBeInTheDocument();
-    expect(screen.getAllByText(/Dra\. Elena Ruiz Morales/).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: /nueva nota/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^editar/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^corregir/i })).toBeNull();
   });
 });

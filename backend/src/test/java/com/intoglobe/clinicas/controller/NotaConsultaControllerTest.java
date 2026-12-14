@@ -168,12 +168,12 @@ class NotaConsultaControllerTest {
     }
 
     @Test
-    @DisplayName("GET por id devuelve 200 con la nota y admite la lectura del ADMIN")
+    @DisplayName("GET por id devuelve 200 con la nota")
     void buscarPorId_shouldReturn200WithBody() throws Exception {
         when(notaConsultaService.buscarPorId(eq(NOTA_ID), any(AuthenticatedUser.class)))
                 .thenReturn(respuesta(NOTA_ID, null));
 
-        perform(get("/api/v1/notas/{id}", NOTA_ID), TOKEN_ADMIN)
+        perform(get("/api/v1/notas/{id}", NOTA_ID), TOKEN_MEDICO)
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.id").value(NOTA_ID.toString()))
@@ -191,7 +191,7 @@ class NotaConsultaControllerTest {
 
         perform(get("/api/v1/pacientes/{pacienteId}/notas", PACIENTE_ID)
                         .param("desde", DESDE)
-                        .param("hasta", HASTA), TOKEN_ADMIN)
+                        .param("hasta", HASTA), TOKEN_MEDICO)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].pacienteId").value(PACIENTE_ID.toString()));
@@ -199,7 +199,7 @@ class NotaConsultaControllerTest {
         var actor = ArgumentCaptor.forClass(AuthenticatedUser.class);
         verify(notaConsultaService).listarPorPaciente(eq(PACIENTE_ID), actor.capture(), eq(desde),
                 eq(hasta));
-        afirmarActor(actor.getValue(), "ADMIN");
+        afirmarActor(actor.getValue(), "MEDICO");
     }
 
     @Test
@@ -294,7 +294,7 @@ class NotaConsultaControllerTest {
 
         perform(get("/api/v1/pacientes/{pacienteId}/notas", PACIENTE_ID)
                         .param("desde", HASTA)
-                        .param("hasta", DESDE), TOKEN_ADMIN)
+                        .param("hasta", DESDE), TOKEN_MEDICO)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.codigo").value(400))
                 .andExpect(jsonPath("$.mensaje", containsString("expediente")))
@@ -406,7 +406,7 @@ class NotaConsultaControllerTest {
                 .thenThrow(RangoDeHistorialInvalidoException.porParametroAusente("desde"));
 
         perform(get("/api/v1/pacientes/{pacienteId}/notas", PACIENTE_ID).param("hasta", HASTA),
-                TOKEN_ADMIN)
+                TOKEN_MEDICO)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.codigo").value(400))
                 .andExpect(jsonPath("$.mensaje").value(MENSAJE_DESDE_AUSENTE))
@@ -418,7 +418,7 @@ class NotaConsultaControllerTest {
     void listarPorPaciente_shouldReturn400_whenTheDateIsMalformed() throws Exception {
         perform(get("/api/v1/pacientes/{pacienteId}/notas", PACIENTE_ID)
                         .param("desde", "no-es-una-fecha")
-                        .param("hasta", HASTA), TOKEN_ADMIN)
+                        .param("hasta", HASTA), TOKEN_MEDICO)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.codigo").value(400));
         verifyNoInteractions(notaConsultaService);
@@ -482,21 +482,29 @@ class NotaConsultaControllerTest {
     }
 
     @Test
-    @DisplayName("ADMIN lee el expediente y no escribe contenido clínico")
-    void elAdminLeeElExpedienteYNoLoEscribe() throws Exception {
-        when(notaConsultaService.buscarPorId(eq(NOTA_ID), any(AuthenticatedUser.class)))
-                .thenReturn(respuesta(NOTA_ID, null));
-
-        perform(get("/api/v1/notas/{id}", NOTA_ID), TOKEN_ADMIN)
-                .andExpect(status().isOk());
-
-        afirmar403DeRol(put("/api/v1/notas/{id}", NOTA_ID)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(CUERPO_EDICION), TOKEN_ADMIN, "/api/v1/notas/" + NOTA_ID);
+    @DisplayName("ADMIN recibe 403 en las cuatro escrituras y en las tres lecturas del expediente")
+    void lasSieteRutas_shouldReturn403_whenTheRoleIsAdmin() throws Exception {
         afirmar403DeRol(post("/api/v1/citas/{citaId}/notas", CITA_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(CUERPO_ALTA), TOKEN_ADMIN,
                 "/api/v1/citas/" + CITA_ID + "/notas");
+        afirmar403DeRol(get("/api/v1/citas/{citaId}/notas", CITA_ID), TOKEN_ADMIN,
+                "/api/v1/citas/" + CITA_ID + "/notas");
+        afirmar403DeRol(get("/api/v1/notas/{id}", NOTA_ID), TOKEN_ADMIN,
+                "/api/v1/notas/" + NOTA_ID);
+        afirmar403DeRol(get("/api/v1/pacientes/{pacienteId}/notas", PACIENTE_ID)
+                        .param("desde", DESDE).param("hasta", HASTA), TOKEN_ADMIN,
+                "/api/v1/pacientes/" + PACIENTE_ID + "/notas");
+        afirmar403DeRol(put("/api/v1/notas/{id}", NOTA_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(CUERPO_EDICION), TOKEN_ADMIN, "/api/v1/notas/" + NOTA_ID);
+        afirmar403DeRol(post("/api/v1/notas/{id}/cerrar", NOTA_ID), TOKEN_ADMIN,
+                "/api/v1/notas/" + NOTA_ID + "/cerrar");
+        afirmar403DeRol(post("/api/v1/notas/{id}/correcciones", NOTA_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(CUERPO_ALTA), TOKEN_ADMIN,
+                "/api/v1/notas/" + NOTA_ID + "/correcciones");
+        verifyNoInteractions(notaConsultaService);
     }
 
     // ------------------------------------------------------------------

@@ -312,18 +312,17 @@ public class SecurityConfig {
                         .hasAnyRole(ROL_ADMIN, ROL_RECEPCIONISTA)
                         .requestMatchers(HttpMethod.POST, RUTA_CITAS + "/*/reprogramar")
                         .hasAnyRole(ROL_ADMIN, ROL_RECEPCIONISTA)
-                        // Expediente: el contenido clínico lo escribe solo el médico de la cita —y esa
-                        // mitad la aplica NotaConsultaService contra la cita y el claim—; el ADMIN lee
-                        // el expediente de su organización y no lo escribe, RECEPCIONISTA no entra y
-                        // PACIENTE queda cerrado por el fallback.
+                        // Expediente: el contenido clínico es exclusivo del médico, tanto para
+                        // escribirlo como para leerlo —confidencialidad clínica (NOM-004)—; ni ADMIN
+                        // ni RECEPCIONISTA entran, y PACIENTE queda cerrado por el fallback.
                         .requestMatchers(HttpMethod.POST, RUTA_CITAS + "/*/notas")
                         .hasRole(ROL_MEDICO)
                         .requestMatchers(HttpMethod.GET, RUTA_CITAS + "/*/notas")
-                        .hasAnyRole(ROL_ADMIN, ROL_MEDICO)
+                        .hasRole(ROL_MEDICO)
                         .requestMatchers(HttpMethod.GET, RUTA_PACIENTES + "/*/notas")
-                        .hasAnyRole(ROL_ADMIN, ROL_MEDICO)
+                        .hasRole(ROL_MEDICO)
                         .requestMatchers(HttpMethod.GET, RUTA_NOTAS + "/*")
-                        .hasAnyRole(ROL_ADMIN, ROL_MEDICO)
+                        .hasRole(ROL_MEDICO)
                         .requestMatchers(HttpMethod.PUT, RUTA_NOTAS + "/*").hasRole(ROL_MEDICO)
                         .requestMatchers(HttpMethod.POST, RUTA_NOTAS + "/*/cerrar")
                         .hasRole(ROL_MEDICO)

@@ -14,7 +14,9 @@ import { renderConQueryClient } from './testUtils';
  * `/agenda` la comparten `ADMIN` y `MEDICO`. S5 suma `RECEPCIONISTA` a cuatro secciones clínicas
  * —agenda, pacientes, consultorios y médicos— y deja Administración, Usuarios y Expediente fuera
  * de su alcance: recepción no tiene celdas sobre cuentas ni sobre la organización, y el backend
- * (`SecurityConfig`) le niega explícitamente la lectura de notas de consulta.
+ * (`SecurityConfig`) le niega explícitamente la lectura de notas de consulta. Expediente, además,
+ * queda fuera también del alcance de `ADMIN`: el contenido clínico es exclusivo del médico, tanto
+ * para escribirlo como para leerlo (confidencialidad clínica, NOM-004).
  * `PACIENTE` sigue sin pantalla: se le manda al login con `reason=sin_acceso` en vez de dejarlo
  * entrar a una agenda clínica que la matriz de ADR-013 no le concede.
  *
@@ -205,5 +207,35 @@ describe('App · recepción entra a las secciones clínicas (S5)', () => {
     expect(barraDeRecepcion).not.toContain('Usuarios');
     // El badge del perfil identifica el rol de la sesión, no un valor por defecto.
     expect(screen.getByText('RECEPCIONISTA')).toBeInTheDocument();
+  });
+});
+
+describe('App · Expediente es exclusivo del médico', () => {
+  it('un ADMIN no llega a /expediente: vuelve al login', async () => {
+    montarAppConSesion('ADMIN', '/expediente');
+
+    expect(await screen.findByText('Iniciar Sesión')).toBeInTheDocument();
+    expect(screen.queryByText('pantalla-expediente')).not.toBeInTheDocument();
+  });
+
+  it('en la barra, un ADMIN ve lo mismo que un MEDICO menos Expediente', async () => {
+    montarAppConSesion('MEDICO');
+    await screen.findByText('agenda-clinica');
+    const barraDelMedico = etiquetasDeLaBarra();
+    cleanup();
+
+    reiniciarSesion();
+    montarAppConSesion('ADMIN');
+    await screen.findByText('agenda-clinica');
+    const barraDelAdmin = etiquetasDeLaBarra();
+
+    // La administración conserva sus dos secciones propias y pierde Expediente, que el médico sí
+    // tiene: el contenido clínico es exclusivo de quien lo escribe.
+    expect(barraDelAdmin).toEqual([
+      ...barraDelMedico.filter((etiqueta) => etiqueta !== 'Expediente Clínico'),
+      'Administración',
+      'Usuarios',
+    ]);
+    expect(screen.queryByText('Expediente Clínico')).not.toBeInTheDocument();
   });
 });
