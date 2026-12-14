@@ -316,7 +316,7 @@ public final class ClaveRsaDePrueba {
                 constructor.issuer(emisor);
             }
             if (audiencia != null) {
-                constructor.audience().single(audiencia);
+                constructor.audience().add(audiencia).and();
             }
             if (firmarConHmacDeClavePublica) {
                 return constructor.signWith(Keys.hmacShaKeyFor(PAR.getPublic().getEncoded()), Jwts.SIG.HS256)

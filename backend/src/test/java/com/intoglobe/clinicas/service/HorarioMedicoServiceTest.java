@@ -187,9 +187,7 @@ class HorarioMedicoServiceTest {
     @DisplayName("crear de un médico de otra organización responde 404 y no persiste nada")
     void crear_shouldThrowResourceNotFoundException_whenMedicoBelongsToAnotherTenant() {
         var tenantDelToken = UUID.randomUUID();
-        var tenantAjeno = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
-        var medicoFixture = medicoEn(organizacionConId(tenantAjeno));
         when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantDelToken)).thenReturn(Optional.empty());
         var request = request(LUNES, NUEVE, DIEZ, DURACION_TREINTA);
 
@@ -558,7 +556,6 @@ class HorarioMedicoServiceTest {
     void listarPorMedico_shouldThrowResourceNotFoundException_whenMedicoBelongsToAnotherTenant() {
         var tenantDelToken = UUID.randomUUID();
         var medicoId = UUID.randomUUID();
-        var medicoFixture = medicoEn(organizacionConId(UUID.randomUUID()));
         when(medicoRepository.buscarPorIdYOrganizacion(medicoId, tenantDelToken)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> horarioMedicoService.listarPorMedico(adminDe(tenantDelToken), medicoId))
@@ -588,7 +585,6 @@ class HorarioMedicoServiceTest {
     void listarPorMedico_shouldThrowResourceNotFoundExceptionBeforeOwnershipRule_whenBothFail() {
         var tenantDelToken = UUID.randomUUID();
         var medicoAjeno = UUID.randomUUID();
-        var medicoFixture = medicoEn(organizacionConId(UUID.randomUUID()));
         when(medicoRepository.buscarPorIdYOrganizacion(medicoAjeno, tenantDelToken))
                 .thenReturn(Optional.empty());
 

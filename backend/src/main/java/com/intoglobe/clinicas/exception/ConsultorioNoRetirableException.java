@@ -1,7 +1,6 @@
 package com.intoglobe.clinicas.exception;
 
 import java.util.List;
-import java.util.UUID;
 
 /**
  * Excepción de negocio para el intento de retirar de un médico un consultorio que no se puede retirar.

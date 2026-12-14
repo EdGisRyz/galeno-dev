@@ -15,7 +15,6 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import io.jsonwebtoken.Jwts;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Límites del parser de la clave pública (H14): PEM, Base64 DER, rechazos y arranque cerrado. */
 class AuthPublicKeyPemLimitesTest {

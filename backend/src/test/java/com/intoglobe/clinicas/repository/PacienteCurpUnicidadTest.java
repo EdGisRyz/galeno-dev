@@ -15,7 +15,6 @@ import org.springframework.test.context.ActiveProfiles;
 import com.intoglobe.clinicas.dto.request.PacienteRequest;
 import com.intoglobe.clinicas.mapper.PacienteMapper;
 import com.intoglobe.clinicas.model.Organizacion;
-import com.intoglobe.clinicas.model.Paciente;
 import com.intoglobe.clinicas.model.PlanTipo;
 
 import jakarta.persistence.EntityManager;
