@@ -118,7 +118,6 @@ export function MainLayout() {
       label: 'Expediente Clínico',
       icon: FileText,
       description: 'Historia clínica y notas SOAP',
-      proximamente: true,
       // El backend (`SecurityConfig`) niega a RECEPCIONISTA la lectura de notas de consulta: no
       // puede ofrecérsele esta pestaña aunque las demás secciones clínicas sí sean suyas.
       vetadoRecepcionista: true,

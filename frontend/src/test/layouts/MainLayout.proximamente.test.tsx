@@ -8,16 +8,17 @@ import { CLAIMS, makeToken } from '../helpers/jwt';
 import { renderConQueryClient } from '../testUtils';
 
 /**
- * Secciones anunciadas: expediente y cobros no tienen backend todavía.
+ * Secciones anunciadas: cobros no tiene backend todavía.
  *
- * Se muestran en el menú para que el alcance quede a la vista, pero **no navegan**: abrir una
+ * Se muestra en el menú para que el alcance quede a la vista, pero **no navega**: abrir una
  * pantalla que solo tenía datos simulados deja un cartel de error que se lee como un defecto del
  * sistema. La prueba fija las dos mitades: el nombre sigue visible y no hay enlace que lo abra.
  *
- * Agenda ya no está en este grupo: tiene una vista de demostración real (FullCalendar sobre
- * `mockAdapter`) con su propio aviso «Vista de demostración» dentro de la pantalla, así que sí
- * navega — es el patrón que describe H5 del reporte técnico: pantallas navegables está bien,
- * leerse como producto terminado no.
+ * Agenda y Expediente ya no están en este grupo: tienen una vista de demostración real (FullCalendar
+ * sobre `mockAdapter`, nota de consulta real con diagnósticos/prescripciones de prueba) con su
+ * propio aviso «Vista de demostración» dentro de la pantalla, así que sí navegan — es el patrón
+ * que describe H5 del reporte técnico: pantallas navegables está bien, leerse como producto
+ * terminado no.
  */
 
 vi.mock('@/features/auth/auth.service', () => ({
@@ -30,7 +31,7 @@ vi.mock('@/features/auth/auth.service', () => ({
 
 const servicio = vi.mocked(authService);
 
-const ANUNCIADAS = ['Expediente Clínico', 'Cobros & Caja'];
+const ANUNCIADAS = ['Cobros & Caja'];
 
 function renderizarLayout() {
   return renderConQueryClient(
@@ -73,7 +74,7 @@ describe('MainLayout · secciones anunciadas', () => {
     renderizarLayout();
   });
 
-  it('muestra las tres secciones anunciadas con su etiqueta', () => {
+  it('muestra las secciones anunciadas con su etiqueta', () => {
     for (const nombre of ANUNCIADAS) {
       expect(screen.getByText(nombre)).toBeInTheDocument();
       expect(screen.getAllByText('Próximamente')).toHaveLength(ANUNCIADAS.length);
@@ -92,8 +93,9 @@ describe('MainLayout · secciones anunciadas', () => {
     expect(screen.getByRole('link', { name: /Pacientes/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Consultorios/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Médicos/ })).toBeInTheDocument();
-    // Agenda ya tiene una vista de demostración real (FullCalendar sobre mockAdapter): navega
-    // igual que las secciones con backend, con su propio aviso dentro de la pantalla.
+    // Agenda y Expediente ya tienen una vista de demostración real: navegan igual que las
+    // secciones con backend, con su propio aviso dentro de la pantalla.
     expect(screen.getByRole('link', { name: /Agenda y Citas/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Expediente Clínico/ })).toBeInTheDocument();
   });
 });

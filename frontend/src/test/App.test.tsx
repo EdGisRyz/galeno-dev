@@ -182,8 +182,9 @@ describe('App · recepción entra a las secciones clínicas (S5)', () => {
     montarAppConSesion('MEDICO');
     await screen.findByText('agenda-clinica');
     const barraDelMedico = etiquetasDeLaBarra();
-    // Expediente sí se anuncia para MEDICO (aunque sea como texto sin enlace: "próximamente").
-    expect(screen.getByText('Expediente Clínico')).toBeInTheDocument();
+    // Expediente ya tiene nota de consulta real: navega para MEDICO igual que las demás
+    // secciones clínicas.
+    expect(screen.getByRole('link', { name: 'Expediente Clínico' })).toBeInTheDocument();
     cleanup();
 
     reiniciarSesion();
@@ -191,11 +192,13 @@ describe('App · recepción entra a las secciones clínicas (S5)', () => {
     await screen.findByText('agenda-clinica');
     const barraDeRecepcion = etiquetasDeLaBarra();
 
-    // Recepción ve exactamente los mismos enlaces reales que un médico: ni más ni menos módulos.
-    expect(barraDeRecepcion).toEqual(barraDelMedico);
-    // Cobros se anuncia pero no navega (no tiene backend todavía), así que el nombre está en la
-    // barra sin ser un enlace. Expediente, en cambio, ni se anuncia: el backend le niega la
-    // lectura de notas de consulta, así que la sección directamente no existe para este rol.
+    // Recepción ve los mismos enlaces reales que un médico, menos Expediente: el backend le
+    // niega la lectura de notas de consulta, así que la sección directamente no existe para
+    // este rol. Cobros, en cambio, se anuncia pero no navega (no tiene backend todavía), así que
+    // el nombre está en la barra sin ser un enlace y no aparece en ninguna de las dos listas.
+    expect(barraDeRecepcion).toEqual(
+      barraDelMedico.filter((etiqueta) => etiqueta !== 'Expediente Clínico'),
+    );
     expect(screen.getByRole('link', { name: /Agenda y Citas/ })).toBeInTheDocument();
     expect(screen.queryByText('Expediente Clínico')).not.toBeInTheDocument();
     expect(barraDeRecepcion).not.toContain('Administración');
