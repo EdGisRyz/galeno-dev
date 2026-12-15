@@ -120,5 +120,12 @@ public enum AccionAuditada {
      * Suspende o reactiva un medicamento; cubre las dos direcciones, igual que
      * {@code CAMBIO_DE_ESTADO_DE_CITA}.
      */
-    CAMBIO_DE_ESTADO_DE_PRESCRIPCION
+    CAMBIO_DE_ESTADO_DE_PRESCRIPCION,
+
+    /**
+     * Lista los expedientes que ya pasaron el piso de retención de cinco años (R18). Es una consulta
+     * masiva de solo lectura —no borra nada—, así que se audita como
+     * {@link ObjetoAuditado.ConjuntoDeRegistros}, igual que el listado de notas por paciente.
+     */
+    LISTADO_DE_CANDIDATOS_A_PURGA
 }

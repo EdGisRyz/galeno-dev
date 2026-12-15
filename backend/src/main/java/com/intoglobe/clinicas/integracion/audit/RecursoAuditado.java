@@ -30,5 +30,11 @@ public enum RecursoAuditado {
      * Un medicamento de la receta: el evento nombra la prescripción o la nota por su id, nunca el
      * medicamento ni la dosis.
      */
-    PRESCRIPCION
+    PRESCRIPCION,
+
+    /**
+     * El piso de retención de expedientes (R18): el evento nombra la organización y el conteo de
+     * candidatos, nunca a los pacientes de la lista.
+     */
+    RETENCION
 }

@@ -59,6 +59,9 @@ class NotaConsultaRepositoryTest {
             OffsetDateTime.of(2100, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
     private static final OffsetDateTime CIERRE =
             OffsetDateTime.of(2027, 3, 1, 18, 0, 0, 0, ZoneOffset.UTC);
+    /** Límite de retención fijo de las pruebas: no depende de {@code OffsetDateTime.now()}. */
+    private static final OffsetDateTime LIMITE_DE_RETENCION =
+            OffsetDateTime.of(2026, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
     private static final short TREINTA_MINUTOS = 30;
     private static final String MOTIVO = "Cita de control";
     private static final String CONTENIDO = "Paciente con dolor lumbar de dos semanas";
@@ -422,6 +425,82 @@ class NotaConsultaRepositoryTest {
                         + "cita_id, una corrección no lo recibe")
                 .isEqualTo("YES");
         assertThat(nulabilidadDe("tratamiento")).isEqualTo("YES");
+    }
+
+    @Test
+    @DisplayName("lista al paciente cuya única nota cerró antes del límite de retención")
+    void listarPacientesConExpedienteVencido_incluyeAlPacienteCuyaUltimaNotaCerroAntesDelLimite() {
+        var escenario = persistirEscenario("Clínica Retención Vencida");
+        var cita = persistirCita(escenario, PRIMERA_HORA, escenario.paciente());
+        var vieja = nota(cita, escenario.autor(), CONTENIDO);
+        vieja.cerrar(LIMITE_DE_RETENCION.minusDays(1));
+        persistirNota(vieja);
+
+        var candidatos = notaConsultaRepository.listarPacientesConExpedienteVencido(
+                escenario.organizacion().getId(), LIMITE_DE_RETENCION);
+
+        assertThat(candidatos)
+                .extracting(PacienteConUltimaActividad::getPacienteId)
+                .containsExactly(escenario.paciente().getId().toString());
+    }
+
+    @Test
+    @DisplayName("no incluye a un paciente con al menos una nota reciente: el plazo se cuenta por "
+            + "expediente completo, no por nota individual")
+    void listarPacientesConExpedienteVencido_excluyeAlPacienteConAlMenosUnaNotaReciente() {
+        var escenario = persistirEscenario("Clínica Retención Mixta");
+        var citaVieja = persistirCita(escenario, PRIMERA_HORA, escenario.paciente());
+        var vieja = nota(citaVieja, escenario.autor(), CONTENIDO);
+        vieja.cerrar(LIMITE_DE_RETENCION.minusDays(1));
+        persistirNota(vieja);
+
+        var citaReciente = persistirCita(escenario, PRIMERA_HORA.plusDays(1), escenario.paciente());
+        var reciente = nota(citaReciente, escenario.autor(), OTRA_NOTA);
+        reciente.cerrar(LIMITE_DE_RETENCION.plusDays(1));
+        persistirNota(reciente);
+
+        var candidatos = notaConsultaRepository.listarPacientesConExpedienteVencido(
+                escenario.organizacion().getId(), LIMITE_DE_RETENCION);
+
+        assertThat(candidatos).isEmpty();
+    }
+
+    @Test
+    @DisplayName("no cruza organizaciones: un paciente vencido de otra clínica no aparece en esta")
+    void listarPacientesConExpedienteVencido_noCruzaOrganizaciones() {
+        var escenarioA = persistirEscenario("Clínica A de Retención");
+        var citaA = persistirCita(escenarioA, PRIMERA_HORA, escenarioA.paciente());
+        var notaA = nota(citaA, escenarioA.autor(), CONTENIDO);
+        notaA.cerrar(LIMITE_DE_RETENCION.minusDays(1));
+        persistirNota(notaA);
+
+        var escenarioB = persistirEscenario("Clínica B de Retención");
+        var citaB = persistirCita(escenarioB, PRIMERA_HORA, escenarioB.paciente());
+        var notaB = nota(citaB, escenarioB.autor(), OTRA_NOTA);
+        notaB.cerrar(LIMITE_DE_RETENCION.minusDays(1));
+        persistirNota(notaB);
+
+        var candidatos = notaConsultaRepository.listarPacientesConExpedienteVencido(
+                escenarioA.organizacion().getId(), LIMITE_DE_RETENCION);
+
+        assertThat(candidatos)
+                .extracting(PacienteConUltimaActividad::getPacienteId)
+                .containsExactly(escenarioA.paciente().getId().toString());
+    }
+
+    @Test
+    @DisplayName("el límite es estrictamente exclusivo: cerrada justo en el límite no cuenta como vencida")
+    void listarPacientesConExpedienteVencido_noIncluyeLaFechaExactaDelLimite() {
+        var escenario = persistirEscenario("Clínica Límite Exacto");
+        var cita = persistirCita(escenario, PRIMERA_HORA, escenario.paciente());
+        var notaEnElLimite = nota(cita, escenario.autor(), CONTENIDO);
+        notaEnElLimite.cerrar(LIMITE_DE_RETENCION);
+        persistirNota(notaEnElLimite);
+
+        var candidatos = notaConsultaRepository.listarPacientesConExpedienteVencido(
+                escenario.organizacion().getId(), LIMITE_DE_RETENCION);
+
+        assertThat(candidatos).isEmpty();
     }
 
     // ─────────────────────────────────────────

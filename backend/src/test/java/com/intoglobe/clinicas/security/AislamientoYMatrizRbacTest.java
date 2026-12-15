@@ -1948,6 +1948,24 @@ class AislamientoYMatrizRbacTest {
     }
 
     /**
+     * La única celda de la retención, y es la inversa del resto del expediente: aquí es
+     * {@code ADMIN} quien entra —decidir qué hacer con un expediente vencido es administrativo, no
+     * clínico— y {@code MEDICO}, {@code RECEPCIONISTA} y {@code PACIENTE} quienes reciben 403
+     * ({@link #celdasDenegadas()}). Sin datos vencidos sembrados en esta organización, la lista
+     * vacía ya prueba que el rol no es lo que bloquea la ruta; la lógica de qué cuenta como vencido
+     * se prueba en {@code NotaConsultaRepositoryTest}.
+     *
+     * @throws Exception si una aserción de MockMvc falla
+     */
+    @Test
+    @DisplayName("ADMIN consulta los candidatos a purga de su propia organización")
+    void adminConsultaLosCandidatosAPurgaDeSuPropiaOrganizacion() throws Exception {
+        ejecutar(get("/api/v1/retencion/candidatos-a-purga"), tokenAdminA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+    }
+
+    /**
      * S7: el expediente es exclusivo del médico también para leerlo —confidencialidad clínica,
      * NOM-004—, así que ADMIN recibe 403 en las siete celdas. Las cuatro escrituras las corta la
      * cadena igual que antes, y las verificaciones de que la nota no cambió se hacen con el médico de
@@ -2484,7 +2502,11 @@ class AislamientoYMatrizRbacTest {
                 Arguments.of(rol, "POST suspender medicamento", "POST",
                         "/api/v1/prescripciones/" + UUID.randomUUID() + "/suspender", null),
                 Arguments.of(rol, "POST reactivar medicamento", "POST",
-                        "/api/v1/prescripciones/" + UUID.randomUUID() + "/reactivar", null));
+                        "/api/v1/prescripciones/" + UUID.randomUUID() + "/reactivar", null),
+                // Retención del expediente: administrativa, exclusiva de ADMIN y no de MEDICO como
+                // el resto del expediente.
+                Arguments.of(rol, "GET candidatos a purga", "GET",
+                        "/api/v1/retencion/candidatos-a-purga", null));
     }
 
     /**

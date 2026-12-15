@@ -151,6 +151,9 @@ public class SecurityConfig {
     /** Ruta base de los medicamentos de la receta pedidos por id, y de su suspensión y reactivación. */
     private static final String RUTA_PRESCRIPCIONES = "/api/v1/prescripciones";
 
+    /** Ruta de la retención del expediente, de solo lectura y sin organización en el path. */
+    private static final String RUTA_RETENCION = "/api/v1/retencion";
+
     /** Ruta base del onboarding público: el alta de una clínica y el catálogo de planes. */
     private static final String RUTA_ONBOARDING = "/api/v1/onboarding";
 
@@ -354,6 +357,10 @@ public class SecurityConfig {
                         .hasRole(ROL_MEDICO)
                         .requestMatchers(HttpMethod.POST, RUTA_PRESCRIPCIONES + "/*/reactivar")
                         .hasRole(ROL_MEDICO)
+                        // Retención del expediente: administrativa, no clínica, y por eso exclusiva
+                        // de ADMIN y no de MEDICO como el resto del expediente.
+                        .requestMatchers(HttpMethod.GET, RUTA_RETENCION + "/candidatos-a-purga")
+                        .hasRole(ROL_ADMIN)
                         // Deny-by-default (ADR-013): lo no declarado queda cerrado; una ruta
                         // inexistente conserva el 401/404.
                         .anyRequest().access(new DenyByDefaultAuthorizationManager(mapeosDeHandler)))
