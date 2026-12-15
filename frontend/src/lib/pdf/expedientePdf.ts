@@ -8,23 +8,15 @@
 // no de contenido de un documento, y no está resuelta por generar un PDF.
 
 import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import type { Paciente } from '@/features/pacientes/pacientes.types';
 import type { Medico } from '@/features/medicos/medicos.types';
 import type { Organizacion } from '@/features/organizaciones/organizaciones.types';
-import type { Diagnostico, NotaConsulta } from '@/features/expediente/expediente.types';
+import type { NotaConsulta } from '@/features/expediente/expediente.types';
 import { AUTOR_NO_IDENTIFICADO } from '@/features/expediente/autoria';
-import type { Prescription } from '@/types/futuro.types';
+import type { Prescripcion } from '@/features/expediente/prescripcion.types';
 
 const MARGEN = 14;
 const ANCHO_UTIL = 210 - MARGEN * 2; // A4 en mm
-
-// jspdf-autotable tipa su parámetro `doc` como `any` (no expone `jsPDFDocument` real), así que
-// `lastAutoTable` tampoco aparece en los tipos de `jsPDF`. Esta interfaz acota ese único campo en
-// vez de recurrir a `any` en el resto del archivo.
-interface JsPdfConUltimaTabla extends jsPDF {
-  lastAutoTable?: { finalY: number };
-}
 
 function nombreYEspecialidad(medico: Medico | undefined): string {
   if (!medico) return 'Médico no identificado';
@@ -84,9 +76,9 @@ export interface DatosReceta {
   organizacion: Organizacion;
   medico: Medico | undefined;
   paciente: Paciente;
-  prescripcion: Prescription;
-  /** Diagnósticos del paciente: se listan los activos en el campo "Diagnóstico" de la receta. */
-  diagnosticos: Diagnostico[];
+  prescripcion: Prescripcion;
+  /** Diagnóstico de la nota que originó la receta; `null` si la consulta no cerró en uno. */
+  diagnosticoTexto: string | null;
 }
 
 const COLOR_PRIMARIO: [number, number, number] = [10, 77, 104]; // #0A4D68
@@ -106,7 +98,7 @@ export function descargarRecetaPdf({
   medico,
   paciente,
   prescripcion,
-  diagnosticos,
+  diagnosticoTexto,
 }: DatosReceta) {
   const doc = new jsPDF({ orientation: 'landscape' });
   const anchoPagina = doc.internal.pageSize.getWidth();
@@ -136,8 +128,7 @@ export function descargarRecetaPdf({
   doc.setTextColor(0, 0, 0);
 
   // Datos del paciente: nunca se deja un campo en blanco esperando que alguien lo complete a
-  // mano, se imprime lo que ya se conoce. El diagnóstico lista los diagnósticos ACTIVOS del
-  // paciente (Prescription no tiene un vínculo directo a un diagnóstico puntual).
+  // mano, se imprime lo que ya se conoce. El diagnóstico es el de la nota que originó la receta.
   let y = 44;
   const anchoCol = anchoUtil / 3;
 
@@ -154,8 +145,7 @@ export function descargarRecetaPdf({
   campo('Fecha:', new Date().toLocaleDateString('es-MX'), MARGEN + anchoCol * 2, y);
   y += 8;
 
-  const textoDiagnostico =
-    diagnosticos.filter((d) => d.estado === 'ACTIVO').map((d) => d.descripcion).join(', ') || '—';
+  const textoDiagnostico = diagnosticoTexto || '—';
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.text('Diagnóstico:', MARGEN, y);
@@ -179,11 +169,11 @@ export function descargarRecetaPdf({
   doc.setFontSize(14);
   doc.text('Rx', MARGEN, y);
   doc.text(prescripcion.medicamento, MARGEN + SANGRIA, y);
-  if (prescripcion.nombre_comercial) {
+  if (prescripcion.nombreComercial) {
     const anchoMedicamento = doc.getTextWidth(prescripcion.medicamento);
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(11);
-    doc.text(`(${prescripcion.nombre_comercial})`, MARGEN + SANGRIA + anchoMedicamento + 3, y);
+    doc.text(`(${prescripcion.nombreComercial})`, MARGEN + SANGRIA + anchoMedicamento + 3, y);
   }
   y += 10;
 
@@ -191,8 +181,8 @@ export function descargarRecetaPdf({
   doc.setFontSize(10);
   doc.text(`Dosis: ${prescripcion.dosis}`, MARGEN + SANGRIA, y);
   y += 6;
-  if (prescripcion.via_administracion) {
-    doc.text(`Vía de administración: ${prescripcion.via_administracion}`, MARGEN + SANGRIA, y);
+  if (prescripcion.viaAdministracion) {
+    doc.text(`Vía de administración: ${prescripcion.viaAdministracion}`, MARGEN + SANGRIA, y);
     y += 6;
   }
   doc.text(`Frecuencia: ${prescripcion.frecuencia}`, MARGEN + SANGRIA, y);
@@ -231,32 +221,22 @@ export function descargarRecetaPdf({
 export interface DatosExpediente {
   organizacion: Organizacion;
   paciente: Paciente;
-  medicosPorId: Map<string, Medico>;
-  /** Notas del contrato real (`NotaConsulta`): texto libre, cierre y corrección como fila aparte. */
+  /** Notas del contrato real (`NotaConsulta`): signos vitales, diagnóstico y tratamiento ya viajan
+   *  en cada una; no hace falta resolverlos aparte. */
   notas: NotaConsulta[];
   /** Nombre visible de quien firmó cada nota, indexado por `autorId` (la cuenta, no el médico). */
   autoresPorId: Map<string, string>;
-  /** Diagnósticos y prescripciones siguen siendo datos de demostración: sin backend. */
-  diagnosticos: Diagnostico[];
-  prescripciones: Prescription[];
 }
 
 /**
  * Genera y descarga el expediente clínico de un paciente.
  *
- * Las notas salen del contrato real —`contenido`, `cerradaEn` y `correccionDe`—, y el documento las
- * imprime tal cual, sin reconstruir secciones SOAP que el backend no guarda. Los diagnósticos y las
- * prescripciones siguen viniendo de la demostración y se rotulan como tales en el documento.
+ * Las notas salen del contrato real: `contenido`, signos vitales, diagnóstico CIE-10 y
+ * tratamiento, con `cerradaEn` y `correccionDe` tal cual el backend los guarda. No incluye la
+ * receta estructurada: esa cuelga de cada nota y se imprime desde su propia consulta, no desde el
+ * expediente completo.
  */
-export function descargarExpedientePdf({
-  organizacion,
-  paciente,
-  medicosPorId,
-  notas,
-  autoresPorId,
-  diagnosticos,
-  prescripciones,
-}: DatosExpediente) {
+export function descargarExpedientePdf({ organizacion, paciente, notas, autoresPorId }: DatosExpediente) {
   const doc = new jsPDF();
   encabezadoEstablecimiento(doc, organizacion, 'Expediente clínico');
 
@@ -307,6 +287,18 @@ export function descargarExpedientePdf({
     y = asegurarEspacio(doc, y, 20);
     y = escribirParrafo(doc, 'Contenido', nota.contenido, y);
 
+    if (nota.diagnosticoTexto) {
+      y = asegurarEspacio(doc, y, 12);
+      const textoDiagnostico = nota.diagnosticoCie10
+        ? `${nota.diagnosticoTexto} (CIE-10 ${nota.diagnosticoCie10}: ${nota.diagnosticoCie10Descripcion})`
+        : nota.diagnosticoTexto;
+      y = escribirParrafo(doc, 'Diagnóstico', textoDiagnostico, y);
+    }
+    if (nota.tratamiento) {
+      y = asegurarEspacio(doc, y, 12);
+      y = escribirParrafo(doc, 'Tratamiento', nota.tratamiento, y);
+    }
+
     const correcciones = correccionesDe(nota.id);
     if (correcciones.length > 0) {
       y = asegurarEspacio(doc, y, 10 + correcciones.length * 5);
@@ -330,56 +322,6 @@ export function descargarExpedientePdf({
     doc.line(MARGEN, y, MARGEN + ANCHO_UTIL, y);
     y += 8;
   }
-
-  // ───────────────────────────── Diagnósticos (demostración)
-  y = asegurarEspacio(doc, y, 20);
-  doc.setFontSize(12);
-  doc.setFont('helvetica', 'bold');
-  doc.text('Diagnósticos (datos de demostración)', MARGEN, y);
-  y += 4;
-
-  autoTable(doc, {
-    startY: y,
-    margin: { left: MARGEN, right: MARGEN },
-    head: [['CIE-10', 'Descripción', 'Tipo', 'Estado', 'Fecha']],
-    body:
-      diagnosticos.length > 0
-        ? diagnosticos.map((d) => [
-            d.codigo_cie10,
-            d.descripcion,
-            d.tipo,
-            d.estado,
-            d.fecha_diagnostico || '—',
-          ])
-        : [['—', 'Sin diagnósticos registrados.', '', '', '']],
-    styles: { fontSize: 8 },
-    headStyles: { fillColor: [10, 77, 104] },
-  });
-
-  // ───────────────────────────── Prescripciones
-  const yTrasDiagnosticos = (doc as JsPdfConUltimaTabla).lastAutoTable!.finalY + 10;
-  doc.setFontSize(12);
-  doc.setFont('helvetica', 'bold');
-  doc.text('Prescripciones (datos de demostración)', MARGEN, yTrasDiagnosticos);
-
-  autoTable(doc, {
-    startY: yTrasDiagnosticos + 4,
-    margin: { left: MARGEN, right: MARGEN },
-    head: [['Medicamento', 'Dosis', 'Frecuencia', 'Duración', 'Médico', 'Estado']],
-    body:
-      prescripciones.length > 0
-        ? prescripciones.map((p) => [
-            p.medicamento,
-            p.dosis,
-            p.frecuencia,
-            p.duracion,
-            identificacionMedico(medicosPorId.get(p.medico_id)),
-            p.activo ? 'Activa' : 'Suspendida',
-          ])
-        : [['—', 'Sin prescripciones registradas.', '', '', '', '']],
-    styles: { fontSize: 8 },
-    headStyles: { fillColor: [10, 77, 104] },
-  });
 
   doc.save(`expediente-${paciente.nombre.replace(/\s+/g, '-')}.pdf`);
 }

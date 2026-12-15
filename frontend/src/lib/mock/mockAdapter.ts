@@ -12,16 +12,18 @@ import {
   mockPayments,
   mockNotasConsulta,
   mockCie10Catalog,
-  mockDiagnoses,
-  mockPrescriptions,
+  mockPrescripciones,
+  mockHistoriasClinicas,
 } from './mockData';
 import type { CanceladaPor, Cita, EstadoCita } from '@/features/citas/citas.types';
 import type { Paciente } from '@/features/pacientes/pacientes.types';
 import type { Consultorio } from '@/features/consultorios/consultorios.types';
 import type { Medico, HorarioMedico } from '@/features/medicos/medicos.types';
 import type { Usuario } from '@/features/usuarios/usuarios.types';
-import type { Diagnostico, NotaConsulta } from '@/features/expediente/expediente.types';
-import type { MarcaClinica, Prescription } from '@/types/futuro.types';
+import type { NotaConsulta } from '@/features/expediente/expediente.types';
+import type { HistoriaClinica } from '@/features/expediente/historiaClinica.types';
+import type { Prescripcion } from '@/features/expediente/prescripcion.types';
+import type { MarcaClinica } from '@/types/futuro.types';
 import { fechaYHoraLocal } from '@/lib/fechaLocal';
 
 type MedicoMock = Medico & { duracionConsultaMin?: number };
@@ -149,8 +151,13 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
   // Notas de consulta del contrato real (`NotaConsultaResponse`): la original y sus correcciones
   // son filas de la misma lista, enlazadas por `correccionDe`.
   let notas = [...mockNotasConsulta];
-  const diagnosticos: Diagnostico[] = [...mockDiagnoses];
-  const prescripciones: Prescription[] = [...mockPrescriptions];
+  // Receta estructurada: una fila por medicamento, enlazada a su nota por `notaConsultaId`.
+  const prescripciones: Prescripcion[] = [...mockPrescripciones];
+  // Antecedentes del paciente, por `pacienteId`: no toda la fixture de pacientes tiene fila, igual
+  // que en el backend antes de la primera edición.
+  const historiasClinicas = new Map<string, HistoriaClinica>(
+    mockHistoriasClinicas.map((h) => [h.pacienteId, h]),
+  );
   // Marca por organización: sin contrato real, cada tenant parte de los mismos valores por
   // defecto hasta que el admin los personalice (no existe fila en ninguna tabla real).
   const marcasPorOrganizacion = new Map<string, MarcaClinica>();
@@ -1340,6 +1347,13 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
       return typeof deParams === 'string' ? deParams : deLaUrl;
     };
 
+    /** Campo de texto opcional del cuerpo: cadena vacía o ausente se normaliza a `null`. */
+    const texto = (valor: unknown): string | null =>
+      typeof valor === 'string' && valor.trim() !== '' ? valor : null;
+
+    /** Campo numérico opcional del cuerpo: cualquier otra cosa se normaliza a `null`. */
+    const numero = (valor: unknown): number | null => (typeof valor === 'number' ? valor : null);
+
     /**
      * Duración que el backend hereda del bloque de horario del médico que contiene el inicio; si la
      * fecha cae fuera de todo bloque, el atajo del mock. El mock no valida horario ni solapamiento
@@ -1615,13 +1629,48 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
     const correccionesDeNota = ruta.match(/^\/notas\/([^/]+)\/correcciones\/?$/);
 
     /**
-     * `contenido` es el único campo del DTO y es obligatorio: en blanco no documenta nada, así que
-     * una cadena vacía responde 400 igual que un cuerpo sin el campo. Se guarda tal cual llegó.
+     * `contenido` es el único campo que la corrección admite y es obligatorio: en blanco no
+     * documenta nada, así que una cadena vacía responde 400 igual que un cuerpo sin el campo. Se
+     * guarda tal cual llegó.
      */
     const contenidoDeLaNota = (): string | null => {
       const body = cuerpoDeLaPeticion();
       const contenido = typeof body?.contenido === 'string' ? body.contenido : '';
       return contenido.trim() === '' ? null : contenido;
+    };
+
+    /** Descripción del catálogo para un código CIE-10, igual que el `JOIN` del backend. */
+    const descripcionCie10 = (codigo: string | null): string | null =>
+      codigo ? (mockCie10Catalog.find((c) => c.codigo === codigo)?.descripcion ?? null) : null;
+
+    /**
+     * Campos clínicos del alta y de la edición del borrador: el mismo cuerpo para los dos verbos,
+     * igual que `NotaConsultaRequest`. `contenido`, `diagnosticoTexto` y `tratamiento` son
+     * obligatorios; el resto son los signos vitales y el código CIE-10, opcionales.
+     */
+    const camposClinicosDeLaNota = () => {
+      const body = cuerpoDeLaPeticion();
+      const contenido = texto(body?.contenido);
+      const diagnosticoTexto = texto(body?.diagnosticoTexto);
+      const tratamiento = texto(body?.tratamiento);
+      if (contenido === null || diagnosticoTexto === null || tratamiento === null) return null;
+
+      const diagnosticoCie10 = texto(body?.diagnosticoCie10);
+
+      return {
+        contenido,
+        tallaCm: numero(body?.tallaCm),
+        pesoKg: numero(body?.pesoKg),
+        temperaturaC: numero(body?.temperaturaC),
+        taSistolica: numero(body?.taSistolica),
+        taDiastolica: numero(body?.taDiastolica),
+        frecuenciaCardiaca: numero(body?.frecuenciaCardiaca),
+        frecuenciaRespiratoria: numero(body?.frecuenciaRespiratoria),
+        diagnosticoCie10,
+        diagnosticoCie10Descripcion: descripcionCie10(diagnosticoCie10),
+        diagnosticoTexto,
+        tratamiento,
+      };
     };
 
     /**
@@ -1661,9 +1710,13 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
     // POST /citas/{citaId}/notas — 201 + Location. Nace en borrador: `cerradaEn` lo pone el cierre.
     if (notasDeLaCita && method === 'post') {
       await delay();
-      const contenido = contenidoDeLaNota();
-      if (contenido === null) {
-        return rechazo(400, 'Bad Request', 'La nota exige `contenido`: sin texto no documenta nada');
+      const campos = camposClinicosDeLaNota();
+      if (campos === null) {
+        return rechazo(
+          400,
+          'Bad Request',
+          'La nota exige `contenido`, `diagnosticoTexto` y `tratamiento`: son el contenido mínimo de toda nota de evolución',
+        );
       }
 
       const cita = citaDelMock(notasDeLaCita[1]);
@@ -1692,7 +1745,7 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
         citaId: cita.id,
         pacienteId: cita.pacienteId,
         autorId: autorDeLaNota(config, cuentaDelMedico(cita.medicoId)),
-        contenido,
+        ...campos,
         cerradaEn: null,
         correccionDe: null,
         createdAt: new Date().toISOString(),
@@ -1769,9 +1822,13 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
       const nota = notaDelMock(notaPorId[1]);
       if (!nota) return rechazo(404, 'Not Found', 'Nota no encontrada');
 
-      const contenido = contenidoDeLaNota();
-      if (contenido === null) {
-        return rechazo(400, 'Bad Request', 'La nota exige `contenido`: sin texto no documenta nada');
+      const campos = camposClinicosDeLaNota();
+      if (campos === null) {
+        return rechazo(
+          400,
+          'Bad Request',
+          'La nota exige `contenido`, `diagnosticoTexto` y `tratamiento`: son el contenido mínimo de toda nota de evolución',
+        );
       }
       if (nota.cerradaEn !== null) {
         return rechazo(
@@ -1781,7 +1838,7 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
         );
       }
 
-      const actualizada: NotaConsulta = { ...nota, contenido };
+      const actualizada: NotaConsulta = { ...nota, ...campos };
       reemplazarNota(actualizada);
       return respuestaNota(actualizada);
     }
@@ -1838,6 +1895,19 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
         pacienteId: original.pacienteId,
         autorId: autorDeLaNota(config, original.autorId),
         contenido,
+        // Su contrato de alta solo enmienda `contenido`: el dato estructurado vigente sigue siendo
+        // el de la nota original.
+        tallaCm: null,
+        pesoKg: null,
+        temperaturaC: null,
+        taSistolica: null,
+        taDiastolica: null,
+        frecuenciaCardiaca: null,
+        frecuenciaRespiratoria: null,
+        diagnosticoCie10: null,
+        diagnosticoCie10Descripcion: null,
+        diagnosticoTexto: null,
+        tratamiento: null,
         // Nace cerrada: es una enmienda firmada, no un borrador editable.
         cerradaEn: ahora,
         correccionDe: original.id,
@@ -1850,25 +1920,76 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
     }
 
     // ─────────────────────────────────────────
-    // DEMOSTRACIÓN, SIN BACKEND — CIE-10, diagnósticos y prescripciones
+    // EXPEDIENTE — HISTORIA CLÍNICA (contrato real)
     //
-    // Estas tres rutas no tienen contrato ni endpoint en el backend: son la vista de demostración
-    // de la pantalla del expediente (S4), no clínica real. Solo existen en este mock de desarrollo
-    // y filtran por `paciente_id` en query string porque la pantalla siempre entra desde un paciente
-    // elegido, nunca lista diagnósticos de toda la clínica.
+    // Las dos rutas de `HistoriaClinicaController`: existe desde el alta del paciente, con los tres
+    // antecedentes en `null` hasta la primera edición. Cualquier MEDICO de la organización puede
+    // leerla y editarla, sin restricción de autoría.
     // ─────────────────────────────────────────
+    const historiaClinicaDelPaciente = ruta.match(/^\/pacientes\/([^/]+)\/historia-clinica\/?$/);
 
-    // Búsqueda en catálogo CIE-10 (demostración, sin backend)
-    if (ruta.includes('/expediente/cie10/buscar') && method === 'get') {
+    if (historiaClinicaDelPaciente && method === 'get') {
+      await delay();
+      const pacienteId = historiaClinicaDelPaciente[1];
+      const historia: HistoriaClinica = historiasClinicas.get(pacienteId) ?? {
+        pacienteId,
+        antecedentesHeredofamiliares: null,
+        antecedentesPersonalesPatologicos: null,
+        antecedentesPersonalesNoPatologicos: null,
+        autorId: null,
+        actualizadaEn: null,
+      };
+      config.adapter = async () => ({
+        data: historia,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config,
+      });
+      return config;
+    }
+
+    if (historiaClinicaDelPaciente && method === 'put') {
+      await delay();
+      const pacienteId = historiaClinicaDelPaciente[1];
+      const body = cuerpoDeLaPeticion();
+      const actualizada: HistoriaClinica = {
+        pacienteId,
+        antecedentesHeredofamiliares: texto(body?.antecedentesHeredofamiliares),
+        antecedentesPersonalesPatologicos: texto(body?.antecedentesPersonalesPatologicos),
+        antecedentesPersonalesNoPatologicos: texto(body?.antecedentesPersonalesNoPatologicos),
+        autorId: autorDeLaNota(config, 'usr-doc-1'),
+        actualizadaEn: new Date().toISOString(),
+      };
+      historiasClinicas.set(pacienteId, actualizada);
+      config.adapter = async () => ({
+        data: actualizada,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config,
+      });
+      return config;
+    }
+
+    // ─────────────────────────────────────────
+    // EXPEDIENTE — CATÁLOGO CIE-10 (contrato real)
+    //
+    // Única ruta de `Cie10Controller`: de solo lectura, la siembra la migración y ninguna ruta la
+    // modifica.
+    // ─────────────────────────────────────────
+    if (ruta.match(/^\/cie10\/buscar\/?$/) && method === 'get') {
       await delay(100);
-      const searchParams = new URLSearchParams(url.split('?')[1] || '');
-      const query = (searchParams.get('q') || '').toLowerCase();
-      const results = mockCie10Catalog.filter(
-        (item) => item.codigo.toLowerCase().includes(query) || item.descripcion.toLowerCase().includes(query)
+      const termino = (parametro('q') ?? '').toLowerCase();
+      if (termino === '') return rechazo(400, 'Bad Request', "Parámetro 'q' ausente");
+
+      const resultados = mockCie10Catalog.filter(
+        (item) =>
+          item.codigo.toLowerCase().includes(termino) ||
+          item.descripcion.toLowerCase().includes(termino),
       );
-
       config.adapter = async () => ({
-        data: results,
+        data: resultados,
         status: 200,
         statusText: 'OK',
         headers: {},
@@ -1878,102 +1999,95 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
     }
 
     // ─────────────────────────────────────────
-    // DIAGNÓSTICOS (demostración, sin backend)
+    // EXPEDIENTE — RECETA ESTRUCTURADA (contrato real)
+    //
+    // Las cuatro rutas de `PrescripcionController`: la colección cuelga de la nota, que es el
+    // ancla clínica; el ítem es plano y suspender/reactivar son verbos propios, como
+    // `/medicos/{id}/activar`.
     // ─────────────────────────────────────────
-    if (ruta.includes('/expediente/diagnosticos') && method === 'get') {
-      await delay();
-      const pacienteId = new URLSearchParams(url.split('?')[1] || '').get('paciente_id');
-      const filtrados = pacienteId
-        ? diagnosticos.filter((d) => d.paciente_id === pacienteId)
-        : diagnosticos;
-      config.adapter = async () => ({
-        data: [...filtrados],
-        status: 200,
-        statusText: 'OK',
-        headers: {},
-        config,
-      });
-      return config;
-    }
+    const prescripcionesDeLaNota = ruta.match(/^\/notas\/([^/]+)\/prescripciones\/?$/);
+    const suspensionDePrescripcion = ruta.match(/^\/prescripciones\/([^/]+)\/suspender\/?$/);
+    const reactivacionDePrescripcion = ruta.match(/^\/prescripciones\/([^/]+)\/reactivar\/?$/);
 
-    if (ruta.includes('/expediente/diagnosticos') && method === 'post') {
+    // POST /notas/{notaId}/prescripciones — 201 + Location. Solo sobre la nota original en borrador.
+    if (prescripcionesDeLaNota && method === 'post') {
       await delay();
-      const body = typeof config.data === 'string' ? JSON.parse(config.data) : config.data;
-      const newDiagnostico: Diagnostico = {
-        id: `diag-${Date.now()}`,
-        estado: 'ACTIVO',
-        ...body,
-        created_at: new Date().toISOString(),
-      };
-      diagnosticos.unshift(newDiagnostico);
-      config.adapter = async () => ({
-        data: newDiagnostico,
-        status: 201,
-        statusText: 'Created',
-        headers: {},
-        config,
-      });
-      return config;
-    }
+      const nota = notaDelMock(prescripcionesDeLaNota[1]);
+      if (!nota) return rechazo(404, 'Not Found', 'Nota no encontrada');
+      if (nota.correccionDe !== null) {
+        return rechazo(409, 'Conflict', 'La nota es una corrección: no tiene receta propia');
+      }
+      if (nota.cerradaEn !== null) {
+        return rechazo(409, 'Conflict', 'La nota está cerrada: ya es registro clínico');
+      }
 
-    // ─────────────────────────────────────────
-    // PRESCRIPCIONES (demostración, sin backend)
-    // ─────────────────────────────────────────
-    if (
-      ruta.includes('/expediente/prescripciones') &&
-      method === 'get' &&
-      !ruta.includes('/desactivar')
-    ) {
-      await delay();
-      const pacienteId = new URLSearchParams(url.split('?')[1] || '').get('paciente_id');
-      const filtradas = pacienteId
-        ? prescripciones.filter((p) => p.paciente_id === pacienteId)
-        : prescripciones;
-      config.adapter = async () => ({
-        data: [...filtradas],
-        status: 200,
-        statusText: 'OK',
-        headers: {},
-        config,
-      });
-      return config;
-    }
+      const body = cuerpoDeLaPeticion();
+      const medicamento = texto(body?.medicamento);
+      const dosis = texto(body?.dosis);
+      const frecuencia = texto(body?.frecuencia);
+      const duracion = texto(body?.duracion);
+      if (medicamento === null || dosis === null || frecuencia === null || duracion === null) {
+        return rechazo(
+          400,
+          'Bad Request',
+          'El medicamento exige `medicamento`, `dosis`, `frecuencia` y `duracion`',
+        );
+      }
 
-    if (
-      ruta.includes('/expediente/prescripciones') &&
-      method === 'post' &&
-      !ruta.includes('/desactivar')
-    ) {
-      await delay();
-      const body = typeof config.data === 'string' ? JSON.parse(config.data) : config.data;
-      const newPrescripcion: Prescription = {
+      const nueva: Prescripcion = {
         id: `rx-${Date.now()}`,
+        notaConsultaId: nota.id,
+        medicamento,
+        nombreComercial: texto(body?.nombreComercial),
+        dosis,
+        viaAdministracion: texto(body?.viaAdministracion),
+        frecuencia,
+        duracion,
+        instrucciones: texto(body?.instrucciones),
         activo: true,
-        ...body,
-        created_at: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
       };
-      prescripciones.unshift(newPrescripcion);
+      prescripciones.unshift(nueva);
       config.adapter = async () => ({
-        data: newPrescripcion,
+        data: nueva,
         status: 201,
         statusText: 'Created',
+        headers: { Location: `/api/v1/prescripciones/${nueva.id}` },
+        config,
+      });
+      return config;
+    }
+
+    // GET /notas/{notaId}/prescripciones — activos y suspendidos, por fecha de alta.
+    if (prescripcionesDeLaNota && method === 'get') {
+      await delay();
+      const notaId = prescripcionesDeLaNota[1];
+      if (!notaDelMock(notaId)) return rechazo(404, 'Not Found', 'Nota no encontrada');
+
+      config.adapter = async () => ({
+        data: prescripciones
+          .filter((p) => p.notaConsultaId === notaId)
+          .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
+        status: 200,
+        statusText: 'OK',
         headers: {},
         config,
       });
       return config;
     }
 
-    if (ruta.includes('/expediente/prescripciones/') && ruta.includes('/desactivar') && method === 'post') {
+    // POST /prescripciones/{id}/suspender y /reactivar — idempotentes, 204 sin cuerpo.
+    if ((suspensionDePrescripcion || reactivacionDePrescripcion) && method === 'post') {
       await delay();
-      const match = ruta.match(/\/expediente\/prescripciones\/([^/]+)\/desactivar/);
-      const id = match ? match[1] : '';
+      const id = (suspensionDePrescripcion ?? reactivacionDePrescripcion)![1];
       const idx = prescripciones.findIndex((p) => p.id === id);
-      if (idx !== -1) prescripciones[idx] = { ...prescripciones[idx], activo: false };
+      if (idx === -1) return rechazo(404, 'Not Found', 'Medicamento no encontrado');
 
+      prescripciones[idx] = { ...prescripciones[idx], activo: Boolean(reactivacionDePrescripcion) };
       config.adapter = async () => ({
-        data: prescripciones[idx],
-        status: 200,
-        statusText: 'OK',
+        data: undefined,
+        status: 204,
+        statusText: 'No Content',
         headers: {},
         config,
       });

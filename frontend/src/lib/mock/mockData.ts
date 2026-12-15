@@ -1,12 +1,14 @@
 import type { Usuario } from '@/features/usuarios/usuarios.types';
 import type { Cita } from '@/features/citas/citas.types';
 import type { Consultorio } from '@/features/consultorios/consultorios.types';
-import type { Diagnostico, NotaConsulta } from '@/features/expediente/expediente.types';
+import type { Cie10Codigo } from '@/features/expediente/cie10.types';
+import type { NotaConsulta } from '@/features/expediente/expediente.types';
+import type { HistoriaClinica } from '@/features/expediente/historiaClinica.types';
+import type { Prescripcion } from '@/features/expediente/prescripcion.types';
 import type { HorarioMedico, Medico } from '@/features/medicos/medicos.types';
 import type { Organizacion } from '@/features/organizaciones/organizaciones.types';
 import type { Paciente } from '@/features/pacientes/pacientes.types';
 import type { Pago } from '@/features/pagos/pagos.types';
-import type { Prescription } from '@/types/futuro.types';
 
 export const mockOrganization: Organizacion = {
   id: 'org-001',
@@ -308,9 +310,20 @@ export const mockNotasConsulta: NotaConsulta[] = [
     autorId: 'usr-doc-1',
     contenido:
       'Paciente femenina de 38 años con cefalea holocraneana de tres días de evolución, EVA 6/10. ' +
-      'Signos vitales estables y exploración sin hallazgos de alarma. Cefalea tensional primaria ' +
-      'secundaria a estrés laboral. Se indica paracetamol 500 mg cada 8 h por tres días, hidratación ' +
-      'abundante y reducción de pantallas.',
+      'Signos vitales estables y exploración sin hallazgos de alarma.',
+    tallaCm: 162,
+    pesoKg: 61.5,
+    temperaturaC: 36.6,
+    taSistolica: 118,
+    taDiastolica: 76,
+    frecuenciaCardiaca: 78,
+    frecuenciaRespiratoria: 16,
+    diagnosticoCie10: 'G44.2',
+    diagnosticoCie10Descripcion: 'Cefalea debida a tensión',
+    diagnosticoTexto: 'Cefalea tensional primaria, secundaria a estrés laboral',
+    tratamiento:
+      'Paracetamol 500 mg vía oral cada 8 horas por tres días, hidratación abundante y reducción ' +
+      'de pantallas.',
     cerradaEn: haceDias(5),
     correccionDe: null,
     createdAt: haceDias(5),
@@ -323,6 +336,17 @@ export const mockNotasConsulta: NotaConsulta[] = [
     contenido:
       'Corrección: el paracetamol se indica 500 mg cada 8 h sin exceder 3 g al día. Se agrega ' +
       'control en consulta si la cefalea persiste más de una semana.',
+    tallaCm: null,
+    pesoKg: null,
+    temperaturaC: null,
+    taSistolica: null,
+    taDiastolica: null,
+    frecuenciaCardiaca: null,
+    frecuenciaRespiratoria: null,
+    diagnosticoCie10: null,
+    diagnosticoCie10Descripcion: null,
+    diagnosticoTexto: null,
+    tratamiento: null,
     cerradaEn: haceDias(4),
     correccionDe: 'note-001',
     createdAt: haceDias(4),
@@ -335,6 +359,17 @@ export const mockNotasConsulta: NotaConsulta[] = [
     contenido:
       'Revisión general por fatiga persistente. Se solicita biometría hemática y perfil tiroideo; ' +
       'se ajusta el tratamiento antihipertensivo en la próxima consulta.',
+    tallaCm: 170,
+    pesoKg: 82,
+    temperaturaC: 36.8,
+    taSistolica: 138,
+    taDiastolica: 88,
+    frecuenciaCardiaca: 82,
+    frecuenciaRespiratoria: 18,
+    diagnosticoCie10: 'I10',
+    diagnosticoCie10Descripcion: 'Hipertensión esencial (primaria)',
+    diagnosticoTexto: 'Hipertensión arterial sistémica, control subóptimo',
+    tratamiento: 'Se mantiene antihipertensivo actual; control en dos semanas con laboratorios.',
     cerradaEn: haceDias(2),
     correccionDe: null,
     createdAt: haceDias(2),
@@ -347,20 +382,25 @@ export const mockNotasConsulta: NotaConsulta[] = [
     contenido:
       'Control de crecimiento de los 6 años. Peso y talla en percentil 50, esquema de vacunación ' +
       'completo. Se expide certificado médico escolar.',
+    tallaCm: 118,
+    pesoKg: 22,
+    temperaturaC: null,
+    taSistolica: null,
+    taDiastolica: null,
+    frecuenciaCardiaca: null,
+    frecuenciaRespiratoria: null,
+    diagnosticoCie10: 'Z00.0',
+    diagnosticoCie10Descripcion: 'Examen médico general',
+    diagnosticoTexto: 'Niño sano, control de crecimiento',
+    tratamiento: 'Sin tratamiento farmacológico; próximo control en seis meses.',
     cerradaEn: null,
     correccionDe: null,
     createdAt: haceDias(1),
   },
 ];
 
-// ─────────────────────────────────────────
-// DEMOSTRACIÓN, SIN BACKEND
-// ─────────────────────────────────────────
-// CIE-10, diagnósticos y prescripciones no tienen contrato ni endpoint en el backend: son la vista
-// de demostración de la pantalla del expediente (S4). Solo existen aquí, para el mock de
-// desarrollo, y no los consume ninguna ruta real.
-
-export const mockCie10Catalog = [
+/** Catálogo CIE-10 para `GET /cie10/buscar`: lo siembra la migración, aquí lo siembra el mock. */
+export const mockCie10Catalog: Cie10Codigo[] = [
   { codigo: 'G44.2', descripcion: 'Cefalea debida a tensión' },
   { codigo: 'I10', descripcion: 'Hipertensión esencial (primaria)' },
   { codigo: 'E11.9', descripcion: 'Diabetes mellitus tipo 2 sin mención de complicación' },
@@ -370,34 +410,31 @@ export const mockCie10Catalog = [
   { codigo: 'Z00.0', descripcion: 'Examen médico general' },
 ];
 
-export const mockDiagnoses: Diagnostico[] = [
-  {
-    id: 'diag-001',
-    paciente_id: 'pac-001',
-    codigo_cie10: 'G44.2',
-    descripcion: 'Cefalea tensional primaria',
-    descripcion_cie10: 'Cefalea debida a tensión',
-    tipo: 'PRINCIPAL',
-    estado: 'ACTIVO',
-    fecha_diagnostico: '2026-03-01',
-    created_at: new Date().toISOString(),
-  },
-];
-
-export const mockPrescriptions: Prescription[] = [
+/** Receta estructurada de `note-001`, para `GET /notas/{notaId}/prescripciones`. */
+export const mockPrescripciones: Prescripcion[] = [
   {
     id: 'rx-001',
-    organizacion_id: 'org-001',
-    paciente_id: 'pac-001',
-    medico_id: 'med-001',
+    notaConsultaId: 'note-001',
     medicamento: 'Paracetamol',
-    nombre_comercial: 'Tempra',
+    nombreComercial: 'Tempra',
     dosis: '500 mg',
-    via_administracion: 'Oral',
+    viaAdministracion: 'Oral',
     frecuencia: 'Cada 8 horas',
     duracion: '3 días',
     instrucciones: 'Tomar después de los alimentos. Suspender al ceder el dolor.',
     activo: true,
-    created_at: new Date().toISOString(),
+    createdAt: haceDias(5),
+  },
+];
+
+/** Antecedentes de `pac-001`, para `GET/PUT /pacientes/{pacienteId}/historia-clinica`. */
+export const mockHistoriasClinicas: HistoriaClinica[] = [
+  {
+    pacienteId: 'pac-001',
+    antecedentesHeredofamiliares: 'Madre con hipertensión arterial. Padre sano.',
+    antecedentesPersonalesPatologicos: 'Sin cirugías previas. Alérgica a penicilina.',
+    antecedentesPersonalesNoPatologicos: 'No fuma. Alcohol ocasional. Ejercicio dos veces por semana.',
+    autorId: 'usr-doc-1',
+    actualizadaEn: haceDias(5),
   },
 ];

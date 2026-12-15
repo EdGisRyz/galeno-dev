@@ -1,12 +1,12 @@
-// Expediente clínico: la nota de consulta del contrato real y tres vistas de demostración.
+// Expediente clínico: la nota de consulta, la historia clínica, el diagnóstico CIE-10 y la receta
+// estructurada, todos del contrato real.
 //
 // La pantalla es el orquestador (molde de `MedicosPage`): elige el paciente, reparte las pestañas y
-// aplica los permisos. Cada pestaña lee lo suyo, así que un fallo de la demo no vacía la nota real
-// ni al revés.
+// aplica los permisos.
 
 import { useCallback, useMemo, useState } from 'react';
 import { Alert, Button, Card, CardContent, Select } from '@/components/ui';
-import { ClipboardList, Download, FileText, Pill } from 'lucide-react';
+import { ClipboardList, Download, History } from 'lucide-react';
 import { mensajeDelBackend } from '@/lib/apiError';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth.store';
@@ -17,18 +17,16 @@ import { useOrganizacionDelExpediente } from './contextoDelExpediente.queries';
 import { useCitasAtendidasDelPaciente } from './citasParaLaNota.queries';
 import { nombreDelAutor as nombreDelAutorDe } from './autoria';
 import { rangoDelHistorial } from './rangosDeFecha';
-import { NotasPanel } from './NotasPanel';
-import { DiagnosticosPanel } from './DiagnosticosPanel';
-import { PrescripcionesPanel } from './PrescripcionesPanel';
+import { ConsultaTab } from './ConsultaTab';
+import { ConsultasAnterioresTab } from './ConsultasAnterioresTab';
 import { ExportarExpediente } from './ExportarExpediente';
 
 const MENSAJE_ERROR_PACIENTES =
   'No fue posible obtener el directorio de pacientes. Revisa la conexión con el servicio e inténtalo de nuevo.';
 
 const TABS = [
-  { key: 'notas', label: 'Notas de consulta', icon: FileText },
-  { key: 'diagnosticos', label: 'Diagnósticos', icon: ClipboardList },
-  { key: 'prescripciones', label: 'Prescripciones', icon: Pill },
+  { key: 'consulta', label: 'Consulta', icon: ClipboardList },
+  { key: 'historial', label: 'Consultas Anteriores', icon: History },
 ] as const;
 type TabKey = (typeof TABS)[number]['key'];
 
@@ -55,7 +53,7 @@ export function ExpedientePage() {
   const rango = useMemo(() => rangoDelHistorial(), []);
 
   const [pacienteId, setPacienteId] = useState('');
-  const [activeTab, setActiveTab] = useState<TabKey>('notas');
+  const [activeTab, setActiveTab] = useState<TabKey>('consulta');
   const [preparandoPdf, setPreparandoPdf] = useState(false);
 
   const citasAtendidas = useCitasAtendidasDelPaciente(
@@ -99,8 +97,7 @@ export function ExpedientePage() {
           Expediente Clínico
         </h1>
         <p className="text-xs text-[#64748B] mt-1">
-          Nota de consulta del expediente real. CIE-10, diagnósticos y prescripciones siguen siendo
-          datos de prueba.
+          Signos vitales, antecedentes, diagnóstico CIE-10 y receta médica de la consulta.
         </p>
       </div>
 
@@ -169,7 +166,6 @@ export function ExpedientePage() {
                 <ExportarExpediente
                   paciente={pacienteSeleccionado}
                   organizacion={organizacionQ.data}
-                  medicosPorId={medicosPorId}
                   nombreDelAutor={nombreDelAutor}
                   rango={rango}
                   onTerminar={cerrarPreparacionDelPdf}
@@ -180,7 +176,6 @@ export function ExpedientePage() {
                 size="sm"
                 onClick={() => setPreparandoPdf(true)}
                 disabled={!organizacionQ.data}
-                title="Incluye las notas reales y los diagnósticos y recetas de demostración"
                 leftIcon={<Download className="w-3.5 h-3.5" />}
               >
                 Descargar expediente (PDF)
@@ -188,33 +183,24 @@ export function ExpedientePage() {
             </div>
           </div>
 
-          {activeTab === 'notas' && (
-            <NotasPanel
-              pacienteId={pacienteSeleccionado.id}
-              pacienteNombre={pacienteSeleccionado.nombre}
-              puedeRegistrar={puedeRegistrar}
-              citasAtendidas={citasAtendidas.citas}
-              rango={rango}
-              nombreDelAutor={nombreDelAutor}
-              errorDeCitas={citasAtendidas.hayError}
-            />
-          )}
-
-          {activeTab === 'diagnosticos' && (
-            <DiagnosticosPanel
-              pacienteId={pacienteSeleccionado.id}
-              pacienteNombre={pacienteSeleccionado.nombre}
-              puedeRegistrar={puedeRegistrar}
-            />
-          )}
-
-          {activeTab === 'prescripciones' && (
-            <PrescripcionesPanel
+          {activeTab === 'consulta' && (
+            <ConsultaTab
               paciente={pacienteSeleccionado}
               puedeRegistrar={puedeRegistrar}
-              medicoId={medicoIdDeSesion}
+              citasAtendidas={citasAtendidas.citas}
+              errorDeCitas={citasAtendidas.hayError}
               organizacion={organizacionQ.data ?? null}
-              medicosPorId={medicosPorId}
+              medicoDeSesion={medicoIdDeSesion ? medicosPorId.get(medicoIdDeSesion) : undefined}
+            />
+          )}
+
+          {activeTab === 'historial' && (
+            <ConsultasAnterioresTab
+              pacienteId={pacienteSeleccionado.id}
+              pacienteNombre={pacienteSeleccionado.nombre}
+              puedeRegistrar={puedeRegistrar}
+              rango={rango}
+              nombreDelAutor={nombreDelAutor}
             />
           )}
         </>
