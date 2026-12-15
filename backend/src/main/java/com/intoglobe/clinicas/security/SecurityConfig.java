@@ -148,6 +148,9 @@ public class SecurityConfig {
     /** Ruta del catálogo CIE-10, de solo lectura y sin organización que acotar. */
     private static final String RUTA_CIE10 = "/api/v1/cie10";
 
+    /** Ruta base de los medicamentos de la receta pedidos por id, y de su suspensión y reactivación. */
+    private static final String RUTA_PRESCRIPCIONES = "/api/v1/prescripciones";
+
     /** Ruta base del onboarding público: el alta de una clínica y el catálogo de planes. */
     private static final String RUTA_ONBOARDING = "/api/v1/onboarding";
 
@@ -340,6 +343,16 @@ public class SecurityConfig {
                         // Catálogo CIE-10: de solo lectura y sin organización que acotar; solo lo
                         // necesita quien escribe diagnósticos.
                         .requestMatchers(HttpMethod.GET, RUTA_CIE10 + "/buscar")
+                        .hasRole(ROL_MEDICO)
+                        // Receta estructurada: mismo criterio que el expediente, exclusiva del médico
+                        // tanto para escribirla como para leerla.
+                        .requestMatchers(HttpMethod.POST, RUTA_NOTAS + "/*/prescripciones")
+                        .hasRole(ROL_MEDICO)
+                        .requestMatchers(HttpMethod.GET, RUTA_NOTAS + "/*/prescripciones")
+                        .hasRole(ROL_MEDICO)
+                        .requestMatchers(HttpMethod.POST, RUTA_PRESCRIPCIONES + "/*/suspender")
+                        .hasRole(ROL_MEDICO)
+                        .requestMatchers(HttpMethod.POST, RUTA_PRESCRIPCIONES + "/*/reactivar")
                         .hasRole(ROL_MEDICO)
                         // Deny-by-default (ADR-013): lo no declarado queda cerrado; una ruta
                         // inexistente conserva el 401/404.
