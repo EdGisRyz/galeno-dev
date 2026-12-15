@@ -145,6 +145,9 @@ public class SecurityConfig {
     /** Ruta base de la nota de consulta pedida por id, de su cierre y de sus correcciones. */
     private static final String RUTA_NOTAS = "/api/v1/notas";
 
+    /** Ruta del catálogo CIE-10, de solo lectura y sin organización que acotar. */
+    private static final String RUTA_CIE10 = "/api/v1/cie10";
+
     /** Ruta base del onboarding público: el alta de una clínica y el catálogo de planes. */
     private static final String RUTA_ONBOARDING = "/api/v1/onboarding";
 
@@ -327,6 +330,16 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, RUTA_NOTAS + "/*/cerrar")
                         .hasRole(ROL_MEDICO)
                         .requestMatchers(HttpMethod.POST, RUTA_NOTAS + "/*/correcciones")
+                        .hasRole(ROL_MEDICO)
+                        // Historia clínica (antecedentes): mismo criterio que el expediente, exclusiva
+                        // del médico tanto para leerla como para escribirla.
+                        .requestMatchers(HttpMethod.GET, RUTA_PACIENTES + "/*/historia-clinica")
+                        .hasRole(ROL_MEDICO)
+                        .requestMatchers(HttpMethod.PUT, RUTA_PACIENTES + "/*/historia-clinica")
+                        .hasRole(ROL_MEDICO)
+                        // Catálogo CIE-10: de solo lectura y sin organización que acotar; solo lo
+                        // necesita quien escribe diagnósticos.
+                        .requestMatchers(HttpMethod.GET, RUTA_CIE10 + "/buscar")
                         .hasRole(ROL_MEDICO)
                         // Deny-by-default (ADR-013): lo no declarado queda cerrado; una ruta
                         // inexistente conserva el 401/404.
