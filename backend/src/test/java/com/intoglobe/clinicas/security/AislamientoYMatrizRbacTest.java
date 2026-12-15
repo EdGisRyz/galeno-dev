@@ -224,6 +224,11 @@ class AislamientoYMatrizRbacTest {
             {"contenido":"%s"}
             """.formatted(CONTENIDO_DE_LA_CORRECCION);
 
+    /** Medicamento de la receta estructurada: contenido mínimo exigido por {@code PrescripcionRequest}. */
+    private static final String CUERPO_DE_LA_PRESCRIPCION = """
+            {"medicamento":"Naproxeno","dosis":"250 mg","frecuencia":"Cada 12 horas","duracion":"5 días"}
+            """;
+
     @Autowired
     private MockMvc mockMvc;
 
@@ -1886,6 +1891,63 @@ class AislamientoYMatrizRbacTest {
     }
 
     /**
+     * Las cuatro celdas de la receta estructurada con el rol que las escribe: alta sobre la nota
+     * propia en borrador, lectura, suspensión y reactivación, estas dos últimas idempotentes.
+     *
+     * @throws Exception si una aserción de MockMvc falla
+     */
+    @Test
+    @DisplayName("MEDICO agrega, lee, suspende y reactiva un medicamento de la receta de su propia nota: las cuatro celdas")
+    void medicoOperaLasCuatroCeldasDeLaRecetaDeSuPropiaNota() throws Exception {
+        sembrarVinculoDelMedicoA();
+        sembrarHorarioDe(medicoA, tokenAdminA);
+        String cita = sembrarCitaAtendida(organizacionA, pacienteA, medicoA, consultorioA, tokenAdminA);
+        String nota = idDe(ejecutar(post("/api/v1/citas/" + cita + "/notas")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_DE_LA_NOTA), tokenMedicoA)
+                .andExpect(status().isCreated())
+                .andReturn());
+        String rutaDeLaReceta = "/api/v1/notas/" + nota + "/prescripciones";
+
+        // 1. POST /notas/{notaId}/prescripciones
+        String prescripcion = idDe(ejecutar(post(rutaDeLaReceta)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_DE_LA_PRESCRIPCION), tokenMedicoA)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.notaConsultaId").value(nota))
+                .andExpect(jsonPath("$.medicamento").value("Naproxeno"))
+                .andExpect(jsonPath("$.activo").value(true))
+                .andReturn());
+
+        // 2. GET /notas/{notaId}/prescripciones
+        ejecutar(get(rutaDeLaReceta), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(prescripcion)));
+
+        // 3. POST /prescripciones/{id}/suspender — idempotente
+        ejecutar(post("/api/v1/prescripciones/" + prescripcion + "/suspender"), tokenMedicoA)
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+        ejecutar(post("/api/v1/prescripciones/" + prescripcion + "/suspender"), tokenMedicoA)
+                .andExpect(status().isNoContent());
+        ejecutar(get(rutaDeLaReceta), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == '" + prescripcion + "')].activo",
+                        org.hamcrest.Matchers.contains(false)));
+
+        // 4. POST /prescripciones/{id}/reactivar — idempotente
+        ejecutar(post("/api/v1/prescripciones/" + prescripcion + "/reactivar"), tokenMedicoA)
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+        ejecutar(post("/api/v1/prescripciones/" + prescripcion + "/reactivar"), tokenMedicoA)
+                .andExpect(status().isNoContent());
+        ejecutar(get(rutaDeLaReceta), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == '" + prescripcion + "')].activo",
+                        org.hamcrest.Matchers.contains(true)));
+    }
+
+    /**
      * S7: el expediente es exclusivo del médico también para leerlo —confidencialidad clínica,
      * NOM-004—, así que ADMIN recibe 403 en las siete celdas. Las cuatro escrituras las corta la
      * cadena igual que antes, y las verificaciones de que la nota no cambió se hacen con el médico de
@@ -2412,7 +2474,17 @@ class AislamientoYMatrizRbacTest {
                         "/api/v1/notas/" + UUID.randomUUID() + "/cerrar", null),
                 Arguments.of(rol, "POST corregir nota", "POST",
                         "/api/v1/notas/" + UUID.randomUUID() + "/correcciones",
-                        CUERPO_DE_LA_CORRECCION));
+                        CUERPO_DE_LA_CORRECCION),
+                // Receta estructurada: las cuatro celdas, con el mismo criterio que el expediente.
+                Arguments.of(rol, "POST medicamento de la receta", "POST",
+                        "/api/v1/notas/" + UUID.randomUUID() + "/prescripciones",
+                        CUERPO_DE_LA_PRESCRIPCION),
+                Arguments.of(rol, "GET medicamentos de la nota", "GET",
+                        "/api/v1/notas/" + UUID.randomUUID() + "/prescripciones", null),
+                Arguments.of(rol, "POST suspender medicamento", "POST",
+                        "/api/v1/prescripciones/" + UUID.randomUUID() + "/suspender", null),
+                Arguments.of(rol, "POST reactivar medicamento", "POST",
+                        "/api/v1/prescripciones/" + UUID.randomUUID() + "/reactivar", null));
     }
 
     /**
@@ -2440,7 +2512,9 @@ class AislamientoYMatrizRbacTest {
                 "GET consultorios del médico",
                 "GET agenda del médico", "GET cita por id", "PATCH estado de cita",
                 "POST nota de la cita", "GET notas de la cita", "GET expediente del paciente",
-                "GET nota por id", "PUT nota", "POST cerrar nota", "POST corregir nota")
+                "GET nota por id", "PUT nota", "POST cerrar nota", "POST corregir nota",
+                "POST medicamento de la receta", "GET medicamentos de la nota",
+                "POST suspender medicamento", "POST reactivar medicamento")
                 .contains(descripcion);
     }
 

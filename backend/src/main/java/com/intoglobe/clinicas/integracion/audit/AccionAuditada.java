@@ -103,5 +103,22 @@ public enum AccionAuditada {
      * Escribe o reescribe los antecedentes; cubre tanto la primera alta perezosa como las ediciones
      * siguientes, porque las dos son la misma operación de negocio.
      */
-    EDICION_DE_HISTORIA_CLINICA
+    EDICION_DE_HISTORIA_CLINICA,
+
+    /**
+     * Agrega un medicamento a la receta de una nota en borrador.
+     */
+    ALTA_DE_PRESCRIPCION,
+
+    /**
+     * El conjunto de medicamentos de una nota: se identifica por la nota, no por las prescripciones
+     * que devolvió.
+     */
+    LISTADO_DE_PRESCRIPCIONES_DE_NOTA,
+
+    /**
+     * Suspende o reactiva un medicamento; cubre las dos direcciones, igual que
+     * {@code CAMBIO_DE_ESTADO_DE_CITA}.
+     */
+    CAMBIO_DE_ESTADO_DE_PRESCRIPCION
 }

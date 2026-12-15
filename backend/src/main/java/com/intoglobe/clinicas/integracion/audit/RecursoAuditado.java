@@ -24,5 +24,11 @@ public enum RecursoAuditado {
     /**
      * Los antecedentes del paciente: el evento nombra al paciente dueño de la fila, nunca su contenido.
      */
-    HISTORIA_CLINICA
+    HISTORIA_CLINICA,
+
+    /**
+     * Un medicamento de la receta: el evento nombra la prescripción o la nota por su id, nunca el
+     * medicamento ni la dosis.
+     */
+    PRESCRIPCION
 }

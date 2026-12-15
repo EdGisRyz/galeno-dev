@@ -781,6 +781,20 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Responde 409 cuando se agrega un medicamento a una nota que no es un original en borrador: cerrada
+     * ya es registro clínico, y una corrección no admite receta propia.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 409 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(PrescripcionSobreNotaNoEditableException.class)
+    public ResponseEntity<ErrorResponse> manejarPrescripcionSobreNotaNoEditable(
+            PrescripcionSobreNotaNoEditableException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.CONFLICT, excepcion.getMessage(), peticion);
+    }
+
+    /**
      * Construye la respuesta de error uniforme a partir del estado HTTP.
      *
      * @param estado  estado HTTP de la respuesta
