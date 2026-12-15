@@ -32,6 +32,7 @@ import com.intoglobe.clinicas.model.Paciente;
 import com.intoglobe.clinicas.model.PlanTipo;
 import com.intoglobe.clinicas.model.RolUsuario;
 import com.intoglobe.clinicas.model.Usuario;
+import com.intoglobe.clinicas.repository.Cie10CodigoRepository;
 import com.intoglobe.clinicas.repository.CitaRepository;
 import com.intoglobe.clinicas.repository.NotaConsultaRepository;
 import com.intoglobe.clinicas.repository.PacienteRepository;
@@ -80,6 +81,8 @@ class AuditoriaDeExpedienteTest {
     private static final String CONTENIDO = "Paciente con dolor lumbar de dos semanas";
     private static final String CONTENIDO_NUEVO = "Paciente con dolor lumbar de un mes";
     private static final String CORRECCION = "Se corrige la evolución: el dolor inició hace un mes";
+    private static final String DIAGNOSTICO = "Lumbalgia mecánica";
+    private static final String TRATAMIENTO = "Naproxeno 250 mg vía oral cada 12 horas por 5 días";
 
     private static final OffsetDateTime FECHA_DE_LA_CITA =
             OffsetDateTime.of(2027, 3, 1, 9, 0, 0, 0, ZoneOffset.UTC);
@@ -101,6 +104,9 @@ class AuditoriaDeExpedienteTest {
 
     @Mock
     private UsuarioRepository usuarioRepository;
+
+    @Mock
+    private Cie10CodigoRepository cie10CodigoRepository;
 
     private RegistroDeAuditoriaDePrueba auditoria;
 
@@ -125,7 +131,7 @@ class AuditoriaDeExpedienteTest {
         alojarLaCuentaDelToken(escenario.cuentaDelToken());
         alojarElAlta(NOTA_ID);
 
-        notaConsultaService.crear(CITA_ID, actor(), new NotaConsultaRequest(CONTENIDO));
+        notaConsultaService.crear(CITA_ID, actor(), request(CONTENIDO));
 
         assertThat(auditoria.eventos()).hasSize(1);
         var evento = auditoria.eventos().getFirst();
@@ -148,7 +154,7 @@ class AuditoriaDeExpedienteTest {
         alojarLaEdicion();
 
         notaConsultaService.actualizar(NOTA_ID, actor(),
-                new NotaConsultaRequest(CONTENIDO_NUEVO));
+                request(CONTENIDO_NUEVO));
 
         assertThat(auditoria.eventos()).hasSize(1);
         var evento = auditoria.eventos().getFirst();
@@ -293,7 +299,7 @@ class AuditoriaDeExpedienteTest {
     @DisplayName("un rol que no escribe el expediente no emite evento")
     void elRolQueNoEscribeNoEmiteEvento() {
         assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID,
-                actor("ADMIN"), new NotaConsultaRequest(CONTENIDO)))
+                actor("ADMIN"), request(CONTENIDO)))
                 .isInstanceOf(AccessDeniedException.class);
 
         assertThat(auditoria.eventos())
@@ -323,7 +329,7 @@ class AuditoriaDeExpedienteTest {
         alojarElVinculoDelMedico();
 
         assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(),
-                new NotaConsultaRequest(CONTENIDO_NUEVO)))
+                request(CONTENIDO_NUEVO)))
                 .isInstanceOf(NotaCerradaException.class);
 
         assertThat(auditoria.eventos()).isEmpty();
@@ -337,7 +343,7 @@ class AuditoriaDeExpedienteTest {
         alojarElVinculoDelMedico();
 
         assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
-                new NotaConsultaRequest(CONTENIDO)))
+                request(CONTENIDO)))
                 .isInstanceOf(CitaNoAtendidaException.class);
 
         assertThat(auditoria.eventos()).isEmpty();
@@ -369,7 +375,7 @@ class AuditoriaDeExpedienteTest {
         var appender = capturarLogger(AuditoriaLocal.NOMBRE_DEL_LOGGER);
 
         try {
-            servicioConRegistroReal.crear(CITA_ID, actor(), new NotaConsultaRequest(CONTENIDO));
+            servicioConRegistroReal.crear(CITA_ID, actor(), request(CONTENIDO));
 
             assertThat(appender.list).hasSize(1);
             var registrado = appender.list.getFirst().getFormattedMessage();
@@ -401,8 +407,14 @@ class AuditoriaDeExpedienteTest {
      */
     private NotaConsultaService servicioCon(RegistroDeAuditoria registro) {
         return new NotaConsultaService(notaConsultaRepository, citaRepository, pacienteRepository,
-                usuarioRepository, new MedicoDelActor(usuarioRepository),
+                usuarioRepository, cie10CodigoRepository, new MedicoDelActor(usuarioRepository),
                 new EmisorDeAuditoria(registro));
+    }
+
+    /** Contenido libre con los campos clínicos obligatorios ya completos y sin signos vitales ni CIE-10. */
+    private static NotaConsultaRequest request(String contenido) {
+        return new NotaConsultaRequest(contenido, null, null, null, null, null, null, null,
+                null, DIAGNOSTICO, TRATAMIENTO);
     }
 
     private static AuthenticatedUser actor() {
@@ -445,7 +457,8 @@ class AuditoriaDeExpedienteTest {
 
     /** La original la firma otra cuenta médica: la corrección no exige ser el autor. */
     private static NotaConsulta nota(UUID id, Escenario escenario, String contenido) {
-        var nota = spy(new NotaConsulta(escenario.cita(), escenario.otroAutor(), contenido));
+        var nota = spy(new NotaConsulta(escenario.cita(), escenario.otroAutor(), contenido,
+                null, null, null, null, null, null, null, null, DIAGNOSTICO, TRATAMIENTO));
         lenient().doReturn(id).when(nota).getId();
         return nota;
     }

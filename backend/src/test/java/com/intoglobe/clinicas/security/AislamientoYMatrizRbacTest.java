@@ -209,12 +209,17 @@ class AislamientoYMatrizRbacTest {
     private static final String CONTENIDO_DE_LA_CORRECCION =
             "Se corrige la evolución: el dolor inició hace un mes y no hace dos semanas";
 
+    /** Diagnóstico y tratamiento, obligatorios en el DTO del alta y la edición de la nota. */
+    private static final String DIAGNOSTICO_DE_LA_NOTA = "Lumbalgia mecánica";
+    private static final String TRATAMIENTO_DE_LA_NOTA =
+            "Naproxeno 250 mg vía oral cada 12 horas por 5 días";
+
     private static final String CUERPO_DE_LA_NOTA = """
-            {"contenido":"%s"}
-            """.formatted(CONTENIDO_DE_LA_NOTA);
+            {"contenido":"%s","diagnosticoTexto":"%s","tratamiento":"%s"}
+            """.formatted(CONTENIDO_DE_LA_NOTA, DIAGNOSTICO_DE_LA_NOTA, TRATAMIENTO_DE_LA_NOTA);
     private static final String CUERPO_DE_LA_NOTA_EDITADA = """
-            {"contenido":"%s"}
-            """.formatted(CONTENIDO_DE_LA_NOTA_EDITADA);
+            {"contenido":"%s","diagnosticoTexto":"%s","tratamiento":"%s"}
+            """.formatted(CONTENIDO_DE_LA_NOTA_EDITADA, DIAGNOSTICO_DE_LA_NOTA, TRATAMIENTO_DE_LA_NOTA);
     private static final String CUERPO_DE_LA_CORRECCION = """
             {"contenido":"%s"}
             """.formatted(CONTENIDO_DE_LA_CORRECCION);
@@ -2174,7 +2179,9 @@ class AislamientoYMatrizRbacTest {
      */
     private String sembrarNotaDeLaCita(String citaId, Usuario autor) {
         var cita = citaRepository.findById(UUID.fromString(citaId)).orElseThrow();
-        return notaConsultaRepository.saveAndFlush(new NotaConsulta(cita, autor, CONTENIDO_DE_LA_NOTA))
+        return notaConsultaRepository.saveAndFlush(new NotaConsulta(cita, autor, CONTENIDO_DE_LA_NOTA,
+                        null, null, null, null, null, null, null, null, DIAGNOSTICO_DE_LA_NOTA,
+                        TRATAMIENTO_DE_LA_NOTA))
                 .getId().toString();
     }
 
@@ -2187,7 +2194,8 @@ class AislamientoYMatrizRbacTest {
      */
     private String sembrarNotaCerradaDeLaCita(String citaId, Usuario autor) {
         var cita = citaRepository.findById(UUID.fromString(citaId)).orElseThrow();
-        var nota = new NotaConsulta(cita, autor, CONTENIDO_DE_LA_NOTA);
+        var nota = new NotaConsulta(cita, autor, CONTENIDO_DE_LA_NOTA, null, null, null, null, null,
+                null, null, null, DIAGNOSTICO_DE_LA_NOTA, TRATAMIENTO_DE_LA_NOTA);
         nota.cerrar(OffsetDateTime.now());
         return notaConsultaRepository.saveAndFlush(nota).getId().toString();
     }

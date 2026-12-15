@@ -66,6 +66,8 @@ class NotaConsultaRepositoryTest {
     private static final String SEGUNDA_CORRECCION = "Segunda corrección: se agrega la dosis indicada";
     private static final String OTRA_NOTA = "Consulta de seguimiento";
     private static final String NOTA_AJENA = "Nota de otra clínica";
+    private static final String DIAGNOSTICO = "Lumbalgia mecánica";
+    private static final String TRATAMIENTO = "Naproxeno 250 mg vía oral cada 12 horas por 5 días";
 
     @Autowired
     private NotaConsultaRepository notaConsultaRepository;
@@ -80,7 +82,7 @@ class NotaConsultaRepositoryTest {
     void save_shouldPersistTheOriginalWithItsCitaAutorAndContenido() {
         var escenario = persistirEscenario("Clínica Original");
         var cita = persistirCita(escenario, PRIMERA_HORA, escenario.paciente());
-        var original = persistirNota(new NotaConsulta(cita, escenario.autor(), CONTENIDO));
+        var original = persistirNota(nota(cita, escenario.autor(), CONTENIDO));
         UUID id = original.getId();
         entityManager.clear();
 
@@ -103,9 +105,9 @@ class NotaConsultaRepositoryTest {
     void save_shouldRejectASecondOriginalForTheSameCita() {
         var escenario = persistirEscenario("Clínica Única");
         var cita = persistirCita(escenario, PRIMERA_HORA, escenario.paciente());
-        persistirNota(new NotaConsulta(cita, escenario.autor(), CONTENIDO));
+        persistirNota(nota(cita, escenario.autor(), CONTENIDO));
 
-        var segunda = new NotaConsulta(cita, escenario.autor(), OTRA_NOTA);
+        var segunda = nota(cita, escenario.autor(), OTRA_NOTA);
 
         assertThatThrownBy(() -> notaConsultaRepository.saveAndFlush(segunda))
                 .as("una sola nota original por cita: el UNIQUE la impone la base")
@@ -117,7 +119,7 @@ class NotaConsultaRepositoryTest {
     void save_shouldAcceptTwoCorrectionsUnderTheSameOriginal() {
         var escenario = persistirEscenario("Clínica Correcciones");
         var cita = persistirCita(escenario, PRIMERA_HORA, escenario.paciente());
-        var original = persistirNota(new NotaConsulta(cita, escenario.autor(), CONTENIDO));
+        var original = persistirNota(nota(cita, escenario.autor(), CONTENIDO));
         original.cerrar(CIERRE);
         notaConsultaRepository.saveAndFlush(original);
         UUID originalId = original.getId();
@@ -150,7 +152,7 @@ class NotaConsultaRepositoryTest {
     void elCheckDeExclusividadRechazaLaFilaSinDuenioYLaQueTieneLosDosValores() {
         var escenario = persistirEscenario("Clínica Exclusividad");
         var citaConNota = persistirCita(escenario, PRIMERA_HORA, escenario.paciente());
-        var original = persistirNota(new NotaConsulta(citaConNota, escenario.autor(), CONTENIDO));
+        var original = persistirNota(nota(citaConNota, escenario.autor(), CONTENIDO));
         var citaLibre = persistirCita(escenario, PRIMERA_HORA.plusHours(2), escenario.paciente());
         UUID autorId = escenario.autor().getId();
         UUID originalId = original.getId();
@@ -176,7 +178,7 @@ class NotaConsultaRepositoryTest {
     void listarPorCita_shouldReturnTheOriginalAndItsCorrectionsOrderedAndWithinTheTenant() {
         var escenario = persistirEscenario("Clínica Listado");
         var cita = persistirCita(escenario, PRIMERA_HORA, escenario.paciente());
-        var original = persistirNota(new NotaConsulta(cita, escenario.autor(), CONTENIDO));
+        var original = persistirNota(nota(cita, escenario.autor(), CONTENIDO));
         original.cerrar(CIERRE);
         notaConsultaRepository.saveAndFlush(original);
         var primeraCorreccion =
@@ -184,10 +186,10 @@ class NotaConsultaRepositoryTest {
         var segundaCorreccion =
                 persistirNota(new NotaConsulta(escenario.autor(), SEGUNDA_CORRECCION, original));
         var otraCita = persistirCita(escenario, PRIMERA_HORA.plusDays(1), escenario.paciente());
-        var notaDeOtraCita = persistirNota(new NotaConsulta(otraCita, escenario.autor(), OTRA_NOTA));
+        var notaDeOtraCita = persistirNota(nota(otraCita, escenario.autor(), OTRA_NOTA));
         var ajena = persistirEscenario("Clínica Ajena Listado");
         var citaAjena = persistirCita(ajena, PRIMERA_HORA, ajena.paciente());
-        persistirNota(new NotaConsulta(citaAjena, ajena.autor(), NOTA_AJENA));
+        persistirNota(nota(citaAjena, ajena.autor(), NOTA_AJENA));
         fijarCreatedAt(original.getId(), PRIMERA_HORA);
         fijarCreatedAt(primeraCorreccion.getId(), PRIMERA_HORA.plusMinutes(30));
         fijarCreatedAt(segundaCorreccion.getId(), PRIMERA_HORA.plusMinutes(45));
@@ -222,20 +224,20 @@ class NotaConsultaRepositoryTest {
         var escenario = persistirEscenario("Clínica Expediente");
         var otraPaciente = persistirPaciente(escenario, "Otra Paciente");
         var cita = persistirCita(escenario, PRIMERA_HORA, escenario.paciente());
-        var original = persistirNota(new NotaConsulta(cita, escenario.autor(), CONTENIDO));
+        var original = persistirNota(nota(cita, escenario.autor(), CONTENIDO));
         original.cerrar(CIERRE);
         notaConsultaRepository.saveAndFlush(original);
         var correccion = persistirNota(new NotaConsulta(escenario.autor(), PRIMERA_CORRECCION, original));
         var segundaCita = persistirCita(escenario, PRIMERA_HORA.plusDays(2), escenario.paciente());
         var notaDeLaSegundaCita =
-                persistirNota(new NotaConsulta(segundaCita, escenario.autor(), OTRA_NOTA));
+                persistirNota(nota(segundaCita, escenario.autor(), OTRA_NOTA));
         var citaDeOtraPaciente =
                 persistirCita(escenario, PRIMERA_HORA.plusDays(3), otraPaciente);
         var notaDeOtraPaciente =
-                persistirNota(new NotaConsulta(citaDeOtraPaciente, escenario.autor(), OTRA_NOTA));
+                persistirNota(nota(citaDeOtraPaciente, escenario.autor(), OTRA_NOTA));
         var ajena = persistirEscenario("Clínica Ajena Expediente");
         var citaAjena = persistirCita(ajena, PRIMERA_HORA, ajena.paciente());
-        persistirNota(new NotaConsulta(citaAjena, ajena.autor(), NOTA_AJENA));
+        persistirNota(nota(citaAjena, ajena.autor(), NOTA_AJENA));
         UUID organizacionId = escenario.organizacion().getId();
         entityManager.clear();
 
@@ -266,10 +268,10 @@ class NotaConsultaRepositoryTest {
     void listarPorPaciente_shouldFilterByTheSemiOpenRangeOfTheCreation() {
         var escenario = persistirEscenario("Clínica Rango Expediente");
         var cita = persistirCita(escenario, PRIMERA_HORA, escenario.paciente());
-        var original = persistirNota(new NotaConsulta(cita, escenario.autor(), CONTENIDO));
+        var original = persistirNota(nota(cita, escenario.autor(), CONTENIDO));
         var segundaCita = persistirCita(escenario, PRIMERA_HORA.plusDays(1), escenario.paciente());
         var notaDeLaSegundaCita =
-                persistirNota(new NotaConsulta(segundaCita, escenario.autor(), OTRA_NOTA));
+                persistirNota(nota(segundaCita, escenario.autor(), OTRA_NOTA));
         fijarCreatedAt(original.getId(), PRIMERA_HORA);
         fijarCreatedAt(notaDeLaSegundaCita.getId(), PRIMERA_HORA.plusHours(1));
         UUID pacienteId = escenario.paciente().getId();
@@ -296,12 +298,12 @@ class NotaConsultaRepositoryTest {
         var propia = persistirEscenario("Clínica Propia Nota");
         var ajena = persistirEscenario("Clínica Ajena Nota");
         var cita = persistirCita(propia, PRIMERA_HORA, propia.paciente());
-        var original = persistirNota(new NotaConsulta(cita, propia.autor(), CONTENIDO));
+        var original = persistirNota(nota(cita, propia.autor(), CONTENIDO));
         original.cerrar(CIERRE);
         notaConsultaRepository.saveAndFlush(original);
         var correccion = persistirNota(new NotaConsulta(propia.autor(), PRIMERA_CORRECCION, original));
         var citaAjena = persistirCita(ajena, PRIMERA_HORA, ajena.paciente());
-        var notaAjena = persistirNota(new NotaConsulta(citaAjena, ajena.autor(), NOTA_AJENA));
+        var notaAjena = persistirNota(nota(citaAjena, ajena.autor(), NOTA_AJENA));
         UUID organizacionPropia = propia.organizacion().getId();
         entityManager.clear();
 
@@ -329,7 +331,7 @@ class NotaConsultaRepositoryTest {
     void findById_shouldKeepCitaAutorAndCorreccionDeLazy() {
         var escenario = persistirEscenario("Clínica Laziness");
         var cita = persistirCita(escenario, PRIMERA_HORA, escenario.paciente());
-        var original = persistirNota(new NotaConsulta(cita, escenario.autor(), CONTENIDO));
+        var original = persistirNota(nota(cita, escenario.autor(), CONTENIDO));
         original.cerrar(CIERRE);
         notaConsultaRepository.saveAndFlush(original);
         var correccion = persistirNota(new NotaConsulta(escenario.autor(), PRIMERA_CORRECCION, original));
@@ -375,11 +377,13 @@ class NotaConsultaRepositoryTest {
                 .contains("cita_id", "correccion_de");
 
         assertThat(reglasDeBorradoDeLasClavesForaneas())
-                .as("ninguna de las tres claves borra en cascada: el registro clínico no desaparece")
+                .as("ninguna clave borra en cascada: el registro clínico no desaparece, ni siquiera si "
+                        + "se retira un código CIE-10")
                 .containsExactly(
                         tuple("nota_consulta_autor_id_fkey", "NO ACTION"),
                         tuple("nota_consulta_cita_id_fkey", "NO ACTION"),
-                        tuple("nota_consulta_correccion_de_fkey", "NO ACTION"));
+                        tuple("nota_consulta_correccion_de_fkey", "NO ACTION"),
+                        tuple("nota_consulta_diagnostico_cie10_fkey", "NO ACTION"));
 
         assertThat(nulabilidadDe("cita_id")).isEqualTo("YES");
         assertThat(nulabilidadDe("correccion_de")).isEqualTo("YES");
@@ -394,6 +398,30 @@ class NotaConsultaRepositoryTest {
         assertThat(columnasDeLaTabla())
                 .as("sin columna de borrado lógico: una nota clínica se corrige, no se desactiva")
                 .doesNotContain("activo");
+    }
+
+    @Test
+    @DisplayName("la V14 agrega los signos vitales nullable y el diagnóstico/tratamiento obligatorios")
+    void migracion_shouldLeaveTheStructuredClinicalColumns() {
+        assertThat(versionesDeFlyway())
+                .as("la migración de los datos clínicos estructurados tiene que estar aplicada por Flyway")
+                .contains("14");
+
+        assertThat(nulabilidadDe("talla_cm")).isEqualTo("YES");
+        assertThat(nulabilidadDe("peso_kg")).isEqualTo("YES");
+        assertThat(nulabilidadDe("temperatura_c")).isEqualTo("YES");
+        assertThat(nulabilidadDe("ta_sistolica")).isEqualTo("YES");
+        assertThat(nulabilidadDe("ta_diastolica")).isEqualTo("YES");
+        assertThat(nulabilidadDe("frecuencia_cardiaca")).isEqualTo("YES");
+        assertThat(nulabilidadDe("frecuencia_respiratoria")).isEqualTo("YES");
+        assertThat(nulabilidadDe("diagnostico_cie10"))
+                .as("el código codificado es opcional: no toda consulta cierra en un diagnóstico CIE-10")
+                .isEqualTo("YES");
+        assertThat(nulabilidadDe("diagnostico_texto"))
+                .as("obligatorio en una original por el DTO, pero nullable en la columna: como "
+                        + "cita_id, una corrección no lo recibe")
+                .isEqualTo("YES");
+        assertThat(nulabilidadDe("tratamiento")).isEqualTo("YES");
     }
 
     // ─────────────────────────────────────────
@@ -442,6 +470,12 @@ class NotaConsultaRepositoryTest {
 
     private NotaConsulta persistirNota(NotaConsulta nota) {
         return notaConsultaRepository.saveAndFlush(nota);
+    }
+
+    /** La original con los campos clínicos obligatorios completos y sin signos vitales ni CIE-10. */
+    private static NotaConsulta nota(Cita cita, Usuario autor, String contenido) {
+        return new NotaConsulta(cita, autor, contenido, null, null, null, null, null, null, null,
+                null, DIAGNOSTICO, TRATAMIENTO);
     }
 
     /**

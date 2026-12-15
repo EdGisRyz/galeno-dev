@@ -767,6 +767,20 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Responde 400 cuando el código CIE-10 del diagnóstico no existe en el catálogo: la petición está
+     * bien formada y el recurso al que apunta —la nota, la cita— existe; lo que no existe es el código.
+     *
+     * @param excepcion excepción de negocio con el mensaje seguro
+     * @param peticion  petición que originó el error
+     * @return respuesta 400 con {@link ErrorResponse}
+     */
+    @ExceptionHandler(Cie10InvalidoException.class)
+    public ResponseEntity<ErrorResponse> manejarCie10Invalido(
+            Cie10InvalidoException excepcion, HttpServletRequest peticion) {
+        return construir(HttpStatus.BAD_REQUEST, excepcion.getMessage(), peticion);
+    }
+
+    /**
      * Construye la respuesta de error uniforme a partir del estado HTTP.
      *
      * @param estado  estado HTTP de la respuesta

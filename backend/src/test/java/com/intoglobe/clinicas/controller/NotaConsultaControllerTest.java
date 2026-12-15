@@ -23,6 +23,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import com.intoglobe.clinicas.dto.request.CorreccionNotaRequest;
 import com.intoglobe.clinicas.dto.request.NotaConsultaRequest;
 import com.intoglobe.clinicas.dto.response.NotaConsultaResponse;
+import com.intoglobe.clinicas.exception.Cie10InvalidoException;
 import com.intoglobe.clinicas.exception.ConflictoDeNotaOriginalException;
 import com.intoglobe.clinicas.exception.NotaCerradaException;
 import com.intoglobe.clinicas.exception.NotaDeOtroMedicoException;
@@ -89,22 +90,33 @@ class NotaConsultaControllerTest {
 
     private static final String CONTENIDO = "Paciente con dolor lumbar de dos semanas";
     private static final String CONTENIDO_NUEVO = "Paciente con dolor lumbar de un mes";
+    private static final String DIAGNOSTICO = "Lumbalgia mecánica";
+    private static final String TRATAMIENTO = "Naproxeno 250 mg vía oral cada 12 horas por 5 días";
     private static final String CIERRE = "2026-12-15T18:05:00-06:00";
     private static final String CREACION = "2026-12-15T11:20:00-06:00";
 
     private static final String MENSAJE_CUERPO_MAL_FORMADO =
             "El cuerpo de la petición no es válido o está mal formado";
     private static final String MENSAJE_CONTENIDO_VACIO = "El campo contenido no puede estar vacío";
+    private static final String MENSAJE_DIAGNOSTICO_VACIO =
+            "El campo diagnosticoTexto no puede estar vacío";
+    private static final String MENSAJE_TRATAMIENTO_VACIO =
+            "El campo tratamiento no puede estar vacío";
     private static final String MENSAJE_ID_INVALIDO = "El parámetro 'id' tiene un formato inválido";
     private static final String MENSAJE_DESDE_AUSENTE = "El parámetro 'desde' es obligatorio";
 
     private static final String CUERPO_ALTA = """
-            {"contenido":"%s"}
-            """.formatted(CONTENIDO);
+            {"contenido":"%s","diagnosticoTexto":"%s","tratamiento":"%s"}
+            """.formatted(CONTENIDO, DIAGNOSTICO, TRATAMIENTO);
 
     private static final String CUERPO_EDICION = """
+            {"contenido":"%s","diagnosticoTexto":"%s","tratamiento":"%s"}
+            """.formatted(CONTENIDO_NUEVO, DIAGNOSTICO, TRATAMIENTO);
+
+    /** Las correcciones solo declaran {@code contenido}: colarle los campos del alta sería un 400. */
+    private static final String CUERPO_CORRECCION = """
             {"contenido":"%s"}
-            """.formatted(CONTENIDO_NUEVO);
+            """.formatted(CONTENIDO);
 
     private static final String TOKEN_MEDICO = ClaveRsaDePrueba.tokenPara("MEDICO", TENANT_ID);
     private static final String TOKEN_ADMIN = ClaveRsaDePrueba.tokenPara("ADMIN", TENANT_ID);
@@ -236,7 +248,7 @@ class NotaConsultaControllerTest {
 
         perform(post("/api/v1/notas/{id}/correcciones", NOTA_ID)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(CUERPO_ALTA), TOKEN_MEDICO)
+                        .content(CUERPO_CORRECCION), TOKEN_MEDICO)
                 .andExpect(status().isCreated())
                 .andExpect(header().string("Location", "/api/v1/notas/" + CORRECCION_ID))
                 .andExpect(jsonPath("$.id").value(CORRECCION_ID.toString()))
@@ -328,7 +340,7 @@ class NotaConsultaControllerTest {
 
         perform(post("/api/v1/notas/{id}/correcciones", NOTA_ID)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(CUERPO_ALTA), TOKEN_MEDICO)
+                        .content(CUERPO_CORRECCION), TOKEN_MEDICO)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.codigo").value(409))
                 .andExpect(jsonPath("$.mensaje").value(containsString("borrador")))
@@ -358,7 +370,9 @@ class NotaConsultaControllerTest {
     void crear_shouldReturn400_whenTheContenidoIsBlank() throws Exception {
         perform(post("/api/v1/citas/{citaId}/notas", CITA_ID)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"contenido\":\"   \"}"), TOKEN_MEDICO)
+                        .content("{\"contenido\":\"   \",\"diagnosticoTexto\":\"%s\",\"tratamiento\":\"%s\"}"
+                                .formatted(DIAGNOSTICO, TRATAMIENTO)),
+                        TOKEN_MEDICO)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.codigo").value(400))
                 .andExpect(jsonPath("$.mensaje").value(MENSAJE_CONTENIDO_VACIO))
@@ -371,10 +385,54 @@ class NotaConsultaControllerTest {
     void crear_shouldReturn400_whenTheContenidoIsMissing() throws Exception {
         perform(post("/api/v1/citas/{citaId}/notas", CITA_ID)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"), TOKEN_MEDICO)
+                        .content("{\"diagnosticoTexto\":\"%s\",\"tratamiento\":\"%s\"}"
+                                .formatted(DIAGNOSTICO, TRATAMIENTO)),
+                        TOKEN_MEDICO)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.mensaje").value(MENSAJE_CONTENIDO_VACIO));
         verifyNoInteractions(notaConsultaService);
+    }
+
+    @Test
+    @DisplayName("el alta con diagnosticoTexto en blanco responde 400 sin llegar al service")
+    void crear_shouldReturn400_whenTheDiagnosticoIsBlank() throws Exception {
+        perform(post("/api/v1/citas/{citaId}/notas", CITA_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"contenido\":\"%s\",\"diagnosticoTexto\":\"  \",\"tratamiento\":\"%s\"}"
+                                .formatted(CONTENIDO, TRATAMIENTO)),
+                        TOKEN_MEDICO)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.mensaje").value(MENSAJE_DIAGNOSTICO_VACIO));
+        verifyNoInteractions(notaConsultaService);
+    }
+
+    @Test
+    @DisplayName("el alta con tratamiento en blanco responde 400 sin llegar al service")
+    void crear_shouldReturn400_whenTheTratamientoIsBlank() throws Exception {
+        perform(post("/api/v1/citas/{citaId}/notas", CITA_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"contenido\":\"%s\",\"diagnosticoTexto\":\"%s\",\"tratamiento\":\"  \"}"
+                                .formatted(CONTENIDO, DIAGNOSTICO)),
+                        TOKEN_MEDICO)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.mensaje").value(MENSAJE_TRATAMIENTO_VACIO));
+        verifyNoInteractions(notaConsultaService);
+    }
+
+    @Test
+    @DisplayName("el alta con un código CIE-10 inexistente en el catálogo responde 400")
+    void crear_shouldReturn400_whenTheCie10CodeDoesNotExist() throws Exception {
+        when(notaConsultaService.crear(eq(CITA_ID), any(AuthenticatedUser.class),
+                any(NotaConsultaRequest.class)))
+                .thenThrow(Cie10InvalidoException.porCodigoInexistente("Z99.9"));
+
+        perform(post("/api/v1/citas/{citaId}/notas", CITA_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(CUERPO_ALTA), TOKEN_MEDICO)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.codigo").value(400))
+                .andExpect(jsonPath("$.mensaje").value(containsString("Z99.9")))
+                .andExpect(jsonPath("$.ruta").value("/api/v1/citas/" + CITA_ID + "/notas"));
     }
 
     @Test
@@ -532,7 +590,8 @@ class NotaConsultaControllerTest {
      * @return la respuesta con los ocho campos del contrato
      */
     private static NotaConsultaResponse respuesta(UUID id, UUID correccionDe) {
-        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, USUARIO_ID, CONTENIDO, null,
+        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, USUARIO_ID, CONTENIDO,
+                null, null, null, null, null, null, null, null, null, DIAGNOSTICO, TRATAMIENTO, null,
                 correccionDe, OffsetDateTime.parse(CREACION));
     }
 
@@ -543,7 +602,8 @@ class NotaConsultaControllerTest {
      * @return la respuesta de un borrador editado
      */
     private static NotaConsultaResponse editada(UUID id) {
-        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, USUARIO_ID, CONTENIDO_NUEVO, null,
+        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, USUARIO_ID, CONTENIDO_NUEVO,
+                null, null, null, null, null, null, null, null, null, DIAGNOSTICO, TRATAMIENTO, null,
                 null, OffsetDateTime.parse(CREACION));
     }
 
@@ -555,6 +615,7 @@ class NotaConsultaControllerTest {
      */
     private static NotaConsultaResponse cerrada(UUID id) {
         return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, USUARIO_ID, CONTENIDO,
+                null, null, null, null, null, null, null, null, null, DIAGNOSTICO, TRATAMIENTO,
                 OffsetDateTime.parse(CIERRE), null, OffsetDateTime.parse(CREACION));
     }
 

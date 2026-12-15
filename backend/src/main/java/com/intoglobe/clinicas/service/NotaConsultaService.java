@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.intoglobe.clinicas.dto.request.CorreccionNotaRequest;
 import com.intoglobe.clinicas.dto.request.NotaConsultaRequest;
 import com.intoglobe.clinicas.dto.response.NotaConsultaResponse;
+import com.intoglobe.clinicas.exception.Cie10InvalidoException;
 import com.intoglobe.clinicas.exception.CitaNoAtendidaException;
 import com.intoglobe.clinicas.exception.ConflictoDeNotaOriginalException;
 import com.intoglobe.clinicas.exception.NotaCerradaException;
@@ -25,10 +26,12 @@ import com.intoglobe.clinicas.integracion.audit.EmisorDeAuditoria;
 import com.intoglobe.clinicas.integracion.audit.ObjetoAuditado;
 import com.intoglobe.clinicas.integracion.audit.RecursoAuditado;
 import com.intoglobe.clinicas.mapper.NotaConsultaMapper;
+import com.intoglobe.clinicas.model.Cie10Codigo;
 import com.intoglobe.clinicas.model.Cita;
 import com.intoglobe.clinicas.model.EstadoCita;
 import com.intoglobe.clinicas.model.NotaConsulta;
 import com.intoglobe.clinicas.model.Usuario;
+import com.intoglobe.clinicas.repository.Cie10CodigoRepository;
 import com.intoglobe.clinicas.repository.CitaRepository;
 import com.intoglobe.clinicas.repository.NotaConsultaRepository;
 import com.intoglobe.clinicas.repository.PacienteRepository;
@@ -94,17 +97,19 @@ public class NotaConsultaService {
     private final CitaRepository citaRepository;
     private final PacienteRepository pacienteRepository;
     private final UsuarioRepository usuarioRepository;
+    private final Cie10CodigoRepository cie10CodigoRepository;
     private final MedicoDelActor medicoDelActor;
     private final EmisorDeAuditoria emisor;
 
     public NotaConsultaService(NotaConsultaRepository notaConsultaRepository,
             CitaRepository citaRepository, PacienteRepository pacienteRepository,
-            UsuarioRepository usuarioRepository, MedicoDelActor medicoDelActor,
-            EmisorDeAuditoria emisor) {
+            UsuarioRepository usuarioRepository, Cie10CodigoRepository cie10CodigoRepository,
+            MedicoDelActor medicoDelActor, EmisorDeAuditoria emisor) {
         this.notaConsultaRepository = notaConsultaRepository;
         this.citaRepository = citaRepository;
         this.pacienteRepository = pacienteRepository;
         this.usuarioRepository = usuarioRepository;
+        this.cie10CodigoRepository = cie10CodigoRepository;
         this.medicoDelActor = medicoDelActor;
         this.emisor = emisor;
     }
@@ -168,7 +173,9 @@ public class NotaConsultaService {
         var cita = citaDelTenant(citaId, actor.tenantId());
         exigirPropiedadDeLaCita(actor, cita);
         exigirCitaAtendida(cita);
-        var guardada = insertar(NotaConsultaMapper.aEntidad(cita, cuentaDelActor(actor), request));
+        var diagnosticoCie10 = cie10DelRequest(request);
+        var guardada = insertar(
+                NotaConsultaMapper.aEntidad(cita, cuentaDelActor(actor), diagnosticoCie10, request));
         auditar(actor, AccionAuditada.ALTA_DE_NOTA_DE_CONSULTA,
                 new ObjetoAuditado.RegistroUnico(guardada.getId()));
         return NotaConsultaMapper.aResponse(guardada);
@@ -187,7 +194,8 @@ public class NotaConsultaService {
         if (nota.getCerradaEn() != null) {
             throw NotaCerradaException.alEditar();
         }
-        NotaConsultaMapper.actualizarContenido(nota, request);
+        var diagnosticoCie10 = cie10DelRequest(request);
+        NotaConsultaMapper.actualizarDatosClinicos(nota, diagnosticoCie10, request);
         var guardada = notaConsultaRepository.save(nota);
         auditar(actor, AccionAuditada.EDICION_DE_NOTA_DE_CONSULTA,
                 new ObjetoAuditado.RegistroUnico(guardada.getId()));
@@ -321,6 +329,20 @@ public class NotaConsultaService {
         if (!desde.isBefore(hasta)) {
             throw RangoDeHistorialInvalidoException.porRangoInvertido(desde, hasta);
         }
+    }
+
+    /**
+     * El diagnóstico codificado es opcional: {@code null} si la petición no trae código. Si trae uno, debe
+     * existir en el catálogo —sembrado por la migración, no por esta ruta— o la petición es un 400, nunca
+     * un 404: el recurso que no existe es un dato del cuerpo, no algo que el cliente pidió por su
+     * identificador.
+     */
+    private Cie10Codigo cie10DelRequest(NotaConsultaRequest request) {
+        if (request.diagnosticoCie10() == null) {
+            return null;
+        }
+        return cie10CodigoRepository.findById(request.diagnosticoCie10())
+                .orElseThrow(() -> Cie10InvalidoException.porCodigoInexistente(request.diagnosticoCie10()));
     }
 
     /**
