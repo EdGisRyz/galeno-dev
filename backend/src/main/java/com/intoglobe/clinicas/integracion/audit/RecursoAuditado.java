@@ -19,5 +19,10 @@ public enum RecursoAuditado {
     /**
      * El expediente: el evento nombra la nota por su id, porque su contenido es el dato clínico que no se registra.
      */
-    NOTA_DE_CONSULTA
+    NOTA_DE_CONSULTA,
+
+    /**
+     * Los antecedentes del paciente: el evento nombra al paciente dueño de la fila, nunca su contenido.
+     */
+    HISTORIA_CLINICA
 }

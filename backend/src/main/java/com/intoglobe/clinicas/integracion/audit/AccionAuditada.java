@@ -91,5 +91,17 @@ public enum AccionAuditada {
     /**
      * La lectura del expediente completo es masiva: se audita por su tamaño y nunca por los id.
      */
-    LISTADO_DE_NOTAS_DE_PACIENTE
+    LISTADO_DE_NOTAS_DE_PACIENTE,
+
+    /**
+     * Abre los antecedentes del paciente —heredofamiliares y personales—, que son dato clínico aunque
+     * vivan en su propia tabla y no en {@code nota_consulta}.
+     */
+    CONSULTA_DE_HISTORIA_CLINICA,
+
+    /**
+     * Escribe o reescribe los antecedentes; cubre tanto la primera alta perezosa como las ediciones
+     * siguientes, porque las dos son la misma operación de negocio.
+     */
+    EDICION_DE_HISTORIA_CLINICA
 }
