@@ -50,6 +50,18 @@ spring:
   jpa:
     open-in-view: false
 
+  # =====================================================
+  # Ubicaciones de Flyway — portátil + solo-Postgres (V16, ADR de Testcontainers)
+  # =====================================================
+  # `db/migration` es SQL portátil: corre igual en el Postgres real y en el H2 en modo
+  # PostgreSQL de las pruebas. `db/migration-postgres` guarda lo que H2 no puede interpretar
+  # (el trigger de V16 usa `LANGUAGE plpgsql` y `CREATE TRIGGER ... EXECUTE FUNCTION`, sintaxis
+  # que no tiene equivalente en H2): meterlo en `db/migration` rompería Flyway en TODA la suite
+  # de pruebas al arrancar, no solo en una prueba. `application-test.properties` sobrescribe
+  # esta lista para excluir la carpeta de Postgres; el resto de los perfiles la incluye.
+  flyway:
+    locations: classpath:db/migration,classpath:db/migration-postgres
+
 # =====================================================
 # Cifrado de las API keys de los tenants (H4, ADR-017)
 # =====================================================
