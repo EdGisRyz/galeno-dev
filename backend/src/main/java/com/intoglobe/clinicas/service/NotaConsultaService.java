@@ -226,16 +226,23 @@ public class NotaConsultaService {
      * La corrección es un registro nuevo: no reescribe el original, nace en borrador con su propio cierre y
      * lo firma el médico de la cita aunque no sea el autor. Su cita se lee de la original, porque la fila
      * nueva no lleva {@code cita_id}.
+     *
+     * <p>Se puede corregir tanto la original como una corrección previa, siempre que esté cerrada: la
+     * cadena no tiene límite de profundidad. La fila nueva no apunta a la nota que el cliente pidió
+     * corregir, sino siempre a la <strong>raíz</strong> de la cadena —la original—, para que
+     * {@code correccion_de} siga siendo una sola unión sin importar cuántas correcciones tenga el
+     * expediente, y para que el historial se siga leyendo como una lista plana bajo la original.</p>
      */
     @Transactional
     public NotaConsultaResponse corregir(UUID id, AuthenticatedUser actor,
             CorreccionNotaRequest request) {
         exigirQueElRolEscriba(actor);
-        var original = notaDelTenant(id, actor.tenantId());
-        exigirPropiedadDeLaNota(actor, original);
-        exigirQueSeCorrijaUnOriginalCerrado(original);
+        var objetivo = notaDelTenant(id, actor.tenantId());
+        exigirPropiedadDeLaNota(actor, objetivo);
+        exigirQueLaNotaEsteCerrada(objetivo);
+        var raiz = objetivo.getCorreccionDe() != null ? objetivo.getCorreccionDe() : objetivo;
         var guardada = insertar(
-                NotaConsultaMapper.aCorreccion(cuentaDelActor(actor), original, request));
+                NotaConsultaMapper.aCorreccion(cuentaDelActor(actor), raiz, request));
         auditar(actor, AccionAuditada.CORRECCION_DE_NOTA_DE_CONSULTA,
                 new ObjetoAuditado.RegistroUnico(guardada.getId()));
         return NotaConsultaMapper.aResponse(guardada);
@@ -305,11 +312,8 @@ public class NotaConsultaService {
         }
     }
 
-    /** Lo que se corrige es la original cerrada: el borrador se edita y la corrección se agrega al original. */
-    private static void exigirQueSeCorrijaUnOriginalCerrado(NotaConsulta nota) {
-        if (nota.getCorreccionDe() != null) {
-            throw NotaNoCerradaException.porSerCorreccion();
-        }
+    /** Lo que se corrige es una nota cerrada —original o corrección—: el borrador se edita directamente. */
+    private static void exigirQueLaNotaEsteCerrada(NotaConsulta nota) {
         if (nota.getCerradaEn() == null) {
             throw NotaNoCerradaException.porBorrador();
         }

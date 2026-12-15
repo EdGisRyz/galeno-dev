@@ -84,6 +84,8 @@ class NotaConsultaServiceTest {
     private static final UUID NOTA_ID = UUID.fromString("88888888-8888-4888-8888-888888888888");
     private static final UUID CORRECCION_ID =
             UUID.fromString("99999999-9999-4999-8999-999999999999");
+    private static final UUID SEGUNDA_CORRECCION_ID =
+            UUID.fromString("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
 
     /** Colega de la misma organización: su cita es la que un médico no puede documentar. */
     private static final UUID OTRO_MEDICO_ID = UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
@@ -658,21 +660,54 @@ class NotaConsultaServiceTest {
     }
 
     @Test
-    @DisplayName("una corrección no corrige a otra corrección: siempre se corrige la original")
-    void corregir_rechazaCorregirUnaCorreccionSinGuardar() {
+    @DisplayName("corregir una corrección cerrada agrega la fila nueva directo a la raíz, no a la intermedia")
+    void corregir_sobreUnaCorreccionLaAgregaDirectoALaRaiz() {
         var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
         var original = notaCerrada(NOTA_ID, escenario, CONTENIDO);
         var correccionCerrada = correccionCerrada(CORRECCION_ID, escenario, CORRECCION, original);
         alojarLaNota(CORRECCION_ID, correccionCerrada);
         alojarElVinculoDelMedico();
+        alojarLaCuentaDelToken(escenario.cuentaDelToken());
+        alojarElAlta();
 
-        assertThatThrownBy(() -> notaConsultaService.corregir(CORRECCION_ID, actor(),
-                new CorreccionNotaRequest(CORRECCION)))
-                .as("corregir la corrección dejaría el expediente con dos cadenas paralelas")
-                .isInstanceOf(NotaNoCerradaException.class)
-                .hasMessageContaining("original");
-        assertThat(correccionCerrada.getContenido()).isEqualTo(CORRECCION);
-        afirmarQueNoGuardo();
+        var nueva = notaConsultaService.corregir(CORRECCION_ID, actor(),
+                new CorreccionNotaRequest(CONTENIDO_NUEVO));
+        var guardada = capturarElAlta();
+
+        assertThat(guardada.getCorreccionDe())
+                .as("la cadena no se anida: la segunda corrección apunta a la raíz, no a la primera")
+                .isSameAs(original);
+        assertThat(guardada.getContenido()).isEqualTo(CONTENIDO_NUEVO);
+        assertThat(correccionCerrada.getContenido())
+                .as("ninguna corrección previa se reescribe")
+                .isEqualTo(CORRECCION);
+        assertThat(nueva.correccionDe())
+                .as("el vínculo que viaja al cliente también es la raíz")
+                .isEqualTo(NOTA_ID);
+        assertThat(nueva.citaId())
+                .as("la cita se sigue leyendo en una sola unión, aunque la cadena tenga dos correcciones")
+                .isEqualTo(CITA_ID);
+    }
+
+    @Test
+    @DisplayName("una tercera corrección en la cadena también apunta directo a la raíz")
+    void corregir_unaTerceraCorreccionTambienApuntaALaRaiz() {
+        var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
+        var original = notaCerrada(NOTA_ID, escenario, CONTENIDO);
+        var primeraCorreccion = correccionCerrada(CORRECCION_ID, escenario, CORRECCION, original);
+        var segundaCorreccion = correccionCerrada(SEGUNDA_CORRECCION_ID, escenario, CONTENIDO_NUEVO, original);
+        alojarLaNota(SEGUNDA_CORRECCION_ID, segundaCorreccion);
+        alojarElVinculoDelMedico();
+        alojarLaCuentaDelToken(escenario.cuentaDelToken());
+        alojarElAlta();
+
+        notaConsultaService.corregir(SEGUNDA_CORRECCION_ID, actor(), new CorreccionNotaRequest(CORRECCION));
+        var guardada = capturarElAlta();
+
+        assertThat(guardada.getCorreccionDe())
+                .as("la tercera fila de la cadena sigue apuntando a la misma raíz que las dos anteriores")
+                .isSameAs(original);
+        assertThat(primeraCorreccion.getCorreccionDe()).isSameAs(original);
     }
 
     @Test

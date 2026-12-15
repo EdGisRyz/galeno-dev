@@ -22,8 +22,9 @@ const fechaLarga = (iso: string) => new Date(iso).toLocaleString('es-MX');
  *
  * - El borrador se cierra (idempotente: repetirlo no es un error); se edita desde la pestaña
  *   Consulta, eligiendo su cita en el selector, no desde el historial.
- * - La cerrada no se reescribe: su enmienda es una corrección, que el backend solo acepta sobre la
- *   **original** cerrada. Corregir otra corrección responde 409, así que la pantalla no lo ofrece.
+ * - La cerrada no se reescribe: su enmienda es una corrección. El backend la acepta sobre cualquier
+ *   nota cerrada de la cadena —la original o una corrección previa—, así que el botón se ofrece en
+ *   las dos, no solo en la original.
  */
 function AccionesDeNota({
   nota,
@@ -52,7 +53,7 @@ function AccionesDeNota({
         </Button>
       )}
 
-      {puedeRegistrar && !borrador && nota.correccionDe === null && (
+      {puedeRegistrar && !borrador && (
         <Button
           variant="outline"
           size="sm"
