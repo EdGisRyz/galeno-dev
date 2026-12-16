@@ -43,6 +43,7 @@ function citaFalsa(cambios: Partial<Cita> = {}): Cita {
 function renderDetalle(cambios: Partial<Cita> = {}, rol: 'ADMIN' | 'MEDICO' | 'RECEPCIONISTA' = 'ADMIN') {
   const cita = citaFalsa(cambios);
   const alCancelar = { motivo: '', llamadas: 0 };
+  const alVerExpediente = { cita: null as Cita | null, llamadas: 0 };
 
   renderConQueryClient(
     <DetalleCitaModal
@@ -59,11 +60,44 @@ function renderDetalle(cambios: Partial<Cita> = {}, rol: 'ADMIN' | 'MEDICO' | 'R
       onMarcarAtendida={() => {}}
       onMarcarNoAsistio={() => {}}
       onReprogramar={() => {}}
+      onVerExpediente={(cita) => {
+        alVerExpediente.cita = cita;
+        alVerExpediente.llamadas += 1;
+      }}
     />,
   );
 
-  return { cita, alCancelar };
+  return { cita, alCancelar, alVerExpediente };
 }
+
+describe('DetalleCitaModal · botón de expediente/ficha del paciente', () => {
+  // Antes el botón solo mostraba un `alert()` de muestra y nunca hacía nada real: lo que pasa al
+  // hacer clic (navegar, abrir la ficha del paciente en el sitio) lo decide la página que monta el
+  // modal (igual que confirmar, cancelar, etc.), así que aquí solo se comprueba que el modal avisa
+  // con la cita correcta, no qué hace la página con ese aviso.
+  it('MEDICO ve "Expediente" y avisa con la cita al hacer clic', () => {
+    const { cita, alVerExpediente } = renderDetalle({}, 'MEDICO');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expediente' }));
+
+    expect(alVerExpediente.llamadas).toBe(1);
+    expect(alVerExpediente.cita).toEqual(cita);
+  });
+
+  // El backend niega a ADMIN y RECEPCIONISTA la lectura de notas de consulta (confidencialidad
+  // clínica, NOM-004): el botón no puede prometerles el expediente clínico, así que para ellos
+  // ofrece la ficha general del paciente en su lugar (AgendaPage la abre ahí mismo, sin navegar;
+  // este modal solo avisa con la cita).
+  it('ADMIN y RECEPCIONISTA ven "Ficha del paciente" en vez de "Expediente"', () => {
+    const { cita, alVerExpediente } = renderDetalle({}, 'ADMIN');
+
+    expect(screen.queryByRole('button', { name: 'Expediente' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Ficha del paciente' }));
+
+    expect(alVerExpediente.llamadas).toBe(1);
+    expect(alVerExpediente.cita).toEqual(cita);
+  });
+});
 
 describe('DetalleCitaModal · la atención futura en la interfaz', () => {
   // RECEPCIONISTA: el único rol con los cuatro permisos a la vez (cambiar estado, reprogramar y
@@ -83,6 +117,34 @@ describe('DetalleCitaModal · la atención futura en la interfaz', () => {
 
     expect(screen.getByRole('button', { name: /Atendida/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /No asistió/i })).toBeInTheDocument();
+  });
+
+  // El backend solo acepta ATENDIDA desde CONFIRMADA (nunca desde SIN_CONFIRMAR): una cita que
+  // nadie confirmó a tiempo y cuya hora ya pasó no puede "atenderse" retroactivamente, aunque sí
+  // registrarse como inasistencia. Ofrecer "Atendida" aquí garantizaba un 409 al hacer clic.
+  it('no ofrece marcar atendida una cita sin confirmar cuya hora ya pasó, solo no asistió', () => {
+    renderDetalle({ fechaHora: HACE_UNA_HORA, estado: 'SIN_CONFIRMAR' }, 'RECEPCIONISTA');
+
+    expect(screen.queryByRole('button', { name: /Confirmar$/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Atendida/i })).toBeNull();
+    expect(screen.getByRole('button', { name: /No asistió/i })).toBeInTheDocument();
+  });
+
+  // Revisión de la decisión 9 (2026-12-15): si recepción nunca confirma a tiempo, el MEDICO igual
+  // puede registrar que atendió. Es la única excepción a la matriz, y solo para este rol.
+  it('un MEDICO sí ofrece marcar atendida una cita sin confirmar cuya hora ya pasó', () => {
+    renderDetalle({ fechaHora: HACE_UNA_HORA, estado: 'SIN_CONFIRMAR' }, 'MEDICO');
+
+    expect(screen.queryByRole('button', { name: /Confirmar$/i })).toBeNull();
+    expect(screen.getByRole('button', { name: /Atendida/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /No asistió/i })).toBeInTheDocument();
+  });
+
+  it('un MEDICO no ofrece marcar atendida una cita sin confirmar que todavía no empieza', () => {
+    renderDetalle({ fechaHora: DENTRO_DE_UNA_HORA, estado: 'SIN_CONFIRMAR' }, 'MEDICO');
+
+    expect(screen.queryByRole('button', { name: /Atendida/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /No asistió/i })).toBeNull();
   });
 });
 

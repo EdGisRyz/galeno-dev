@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AxiosResponse } from 'axios';
 import { api } from '@/lib/axios';
@@ -49,8 +50,6 @@ const RUTA_MEDICOS = `/organizaciones/${ORGANIZACION_ID}/medicos?incluirInactivo
 const RUTA_ORGANIZACION = `/organizaciones/${ORGANIZACION_ID}`;
 const RUTA_HISTORIAL = `/pacientes/${PACIENTE_ID}/notas`;
 const RUTA_AGENDA = `/medicos/${MEDICO_ID}/citas`;
-const RUTA_DIAGNOSTICOS = `/expediente/diagnosticos?paciente_id=${PACIENTE_ID}`;
-const RUTA_PRESCRIPCIONES = `/expediente/prescripciones?paciente_id=${PACIENTE_ID}`;
 
 /** [hace cinco años, mañana), en ISO: el tramo que exige el contrato del historial. */
 const RANGO_ESPERADO = {
@@ -82,8 +81,20 @@ const NOTA: NotaConsulta = {
   citaId: 'apt-0001',
   pacienteId: PACIENTE_ID,
   autorId: 'usr-doc-1',
+  autorNombre: 'Dra. Elena Ruiz',
   contenido: 'Control de presión arterial en consulta.',
-  cerradaEn: null,
+  tallaCm: null,
+  pesoKg: null,
+  temperaturaC: null,
+  taSistolica: null,
+  taDiastolica: null,
+  frecuenciaCardiaca: null,
+  frecuenciaRespiratoria: null,
+  diagnosticoCie10: null,
+  diagnosticoCie10Descripcion: null,
+  diagnosticoTexto: 'Hipertensión arterial sistémica',
+  tratamiento: 'Control en dos semanas.',
+  cerradaEn: '2026-03-10T17:00:00.000Z',
   correccionDe: null,
   createdAt: '2026-03-10T16:30:00.000Z',
 };
@@ -134,8 +145,6 @@ function responderDirectorio(historial: () => Promise<AxiosResponse<NotaConsulta
       );
     }
     if (url === RUTA_AGENDA) return Promise.resolve(respuestaCon<Cita[]>([]));
-    if (url === RUTA_DIAGNOSTICOS) return Promise.resolve(respuestaCon([]));
-    if (url === RUTA_PRESCRIPCIONES) return Promise.resolve(respuestaCon([]));
     return Promise.reject(new Error(`URL inesperada: ${url}`));
   });
 }
@@ -181,12 +190,18 @@ async function elegirPaciente() {
   fireEvent.change(selector, { target: { value: PACIENTE_ID } });
 }
 
+/** El historial vive en "Consultas Anteriores": la pestaña por defecto es "Consulta". */
+async function irAConsultasAnteriores() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Consultas Anteriores' }));
+}
+
 describe('ExpedientePage · lectura del historial por paciente', () => {
   it('pide GET /pacientes/{id}/notas con el tramo del historial en params', async () => {
     responderDirectorio(() => Promise.resolve(respuestaCon([NOTA])));
 
-    renderConQueryClient(<ExpedientePage />);
+    renderConQueryClient(<MemoryRouter><ExpedientePage /></MemoryRouter>);
     await elegirPaciente();
+    await irAConsultasAnteriores();
 
     expect(await screen.findByText(NOTA.contenido)).toBeInTheDocument();
 
@@ -201,8 +216,9 @@ describe('ExpedientePage · lectura del historial por paciente', () => {
       Promise.reject(rechazoHttp(503, 'El expediente del paciente no está disponible.')),
     );
 
-    renderConQueryClient(<ExpedientePage />);
+    renderConQueryClient(<MemoryRouter><ExpedientePage /></MemoryRouter>);
     await elegirPaciente();
+    await irAConsultasAnteriores();
 
     // El mensaje del backend, no el texto genérico de la pantalla.
     expect(

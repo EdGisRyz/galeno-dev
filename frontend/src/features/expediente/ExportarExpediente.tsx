@@ -2,19 +2,15 @@ import { useEffect, useRef } from 'react';
 import { Alert, Button } from '@/components/ui';
 import { mensajeDelBackend } from '@/lib/apiError';
 import { descargarExpedientePdf } from '@/lib/pdf/expedientePdf';
-import type { Medico } from '@/features/medicos/medicos.types';
 import type { Organizacion } from '@/features/organizaciones/organizaciones.types';
 import type { Paciente } from '@/features/pacientes/pacientes.types';
 import { useNotasDelPaciente } from './expediente.queries';
-import { useDiagnosticosDemo, usePrescripcionesDemo } from './expedienteDemo.queries';
+import { useHistoriaClinica } from './historiaClinica.queries';
 import type { RangoDeFechas } from './rangosDeFecha';
 
 export interface ExportarExpedienteProps {
   paciente: Paciente;
   organizacion: Organizacion;
-  medicosPorId: Map<string, Medico>;
-  /** Nombre visible de quien firmó cada nota, por `autorId`. */
-  nombreDelAutor: (autorId: string) => string;
   rango: RangoDeFechas;
   /** Se llama al terminar (documento descargado o error mostrado) para cerrar esta preparación. */
   onTerminar: () => void;
@@ -26,52 +22,37 @@ const MENSAJE_ERROR_PDF =
 /**
  * Preparación perezosa del expediente en PDF.
  *
- * El documento imprime las notas del contrato real **y** los diagnósticos y las recetas de la
- * demostración, así que se monta solo cuando se pide: montarlo siempre obligaría a la pantalla a
- * pedir los datos de demo en cada selección de paciente, que es justo el acoplamiento que se quitó.
+ * El documento imprime las notas del contrato real, con sus signos vitales, diagnóstico y
+ * tratamiento ya incluidos en cada una, y los antecedentes del paciente cuando ya se registraron:
+ * montarlo solo cuando se pide evita una lectura del historial completo en cada selección de
+ * paciente. La historia clínica suele llegar ya en caché —la pestaña Consulta la pide primero—, así
+ * que pedirla aquí rara vez dispara una petición nueva.
  */
 export function ExportarExpediente({
   paciente,
   organizacion,
-  medicosPorId,
-  nombreDelAutor,
   rango,
   onTerminar,
 }: ExportarExpedienteProps) {
   const notas = useNotasDelPaciente(paciente.id, rango.desde, rango.hasta);
-  const diagnosticos = useDiagnosticosDemo(paciente.id);
-  const prescripciones = usePrescripcionesDemo(paciente.id);
+  const historiaClinica = useHistoriaClinica(paciente.id);
   const emitido = useRef(false);
 
-  const error = notas.error ?? diagnosticos.error ?? prescripciones.error;
+  const error = notas.error ?? historiaClinica.error;
 
   useEffect(() => {
-    if (!notas.data || !diagnosticos.data || !prescripciones.data || emitido.current) return;
+    if (!notas.data || !historiaClinica.data || emitido.current) return;
     emitido.current = true;
 
     descargarExpedientePdf({
       organizacion,
       paciente,
-      medicosPorId,
       notas: notas.data,
-      autoresPorId: new Map(
-        notas.data.map((nota) => [nota.autorId, nombreDelAutor(nota.autorId)]),
-      ),
-      diagnosticos: diagnosticos.data,
-      prescripciones: prescripciones.data,
+      historiaClinica: historiaClinica.data,
     });
 
     onTerminar();
-  }, [
-    notas.data,
-    diagnosticos.data,
-    prescripciones.data,
-    organizacion,
-    paciente,
-    medicosPorId,
-    nombreDelAutor,
-    onTerminar,
-  ]);
+  }, [notas.data, historiaClinica.data, organizacion, paciente, onTerminar]);
 
   if (error) {
     return (

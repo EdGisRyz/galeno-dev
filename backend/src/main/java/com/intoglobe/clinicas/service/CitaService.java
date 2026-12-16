@@ -198,6 +198,14 @@ public class CitaService {
      * <p>Marcar {@code ATENDIDA} exige que el inicio ya haya pasado, porque el expediente documenta la
      * consulta por ese estado y declararlo por adelantado lo haría documentar una atención inexistente. No
      * reabre las reglas del agendamiento: una cita de ayer se cierra hoy sin revisar horario ni recursos.</p>
+     *
+     * <p><strong>Excepción puntual, solo para {@code MEDICO} (revisión de la decisión 9, 2026-12-15).</strong>
+     * Si recepción nunca confirmó la cita y su hora ya pasó, el médico la marca {@code ATENDIDA} igual
+     * aunque siga en {@code SIN_CONFIRMAR}: tenía al paciente enfrente y la agenda no puede dejarlo sin poder
+     * documentar la consulta por un olvido ajeno. La decisión original apostaba a una fase donde el propio
+     * paciente confirma su cita, que no está en curso; mientras tanto, esta es la única arista fuera de la
+     * matriz que un rol puede forzar, y solo para su propio destino permitido. {@code RECEPCIONISTA} y
+     * {@code ADMIN} no ganan nada aquí: para ellos sigue exigiéndose pasar por {@code CONFIRMADA}.</p>
      */
     @Transactional
     public CitaResponse cambiarEstado(UUID id, AuthenticatedUser actor, EstadoCita estado) {
@@ -207,7 +215,11 @@ public class CitaService {
         if (estado == EstadoCita.CANCELADA) {
             throw CancelacionPorCambioDeEstadoException.noPermitida();
         }
-        if (!ARISTAS_DEL_CAMBIO_DE_ESTADO.getOrDefault(cita.getEstado(), Set.of()).contains(estado)) {
+        var aristaValida = ARISTAS_DEL_CAMBIO_DE_ESTADO.getOrDefault(cita.getEstado(), Set.of())
+                .contains(estado)
+                || (ROL_MEDICO.equals(actor.role()) && cita.getEstado() == EstadoCita.SIN_CONFIRMAR
+                        && estado == EstadoCita.ATENDIDA);
+        if (!aristaValida) {
             throw TransicionDeEstadoNoPermitidaException.entreEstados(cita.getEstado(), estado);
         }
         switch (estado) {

@@ -27,17 +27,35 @@ afterEach(() => {
 
 const ORGANIZACION_ID = 'org-001';
 
-/** Los ocho campos de `NotaConsultaResponse`, en el orden del contrato. */
+/** Los veinte campos de `NotaConsultaResponse`, en el orden del contrato. */
 const CAMPOS_DE_LA_NOTA = [
   'id',
   'citaId',
   'pacienteId',
   'autorId',
+  'autorNombre',
   'contenido',
+  'tallaCm',
+  'pesoKg',
+  'temperaturaC',
+  'taSistolica',
+  'taDiastolica',
+  'frecuenciaCardiaca',
+  'frecuenciaRespiratoria',
+  'diagnosticoCie10',
+  'diagnosticoCie10Descripcion',
+  'diagnosticoTexto',
+  'tratamiento',
   'cerradaEn',
   'correccionDe',
   'createdAt',
 ];
+
+/** Diagnóstico y tratamiento: junto con `contenido`, el contenido mínimo de toda nota real. */
+const CAMPOS_CLINICOS_MINIMOS = {
+  diagnosticoTexto: 'Lumbalgia mecánica',
+  tratamiento: 'Naproxeno 250 mg vía oral cada 12 horas por 5 días',
+};
 
 /** Ventana ancha: cubre la fixture de notas sin depender de sus instantes exactos. */
 const ANCHO = { desde: '2000-01-01T00:00:00.000Z', hasta: '2999-01-01T00:00:00.000Z' };
@@ -70,16 +88,20 @@ async function citaAtendida(medicoId = 'med-001', pacienteId = 'pac-001'): Promi
 
 /** Nota en borrador sobre una cita atendida recién creada. */
 async function notaEnBorrador(citaId: string, contenido = 'Consulta de prueba.'): Promise<NotaConsulta> {
-  const { data } = await api.post<NotaConsulta>(`/citas/${citaId}/notas`, { contenido });
+  const { data } = await api.post<NotaConsulta>(`/citas/${citaId}/notas`, {
+    contenido,
+    ...CAMPOS_CLINICOS_MINIMOS,
+  });
   return data;
 }
 
 describe('mock de la nota de consulta · alta por la cita', () => {
-  it('responde 201 con Location y los ocho campos del contrato, en orden, en borrador', async () => {
+  it('responde 201 con Location y los veinte campos del contrato, en orden, en borrador', async () => {
     const cita = await citaAtendida();
 
     const respuesta = await api.post<NotaConsulta>(`/citas/${cita.id}/notas`, {
       contenido: 'Cefalea tensional de tres días; se indica analgesia y control.',
+      ...CAMPOS_CLINICOS_MINIMOS,
     });
 
     expect(respuesta.status).toBe(201);
@@ -96,7 +118,10 @@ describe('mock de la nota de consulta · alta por la cita', () => {
     await notaEnBorrador(cita.id, 'Primera nota de la atención.');
 
     await expect(
-      api.post(`/citas/${cita.id}/notas`, { contenido: 'Segunda nota de la misma cita.' }),
+      api.post(`/citas/${cita.id}/notas`, {
+        contenido: 'Segunda nota de la misma cita.',
+        ...CAMPOS_CLINICOS_MINIMOS,
+      }),
     ).rejects.toMatchObject({
       response: { status: 409, data: { mensaje: expect.stringContaining('original') } },
     });
@@ -116,7 +141,10 @@ describe('mock de la nota de consulta · alta por la cita', () => {
     });
 
     await expect(
-      api.post(`/citas/${cita.id}/notas`, { contenido: 'Nota de una cita sin atender.' }),
+      api.post(`/citas/${cita.id}/notas`, {
+        contenido: 'Nota de una cita sin atender.',
+        ...CAMPOS_CLINICOS_MINIMOS,
+      }),
     ).rejects.toMatchObject({
       response: { status: 409, data: { mensaje: expect.stringContaining('ATENDIDA') } },
     });
@@ -213,6 +241,7 @@ describe('mock de la nota de consulta · escritura', () => {
 
     const { status, data: actualizada } = await api.put<NotaConsulta>(`/notas/${nota.id}`, {
       contenido: 'Texto ya corregido.',
+      ...CAMPOS_CLINICOS_MINIMOS,
     });
     expect(status).toBe(200);
     expect(actualizada.contenido).toBe('Texto ya corregido.');
@@ -221,7 +250,10 @@ describe('mock de la nota de consulta · escritura', () => {
     await api.post(`/notas/${nota.id}/cerrar`);
 
     await expect(
-      api.put(`/notas/${nota.id}`, { contenido: 'Texto que ya no se puede editar.' }),
+      api.put(`/notas/${nota.id}`, {
+        contenido: 'Texto que ya no se puede editar.',
+        ...CAMPOS_CLINICOS_MINIMOS,
+      }),
     ).rejects.toMatchObject({
       response: { status: 409, data: { mensaje: expect.stringContaining('cerrada') } },
     });
@@ -297,5 +329,122 @@ describe('mock de la nota de consulta · escritura', () => {
     ).rejects.toMatchObject({
       response: { status: 409, data: { mensaje: expect.stringContaining('original') } },
     });
+  });
+});
+
+describe('mock de la historia clínica', () => {
+  it('GET responde con los antecedentes en null antes de la primera edición', async () => {
+    const { status, data } = await api.get(`/pacientes/pac-sin-historia/historia-clinica`);
+
+    expect(status).toBe(200);
+    expect(data).toEqual({
+      pacienteId: 'pac-sin-historia',
+      antecedentesHeredofamiliares: null,
+      antecedentesPersonalesPatologicos: null,
+      antecedentesPersonalesNoPatologicos: null,
+      autorId: null,
+      actualizadaEn: null,
+    });
+  });
+
+  it('PUT crea la fila y una lectura posterior la devuelve igual', async () => {
+    const pacienteId = 'pac-001';
+
+    const { status, data: actualizada } = await api.put(
+      `/pacientes/${pacienteId}/historia-clinica`,
+      {
+        antecedentesHeredofamiliares: 'Madre con hipertensión.',
+        antecedentesPersonalesPatologicos: null,
+        antecedentesPersonalesNoPatologicos: 'No fuma.',
+      },
+    );
+    expect(status).toBe(200);
+    expect(actualizada.antecedentesHeredofamiliares).toBe('Madre con hipertensión.');
+    expect(actualizada.antecedentesPersonalesPatologicos).toBeNull();
+    expect(actualizada.actualizadaEn).not.toBeNull();
+
+    const { data: leida } = await api.get(`/pacientes/${pacienteId}/historia-clinica`);
+    expect(leida).toEqual(actualizada);
+  });
+});
+
+describe('mock del catálogo CIE-10', () => {
+  it('GET /cie10/buscar exige el parámetro q', async () => {
+    await expect(api.get('/cie10/buscar')).rejects.toMatchObject({ response: { status: 400 } });
+  });
+
+  it('GET /cie10/buscar filtra por código o descripción', async () => {
+    const { status, data } = await api.get('/cie10/buscar', { params: { q: 'cefalea' } });
+
+    expect(status).toBe(200);
+    expect(data.length).toBeGreaterThan(0);
+    expect(data.every((item: { descripcion: string }) =>
+      item.descripcion.toLowerCase().includes('cefalea'),
+    )).toBe(true);
+  });
+});
+
+describe('mock de la receta estructurada', () => {
+  async function notaOriginalEnBorrador() {
+    const cita = await citaAtendida();
+    return notaEnBorrador(cita.id);
+  }
+
+  it('POST agrega un medicamento a la receta de una nota en borrador, con 201 y Location', async () => {
+    const nota = await notaOriginalEnBorrador();
+
+    const respuesta = await api.post(`/notas/${nota.id}/prescripciones`, {
+      medicamento: 'Naproxeno',
+      nombreComercial: 'Flanax',
+      dosis: '250 mg',
+      viaAdministracion: 'Oral',
+      frecuencia: 'Cada 12 horas',
+      duracion: '5 días',
+      instrucciones: null,
+    });
+
+    expect(respuesta.status).toBe(201);
+    expect(respuesta.headers).toMatchObject({
+      Location: `/api/v1/prescripciones/${respuesta.data.id}`,
+    });
+    expect(respuesta.data.notaConsultaId).toBe(nota.id);
+    expect(respuesta.data.activo).toBe(true);
+  });
+
+  it('rechaza con 409 agregar un medicamento a una nota cerrada', async () => {
+    const nota = await notaOriginalEnBorrador();
+    await api.post(`/notas/${nota.id}/cerrar`);
+
+    await expect(
+      api.post(`/notas/${nota.id}/prescripciones`, {
+        medicamento: 'Naproxeno',
+        dosis: '250 mg',
+        frecuencia: 'Cada 12 horas',
+        duracion: '5 días',
+      }),
+    ).rejects.toMatchObject({ response: { status: 409 } });
+  });
+
+  it('GET lista los medicamentos de la nota y suspender/reactivar cambian su estado sin cuerpo', async () => {
+    const nota = await notaOriginalEnBorrador();
+    const { data: creado } = await api.post(`/notas/${nota.id}/prescripciones`, {
+      medicamento: 'Paracetamol',
+      dosis: '500 mg',
+      frecuencia: 'Cada 8 horas',
+      duracion: '3 días',
+    });
+
+    const { data: lista } = await api.get(`/notas/${nota.id}/prescripciones`);
+    expect(lista.map((p: { id: string }) => p.id)).toContain(creado.id);
+
+    const suspension = await api.post(`/prescripciones/${creado.id}/suspender`);
+    expect(suspension.status).toBe(204);
+    const { data: trasSuspender } = await api.get(`/notas/${nota.id}/prescripciones`);
+    expect(trasSuspender.find((p: { id: string }) => p.id === creado.id).activo).toBe(false);
+
+    const reactivacion = await api.post(`/prescripciones/${creado.id}/reactivar`);
+    expect(reactivacion.status).toBe(204);
+    const { data: trasReactivar } = await api.get(`/notas/${nota.id}/prescripciones`);
+    expect(trasReactivar.find((p: { id: string }) => p.id === creado.id).activo).toBe(true);
   });
 });

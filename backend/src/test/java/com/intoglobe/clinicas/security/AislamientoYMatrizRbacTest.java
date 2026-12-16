@@ -77,9 +77,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *   <li><strong>ADMIN</strong>: las veinticinco operaciones permitidas sobre su propio tenant
  *       ({@link #adminOperaLasVeinticincoOperacionesPermitidasSobreSuPropioTenant()}); las seis
  *       rutas de cuentas de usuario sobre su propio tenant
- *       ({@link #adminAdministraLasCuentasDeSuPropioTenant()}); las tres lecturas del expediente de
- *       su organización, que no escribe
- *       ({@link #adminLeeElExpedientePeroNoLoEscribe()}); el alta de
+ *       ({@link #adminAdministraLasCuentasDeSuPropioTenant()}); ningún acceso al expediente clínico,
+ *       que es exclusivo del médico también para leerlo
+ *       ({@link #adminNoAccedeAlExpediente()}); el alta de
  *       organizaciones {@code 403} para los tres roles
  *       ({@link #crearOrganizacionResponde403ParaLosTresRoles()}); y las rutas con el
  *       {@code organizacionId} de otro tenant, todas {@code 403} sin excepción de rol
@@ -209,15 +209,25 @@ class AislamientoYMatrizRbacTest {
     private static final String CONTENIDO_DE_LA_CORRECCION =
             "Se corrige la evolución: el dolor inició hace un mes y no hace dos semanas";
 
+    /** Diagnóstico y tratamiento, obligatorios en el DTO del alta y la edición de la nota. */
+    private static final String DIAGNOSTICO_DE_LA_NOTA = "Lumbalgia mecánica";
+    private static final String TRATAMIENTO_DE_LA_NOTA =
+            "Naproxeno 250 mg vía oral cada 12 horas por 5 días";
+
     private static final String CUERPO_DE_LA_NOTA = """
-            {"contenido":"%s"}
-            """.formatted(CONTENIDO_DE_LA_NOTA);
+            {"contenido":"%s","diagnosticoTexto":"%s","tratamiento":"%s"}
+            """.formatted(CONTENIDO_DE_LA_NOTA, DIAGNOSTICO_DE_LA_NOTA, TRATAMIENTO_DE_LA_NOTA);
     private static final String CUERPO_DE_LA_NOTA_EDITADA = """
-            {"contenido":"%s"}
-            """.formatted(CONTENIDO_DE_LA_NOTA_EDITADA);
+            {"contenido":"%s","diagnosticoTexto":"%s","tratamiento":"%s"}
+            """.formatted(CONTENIDO_DE_LA_NOTA_EDITADA, DIAGNOSTICO_DE_LA_NOTA, TRATAMIENTO_DE_LA_NOTA);
     private static final String CUERPO_DE_LA_CORRECCION = """
             {"contenido":"%s"}
             """.formatted(CONTENIDO_DE_LA_CORRECCION);
+
+    /** Medicamento de la receta estructurada: contenido mínimo exigido por {@code PrescripcionRequest}. */
+    private static final String CUERPO_DE_LA_PRESCRIPCION = """
+            {"medicamento":"Naproxeno","dosis":"250 mg","frecuencia":"Cada 12 horas","duracion":"5 días"}
+            """;
 
     @Autowired
     private MockMvc mockMvc;
@@ -1881,33 +1891,106 @@ class AislamientoYMatrizRbacTest {
     }
 
     /**
-     * S7: la administración lee el expediente de su organización y no lo escribe. Las cuatro escrituras
-     * las corta la cadena, y la nota queda como estaba: sin cambios, sin cierre y sin corrección.
+     * Las cuatro celdas de la receta estructurada con el rol que las escribe: alta sobre la nota
+     * propia en borrador, lectura, suspensión y reactivación, estas dos últimas idempotentes.
      *
      * @throws Exception si una aserción de MockMvc falla
      */
     @Test
-    @DisplayName("ADMIN lee el expediente de su organización y recibe 403 al intentar escribirlo")
-    void adminLeeElExpedientePeroNoLoEscribe() throws Exception {
+    @DisplayName("MEDICO agrega, lee, suspende y reactiva un medicamento de la receta de su propia nota: las cuatro celdas")
+    void medicoOperaLasCuatroCeldasDeLaRecetaDeSuPropiaNota() throws Exception {
+        sembrarVinculoDelMedicoA();
+        sembrarHorarioDe(medicoA, tokenAdminA);
+        String cita = sembrarCitaAtendida(organizacionA, pacienteA, medicoA, consultorioA, tokenAdminA);
+        String nota = idDe(ejecutar(post("/api/v1/citas/" + cita + "/notas")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_DE_LA_NOTA), tokenMedicoA)
+                .andExpect(status().isCreated())
+                .andReturn());
+        String rutaDeLaReceta = "/api/v1/notas/" + nota + "/prescripciones";
+
+        // 1. POST /notas/{notaId}/prescripciones
+        String prescripcion = idDe(ejecutar(post(rutaDeLaReceta)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(CUERPO_DE_LA_PRESCRIPCION), tokenMedicoA)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.notaConsultaId").value(nota))
+                .andExpect(jsonPath("$.medicamento").value("Naproxeno"))
+                .andExpect(jsonPath("$.activo").value(true))
+                .andReturn());
+
+        // 2. GET /notas/{notaId}/prescripciones
+        ejecutar(get(rutaDeLaReceta), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(prescripcion)));
+
+        // 3. POST /prescripciones/{id}/suspender — idempotente
+        ejecutar(post("/api/v1/prescripciones/" + prescripcion + "/suspender"), tokenMedicoA)
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+        ejecutar(post("/api/v1/prescripciones/" + prescripcion + "/suspender"), tokenMedicoA)
+                .andExpect(status().isNoContent());
+        ejecutar(get(rutaDeLaReceta), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == '" + prescripcion + "')].activo",
+                        org.hamcrest.Matchers.contains(false)));
+
+        // 4. POST /prescripciones/{id}/reactivar — idempotente
+        ejecutar(post("/api/v1/prescripciones/" + prescripcion + "/reactivar"), tokenMedicoA)
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+        ejecutar(post("/api/v1/prescripciones/" + prescripcion + "/reactivar"), tokenMedicoA)
+                .andExpect(status().isNoContent());
+        ejecutar(get(rutaDeLaReceta), tokenMedicoA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == '" + prescripcion + "')].activo",
+                        org.hamcrest.Matchers.contains(true)));
+    }
+
+    /**
+     * La única celda de la retención, y es la inversa del resto del expediente: aquí es
+     * {@code ADMIN} quien entra —decidir qué hacer con un expediente vencido es administrativo, no
+     * clínico— y {@code MEDICO}, {@code RECEPCIONISTA} y {@code PACIENTE} quienes reciben 403
+     * ({@link #celdasDenegadas()}). Sin datos vencidos sembrados en esta organización, la lista
+     * vacía ya prueba que el rol no es lo que bloquea la ruta; la lógica de qué cuenta como vencido
+     * se prueba en {@code NotaConsultaRepositoryTest}.
+     *
+     * @throws Exception si una aserción de MockMvc falla
+     */
+    @Test
+    @DisplayName("ADMIN consulta los candidatos a purga de su propia organización")
+    void adminConsultaLosCandidatosAPurgaDeSuPropiaOrganizacion() throws Exception {
+        ejecutar(get("/api/v1/retencion/candidatos-a-purga"), tokenAdminA)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+    }
+
+    /**
+     * S7: el expediente es exclusivo del médico también para leerlo —confidencialidad clínica,
+     * NOM-004—, así que ADMIN recibe 403 en las siete celdas. Las cuatro escrituras las corta la
+     * cadena igual que antes, y las verificaciones de que la nota no cambió se hacen con el médico de
+     * la cita, que sí puede leerla.
+     *
+     * @throws Exception si una aserción de MockMvc falla
+     */
+    @Test
+    @DisplayName("ADMIN no accede al expediente: ni lo lee ni lo escribe")
+    void adminNoAccedeAlExpediente() throws Exception {
         Usuario autora = sembrarCuentaDelMedico(organizacionA, medicoA);
         sembrarHorarioDe(medicoA, tokenAdminA);
         String cita = sembrarCitaAtendida(organizacionA, pacienteA, medicoA, consultorioA, tokenAdminA);
         String rutaDeLaCita = "/api/v1/citas/" + cita + "/notas";
         String rutaDeLaNota = "/api/v1/notas/";
         String nota = sembrarNotaDeLaCita(cita, autora);
+        String tokenMedicoA = tokenMedicoDeSuAgenda();
 
         // Las tres lecturas del expediente: la cita, la nota por id y el paciente.
-        ejecutar(get(rutaDeLaCita), tokenAdminA)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(nota)));
-        ejecutar(get(rutaDeLaNota + nota), tokenAdminA)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_NOTA));
-        ejecutar(expedienteDe(pacienteA), tokenAdminA)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(nota)));
+        afirmar403(ejecutar(get(rutaDeLaCita), tokenAdminA), rutaDeLaCita);
+        afirmar403(ejecutar(get(rutaDeLaNota + nota), tokenAdminA), rutaDeLaNota + nota);
+        afirmar403(ejecutar(expedienteDe(pacienteA), tokenAdminA),
+                "/api/v1/pacientes/" + pacienteA.getId() + "/notas");
 
-        // Las cuatro escrituras: 403 de rol, no de aislamiento.
+        // Las cuatro escrituras: el mismo 403 de rol.
         afirmar403(ejecutar(post(rutaDeLaCita)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(CUERPO_DE_LA_NOTA), tokenAdminA), rutaDeLaCita);
@@ -1921,12 +2004,12 @@ class AislamientoYMatrizRbacTest {
                 .content(CUERPO_DE_LA_CORRECCION), tokenAdminA),
                 rutaDeLaNota + nota + "/correcciones");
 
-        // Ninguna de las cuatro dejó rastro: sigue siendo un borrador con su contenido y sin corrección.
-        ejecutar(get(rutaDeLaNota + nota), tokenAdminA)
+        // Ninguna de las siete dejó rastro: sigue siendo un borrador con su contenido y sin corrección.
+        ejecutar(get(rutaDeLaNota + nota), tokenMedicoA)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_NOTA))
                 .andExpect(jsonPath("$.cerradaEn").isEmpty());
-        ejecutar(get(rutaDeLaCita), tokenAdminA)
+        ejecutar(get(rutaDeLaCita), tokenMedicoA)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1));
     }
@@ -1948,14 +2031,7 @@ class AislamientoYMatrizRbacTest {
         String rutaDeLasNotasB = "/api/v1/citas/" + citaB + "/notas";
         String rutaDeLaNotaB = "/api/v1/notas/" + notaB;
         String tokenMedicoA = tokenMedicoDeSuAgenda();
-
-        // La administración de A no alcanza la nota, la cita ni el paciente de B.
-        afirmar404(ejecutar(get(rutaDeLaNotaB), tokenAdminA), rutaDeLaNotaB, "NotaConsulta",
-                UUID.fromString(notaB));
-        afirmar404(ejecutar(get(rutaDeLasNotasB), tokenAdminA), rutaDeLasNotasB, "Cita",
-                UUID.fromString(citaB));
-        afirmar404(ejecutar(expedienteDe(pacienteB), tokenAdminA),
-                "/api/v1/pacientes/" + pacienteB.getId() + "/notas", "Paciente", pacienteB.getId());
+        String tokenMedicoB = tokenMedicoDeSuAgendaB();
 
         // El médico de A no lee ni escribe la nota de la cita de otra organización.
         afirmar404(ejecutar(get(rutaDeLaNotaB), tokenMedicoA), rutaDeLaNotaB, "NotaConsulta",
@@ -1976,11 +2052,11 @@ class AislamientoYMatrizRbacTest {
                 UUID.fromString(citaB));
 
         // La nota de B quedó intacta y sin correcciones: ni el contenido ni el cierre se movieron.
-        ejecutar(get(rutaDeLaNotaB), tokenAdminB)
+        ejecutar(get(rutaDeLaNotaB), tokenMedicoB)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_NOTA))
                 .andExpect(jsonPath("$.cerradaEn").isEmpty());
-        ejecutar(get(rutaDeLasNotasB), tokenAdminB)
+        ejecutar(get(rutaDeLasNotasB), tokenMedicoB)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1));
     }
@@ -2002,16 +2078,17 @@ class AislamientoYMatrizRbacTest {
         String correccionB = sembrarCorreccionDeLaNota(originalB, autoraB);
         String rutaDeLaCorreccionB = "/api/v1/notas/" + correccionB;
         String tokenMedicoA = tokenMedicoDeSuAgenda();
+        String tokenMedicoB = tokenMedicoDeSuAgendaB();
 
         // Desde su organización la corrección se lee y declara la cita y el paciente de la original.
-        ejecutar(get(rutaDeLaCorreccionB), tokenAdminB)
+        ejecutar(get(rutaDeLaCorreccionB), tokenMedicoB)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.correccionDe").value(originalB))
                 .andExpect(jsonPath("$.citaId").value(citaB))
                 .andExpect(jsonPath("$.pacienteId").value(pacienteB.getId().toString()));
 
         // Desde A la corrección no existe: no se lee, ni se edita, ni se cierra, ni se corrige.
-        afirmar404(ejecutar(get(rutaDeLaCorreccionB), tokenAdminA), rutaDeLaCorreccionB,
+        afirmar404(ejecutar(get(rutaDeLaCorreccionB), tokenMedicoA), rutaDeLaCorreccionB,
                 "NotaConsulta", UUID.fromString(correccionB));
         afirmar404(ejecutar(put(rutaDeLaCorreccionB)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -2025,10 +2102,10 @@ class AislamientoYMatrizRbacTest {
                 rutaDeLaCorreccionB + "/correcciones", "NotaConsulta", UUID.fromString(correccionB));
 
         // La cadena del original sigue con dos filas y la corrección sin cerrar.
-        ejecutar(get("/api/v1/citas/" + citaB + "/notas"), tokenAdminB)
+        ejecutar(get("/api/v1/citas/" + citaB + "/notas"), tokenMedicoB)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2));
-        ejecutar(get(rutaDeLaCorreccionB), tokenAdminB)
+        ejecutar(get(rutaDeLaCorreccionB), tokenMedicoB)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.cerradaEn").isEmpty())
                 .andExpect(jsonPath("$.contenido").value(CONTENIDO_DE_LA_CORRECCION));
@@ -2053,9 +2130,9 @@ class AislamientoYMatrizRbacTest {
         int rutas = 0;
         String tabla = """
                 POST /api/v1/citas/{cita}/notas ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
-                GET /api/v1/citas/{cita}/notas ADMIN=PERMITIDA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
-                GET /api/v1/pacientes/{paciente}/notas ADMIN=PERMITIDA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
-                GET /api/v1/notas/{nota} ADMIN=PERMITIDA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
+                GET /api/v1/citas/{cita}/notas ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
+                GET /api/v1/pacientes/{paciente}/notas ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
+                GET /api/v1/notas/{nota} ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
                 PUT /api/v1/notas/{nota} ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
                 POST /api/v1/notas/{nota}/cerrar ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
                 POST /api/v1/notas/{nota}/correcciones ADMIN=DENEGADA MEDICO=PERMITIDA RECEPCIONISTA=DENEGADA PACIENTE=DENEGADA
@@ -2086,13 +2163,12 @@ class AislamientoYMatrizRbacTest {
         }
 
         assertThat(rutas).as("la matriz del expediente tiene siete rutas").isEqualTo(7);
-        assertThat(permitidas).as("las dos únicas lecturas que la administración conserva")
-                .containsOnlyKeys(ROL_ADMIN, ROL_MEDICO)
-                .containsEntry(ROL_ADMIN, 3)
+        assertThat(permitidas).as("el médico es el único rol que opera el expediente")
+                .containsOnlyKeys(ROL_MEDICO)
                 .containsEntry(ROL_MEDICO, 7);
-        assertThat(denegadas).as("las celdas denegadas del expediente, incluida la escritura de ADMIN")
+        assertThat(denegadas).as("las celdas denegadas del expediente: todas las de ADMIN, RECEPCIONISTA y PACIENTE")
                 .containsOnlyKeys(ROL_ADMIN, ROL_RECEPCIONISTA, ROL_PACIENTE)
-                .containsEntry(ROL_ADMIN, 4)
+                .containsEntry(ROL_ADMIN, 7)
                 .containsEntry(ROL_RECEPCIONISTA, 7)
                 .containsEntry(ROL_PACIENTE, 7);
         assertThat(rolesEvaluados).as("cada fila evalúa los cuatro roles")
@@ -2183,7 +2259,9 @@ class AislamientoYMatrizRbacTest {
      */
     private String sembrarNotaDeLaCita(String citaId, Usuario autor) {
         var cita = citaRepository.findById(UUID.fromString(citaId)).orElseThrow();
-        return notaConsultaRepository.saveAndFlush(new NotaConsulta(cita, autor, CONTENIDO_DE_LA_NOTA))
+        return notaConsultaRepository.saveAndFlush(new NotaConsulta(cita, autor, CONTENIDO_DE_LA_NOTA,
+                        null, null, null, null, null, null, null, null, DIAGNOSTICO_DE_LA_NOTA,
+                        TRATAMIENTO_DE_LA_NOTA))
                 .getId().toString();
     }
 
@@ -2196,7 +2274,8 @@ class AislamientoYMatrizRbacTest {
      */
     private String sembrarNotaCerradaDeLaCita(String citaId, Usuario autor) {
         var cita = citaRepository.findById(UUID.fromString(citaId)).orElseThrow();
-        var nota = new NotaConsulta(cita, autor, CONTENIDO_DE_LA_NOTA);
+        var nota = new NotaConsulta(cita, autor, CONTENIDO_DE_LA_NOTA, null, null, null, null, null,
+                null, null, null, DIAGNOSTICO_DE_LA_NOTA, TRATAMIENTO_DE_LA_NOTA);
         nota.cerrar(OffsetDateTime.now());
         return notaConsultaRepository.saveAndFlush(nota).getId().toString();
     }
@@ -2413,7 +2492,21 @@ class AislamientoYMatrizRbacTest {
                         "/api/v1/notas/" + UUID.randomUUID() + "/cerrar", null),
                 Arguments.of(rol, "POST corregir nota", "POST",
                         "/api/v1/notas/" + UUID.randomUUID() + "/correcciones",
-                        CUERPO_DE_LA_CORRECCION));
+                        CUERPO_DE_LA_CORRECCION),
+                // Receta estructurada: las cuatro celdas, con el mismo criterio que el expediente.
+                Arguments.of(rol, "POST medicamento de la receta", "POST",
+                        "/api/v1/notas/" + UUID.randomUUID() + "/prescripciones",
+                        CUERPO_DE_LA_PRESCRIPCION),
+                Arguments.of(rol, "GET medicamentos de la nota", "GET",
+                        "/api/v1/notas/" + UUID.randomUUID() + "/prescripciones", null),
+                Arguments.of(rol, "POST suspender medicamento", "POST",
+                        "/api/v1/prescripciones/" + UUID.randomUUID() + "/suspender", null),
+                Arguments.of(rol, "POST reactivar medicamento", "POST",
+                        "/api/v1/prescripciones/" + UUID.randomUUID() + "/reactivar", null),
+                // Retención del expediente: administrativa, exclusiva de ADMIN y no de MEDICO como
+                // el resto del expediente.
+                Arguments.of(rol, "GET candidatos a purga", "GET",
+                        "/api/v1/retencion/candidatos-a-purga", null));
     }
 
     /**
@@ -2441,7 +2534,9 @@ class AislamientoYMatrizRbacTest {
                 "GET consultorios del médico",
                 "GET agenda del médico", "GET cita por id", "PATCH estado de cita",
                 "POST nota de la cita", "GET notas de la cita", "GET expediente del paciente",
-                "GET nota por id", "PUT nota", "POST cerrar nota", "POST corregir nota")
+                "GET nota por id", "PUT nota", "POST cerrar nota", "POST corregir nota",
+                "POST medicamento de la receta", "GET medicamentos de la nota",
+                "POST suspender medicamento", "POST reactivar medicamento")
                 .contains(descripcion);
     }
 
@@ -2819,6 +2914,15 @@ class AislamientoYMatrizRbacTest {
                 .conRol(ROL_MEDICO)
                 .conInquilino(organizacionA.getId().toString())
                 .conMedico(medicoA.getId().toString())
+                .compactar();
+    }
+
+    /** El mismo token de arriba, pero de {@link #medicoB} en {@link #organizacionB}. */
+    private String tokenMedicoDeSuAgendaB() {
+        return ClaveRsaDePrueba.token()
+                .conRol(ROL_MEDICO)
+                .conInquilino(organizacionB.getId().toString())
+                .conMedico(medicoB.getId().toString())
                 .compactar();
     }
 

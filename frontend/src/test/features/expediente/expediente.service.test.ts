@@ -52,13 +52,28 @@ const DESDE = '2021-03-11T00:00:00.000-06:00';
 const HASTA = '2026-03-11T00:00:00.000-06:00';
 const CONTENIDO = 'Control de presión arterial en consulta.';
 
-/** `NotaConsultaResponse` con sus ocho campos: el contrato tal cual llega. */
+const DIAGNOSTICO_TEXTO = 'Hipertensión arterial sistémica, control subóptimo';
+const TRATAMIENTO = 'Se mantiene antihipertensivo actual; control en dos semanas.';
+
+/** `NotaConsultaResponse` con sus veinte campos: el contrato tal cual llega. */
 const NOTA: NotaConsulta = {
   id: NOTA_ID,
   citaId: CITA_ID,
   pacienteId: PACIENTE_ID,
   autorId: 'usr-doc-1',
+  autorNombre: 'Dra. Elena Ruiz',
   contenido: CONTENIDO,
+  tallaCm: null,
+  pesoKg: null,
+  temperaturaC: null,
+  taSistolica: null,
+  taDiastolica: null,
+  frecuenciaCardiaca: null,
+  frecuenciaRespiratoria: null,
+  diagnosticoCie10: null,
+  diagnosticoCie10Descripcion: null,
+  diagnosticoTexto: DIAGNOSTICO_TEXTO,
+  tratamiento: TRATAMIENTO,
   cerradaEn: null,
   correccionDe: null,
   createdAt: '2026-03-10T16:30:00.000Z',
@@ -79,9 +94,13 @@ beforeEach(() => {
 });
 
 describe('expedienteService · contrato del NotaConsultaController', () => {
-  it('crearNota: POST /citas/{citaId}/notas con el contenido', async () => {
-    const alta: NotaConsultaRequest = { contenido: CONTENIDO };
-    expect(Object.keys(alta)).toEqual(['contenido']);
+  it('crearNota: POST /citas/{citaId}/notas con el contenido, el diagnóstico y el tratamiento', async () => {
+    const alta: NotaConsultaRequest = {
+      contenido: CONTENIDO,
+      diagnosticoTexto: DIAGNOSTICO_TEXTO,
+      tratamiento: TRATAMIENTO,
+    };
+    expect(Object.keys(alta)).toEqual(['contenido', 'diagnosticoTexto', 'tratamiento']);
 
     const peticion = expedienteService.crearNota(CITA_ID, alta);
 
@@ -124,9 +143,13 @@ describe('expedienteService · contrato del NotaConsultaController', () => {
     await expect(peticion).resolves.toBe(historial);
   });
 
-  it('actualizar: PUT /notas/{id} con el contenido', async () => {
-    const cambio: NotaConsultaRequest = { contenido: 'Control de presión arterial. Tensión 120/80.' };
-    expect(Object.keys(cambio)).toEqual(['contenido']);
+  it('actualizar: PUT /notas/{id} con el contenido, el diagnóstico y el tratamiento', async () => {
+    const cambio: NotaConsultaRequest = {
+      contenido: 'Control de presión arterial. Tensión 120/80.',
+      diagnosticoTexto: DIAGNOSTICO_TEXTO,
+      tratamiento: TRATAMIENTO,
+    };
+    expect(Object.keys(cambio)).toEqual(['contenido', 'diagnosticoTexto', 'tratamiento']);
     const actualizada: NotaConsulta = { ...NOTA, contenido: cambio.contenido };
     putMock.mockResolvedValue(respuestaCon(actualizada));
 

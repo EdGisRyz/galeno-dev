@@ -1884,6 +1884,42 @@ cancelar y reprogramar, sin llegar al servicio, y 403 con el motivo del rol al p
 destino lanza el tipo del rol sin guardar) y `AislamientoYMatrizRbacTest` (las tres celdas del médico de
 extremo a extremo, las tres denegadas y los conteos de la matriz).]
 
+### Decisión 9bis — Se revierte a propósito: el médico sí se salta `CONFIRMADA` (2026-12-15)
+
+**Contexto.** Al probar el módulo de expediente apareció el caso que la decisión 9 ya había previsto:
+una cita del día nunca fue confirmada por recepción y su hora pasó, así que quedó atascada en
+`SIN_CONFIRMAR` para siempre — el médico tenía al paciente enfrente y no podía registrar la atención
+ni documentar la consulta.
+
+**Decisión.** Se revierte a propósito el criterio de la decisión 9: la fase donde el paciente confirma
+su propia cita no está en curso, y la fricción de depender de que recepción confirme a tiempo es real
+hoy, no hipotética. Se abre `SIN_CONFIRMAR → ATENDIDA` **solo para `MEDICO`**, como una excepción puntual
+en `CitaService.cambiarEstado` (no en `ARISTAS_DEL_CAMBIO_DE_ESTADO`, que sigue siendo un mapa sin rol):
+
+```java
+var aristaValida = ARISTAS_DEL_CAMBIO_DE_ESTADO.getOrDefault(cita.getEstado(), Set.of()).contains(estado)
+        || (ROL_MEDICO.equals(actor.role()) && cita.getEstado() == EstadoCita.SIN_CONFIRMAR
+                && estado == EstadoCita.ATENDIDA);
+```
+
+`RECEPCIONISTA` y `ADMIN` no cambian: siguen sin poder saltarse `CONFIRMADA`, y siguen recibiendo el 409
+de la matriz si lo intentan. La decisión 10 (`ATENDIDA` no se marca antes de que la cita empiece) sigue
+aplicando sin tocarla: `exigirQueLaCitaYaHayaEmpezado` se evalúa igual para esta arista nueva, así que
+una cita de mañana sin confirmar tampoco se puede marcar atendida hoy.
+
+**Por qué se documenta como reversión y no como corrección silenciosa.** El criterio de la decisión 9
+("abrir la arista ahora obligaría a cerrarla después") se abandona explícitamente — se prefirió resolver
+la fricción real de hoy en vez de esperar una fase que no está planificada. Si la autoconfirmación del
+paciente llega más adelante, esta arista se revisa otra vez con ese contexto.
+
+[Probada: `CitaServiceTest` (`cambiarEstado_unMedicoMarcaAtendidaUnaCitaSinConfirmarQueYaEmpezo`: el
+médico marca `ATENDIDA` una cita `SIN_CONFIRMAR` ya empezada; `cambiarEstado_unMedicoNoMarcaAtendidaUnaCitaSinConfirmarQueTodaviaNoEmpieza`:
+la decisión 10 sigue vigente sobre la arista nueva; `cambiarEstado_unAdminTampocoSeSaltaConfirmada` y la
+reescritura de `cambiarEstado_rechazaUnaAristaFueraDeLaMatrizSinGuardar` con `RECEPCIONISTA`: ese rol no
+cambió) y `conductaDeLaAgenda.test.tsx` (el botón "Atendida" aparece para `MEDICO` en una cita
+`SIN_CONFIRMAR` ya pasada, y no aparece si todavía no empieza; `RECEPCIONISTA` sigue sin verlo en
+ninguno de los dos casos).]
+
 ### Decisión 10 — `ATENDIDA` no se marca antes de que la cita empiece (2026-12-11)
 
 **Contexto.** Los tres roles que cambian estado podían marcar `ATENDIDA` una cita de la semana siguiente, y el
@@ -2049,10 +2085,12 @@ diferencia de que aquí no hay prosa que recortar:
 ## expediente
 
 Módulo 08, el segundo de la fase H5. Cubre la nota de consulta de una cita —alta, lectura por id, lectura por
-cita, lectura del expediente de un paciente, edición del borrador, cierre y corrección— y **no** el
-diagnóstico, la receta ni los adjuntos, que la tarjeta del módulo 08 difiere a una etapa siguiente. La
-entrega añade la migración `V13` y siete rutas; estas notas dicen qué se decidió, por qué y qué queda
-abierto o sin verificar.
+cita, lectura del expediente de un paciente, edición del borrador, cierre y corrección—, los signos vitales
+y el diagnóstico/tratamiento estructurado de esa misma nota (`V14`, 2026-12-14), la historia clínica y el
+catálogo CIE-10 que la acompañan, y la receta estructurada por medicamento (`V15`, 2026-12-14). **No** cubre
+los adjuntos, que siguen diferidos a una etapa siguiente, ni la lectura del expediente por el propio
+paciente. La entrega añade las migraciones `V13`–`V16` y las rutas que se listan abajo; estas notas dicen
+qué se decidió, por qué y qué queda abierto o sin verificar.
 
 ### Alcance: siete rutas y la migración V13
 
@@ -2078,11 +2116,13 @@ solo como punto de lectura de su expediente. [Probada: `controller/NotaConsultaC
 `NotaConsultaRepositoryTest.migracion_shouldLeaveTheUniqueTheCheckTheThreeForeignKeysAndTheIndex`, que además
 comprueba que la tabla no tiene columna `activo`.]
 
-**Lo que no entra, y por qué.** Diagnóstico, receta y adjuntos quedan fuera de esta entrega: la tarjeta del
-módulo 08 los difiere a una etapa siguiente, la tabla `diagnostico` de `V1` sigue sin mapear —el paquete
-`model/` no tiene `Diagnostico` y ningún archivo de producción nombra la tabla—, la receta no tiene tabla en
-ninguna migración y `adjunto` existe en `V1` sin mapear. `nota_consulta` no se reutiliza para guardar
-diagnósticos. [Probada: `V1__base_schema.sql` (tablas `diagnostico` y `adjunto`), `model/` y la `V13`.]
+**Lo que no entra, y por qué (actualizado 2026-12-15).** Diagnóstico y receta, que estas notas marcaban como
+fuera de alcance el 11-dic, ya se construyeron: `V14` agrega `diagnostico_cie10`/`diagnostico_texto` y
+`tratamiento` a la propia `nota_consulta`, no a la tabla `diagnostico` de `V1` —que sigue sin mapear y sin
+usarse—, y `V15` crea `prescripcion` para la receta por medicamento. Solo **adjuntos** sigue fuera: la tabla
+`adjunto` de `V1` sigue sin mapear y ningún archivo de producción la nombra. [Probada: `V1__base_schema.sql`
+(tabla `adjunto`, sin mapear), `model/` (sin clase `Adjunto`), `V14__historia_clinica_y_nota_consulta_
+estructurada.sql` y `V15__prescripcion.sql`.]
 
 ### Lo que el esquema no puede expresar, y por eso vive en el servicio
 
@@ -2132,9 +2172,17 @@ y esa es la migración siguiente. [Probada: la `V13` no declara disparadores; `N
    declara límite y fijar uno sería inventar la regla. Sin secciones SOAP; si entran después, entran como
    decisión de modelo con sus columnas, nunca escondidas dentro del texto. [Probada: la `V13`,
    `NotaConsultaRequest` y `CorreccionNotaRequest`.]
-7. **Orden de la inmutabilidad: el servicio ahora, la base después (2026-12-11).** La regla se aplica en el
-   servicio en esta entrega y el disparador entra en la migración siguiente junto con el resto de lo que el
-   esquema no expresa. [Derivada: la `V13` no declara disparadores y la regla solo existe en el servicio.]
+7. **Orden de la inmutabilidad: el servicio ahora, la base después (2026-12-11; cerrada 2026-12-15).** La
+   regla se aplicó primero en el servicio y el pendiente quedó declarado como «la migración siguiente». Ya
+   no es un pendiente: `V16__nota_consulta_inmutabilidad_trigger.sql` agrega un disparador `BEFORE UPDATE`
+   que rechaza cualquier cambio sobre una fila con `cerrada_en` no nula, así que un `UPDATE` directo por SQL
+   ya no se salta la regla. Vive en una carpeta de migración aparte
+   (`db/migration-postgres`, fuera de `db/migration`) porque usa `LANGUAGE plpgsql` y `CREATE TRIGGER ...
+   EXECUTE FUNCTION`, sintaxis que H2 —la base de toda la suite— no interpreta: meterlo en `db/migration`
+   habría roto Flyway en el arranque de cada prueba, no solo en la del disparador. `application-test.
+   properties` excluye esa carpeta; el resto de los perfiles la incluye. [Probada:
+   `NotaConsultaInmutabilidadTriggerTest`, la única prueba del proyecto que corre contra un PostgreSQL real,
+   levantado con Testcontainers.]
 8. **Retención de cinco años desde la última actividad del expediente (2026-12-11).** El plazo (R18) se
    **deriva** del máximo entre `created_at` y `cerrada_en` de las notas del paciente y no lleva columna nueva;
    ningún camino borra —no hay verbo de borrado y las tres claves son `NO ACTION`—; la purga posterior al plazo
@@ -2149,11 +2197,15 @@ y esa es la migración siguiente. [Probada: la `V13` no declara disparadores; `N
     `{citaId}`, `{pacienteId}`, `desde` y `hasta`; el `snake_case` de la pantalla no entra al backend porque
     aceptarlo exigiría un alias por parámetro. Adaptar el cliente es una tarea aparte, y el mismo pendiente rige
     para el módulo de la cita. [Probada: `NotaConsultaController`.]
-11. **Corregir una corrección responde 409, por ahora (2026-12-11, segunda tanda).** Se corrige siempre la nota
-    original y la cadena queda cerrada, con la consecuencia declarada de que un error en una corrección ya
-    firmada **no se puede arreglar** dentro del sistema. Abrir la cadena no exige cambiar el esquema: la
-    unicidad es sobre `cita_id` y las correcciones lo llevan nulo. [Probada:
-    `corregir_rechazaCorregirUnaCorreccionSinGuardar`.]
+11. **La cadena de correcciones ya está abierta (2026-12-11, segunda tanda; reabierta 2026-12-15).** Esta
+    decisión decía que corregir una corrección respondía **409** y que un error ya firmado no se podía
+    arreglar dentro del sistema. Dejó de ser cierto: `corregir` resuelve la **raíz** de la cadena —`var raiz
+    = original.getCorreccionDe() != null ? original.getCorreccionDe() : original`— y guarda ahí la fila
+    nueva, sin importar la profundidad. No hizo falta tocar el esquema: `correccion_de` de toda corrección ya
+    apuntaba a la original, así que las consultas de una sola unión (`buscarPorIdYOrganizacion`,
+    `listarPorCita`, `listarPorPaciente`) siguen funcionando igual para cualquier profundidad. [Probada:
+    `NotaConsultaServiceTest.corregir_sobreUnaCorreccionLaAgregaDirectoALaRaiz` y
+    `corregir_unaTerceraCorreccionTambienApuntaALaRaiz`.]
 12. **La auditoría incluye las lecturas (2026-12-11, segunda tanda).** Se auditan las siete operaciones, no solo
     las que escriben, con el emisor único de la casa (ADR-014); el detalle está en la auditoría de las siete
     operaciones.
@@ -2170,6 +2222,36 @@ y esa es la migración siguiente. [Probada: la `V13` no declara disparadores; `N
     el rechazo de una nota ajena no puede hablar de la agenda: responde `NotaDeOtroMedicoException`, que nombra
     el expediente. [Probada: `crear_shouldReturn403_whenTheCitaIsFromAnotherMedico` y
     `corregir_rechazaLaNotaDeOtroMedicoSinGuardar`.]
+15. **Signos vitales opcionales y diagnóstico/tratamiento estructurado en la propia nota (2026-12-14, `V14`).**
+    `V14` agrega siete columnas de signos vitales (talla, peso, temperatura, las dos tensiones, frecuencia
+    cardiaca y respiratoria), todas nullable, y `diagnostico_cie10`/`diagnostico_texto`/`tratamiento` a
+    `nota_consulta`, no a la tabla `diagnostico` de `V1`. El código CIE-10 es opcional —no toda consulta cierra
+    en un diagnóstico catalogado— pero el texto libre y el tratamiento son obligatorios en el DTO de una
+    original; como `cita_id`, ninguno de los tres viaja en una corrección, y por eso la columna es nullable
+    aunque el DTO los exija. La historia clínica (antecedentes del paciente) y el catálogo CIE-10 son capas de
+    datos propias, separadas de la nota. [Probada:
+    `NotaConsultaRepositoryTest.migracion_shouldLeaveTheStructuredClinicalColumns`.]
+16. **Receta por medicamento, con suspender/reactivar en vez de borrar (2026-12-14, `V15`).** `prescripcion`
+    guarda un medicamento, dosis, frecuencia y duración por fila, vinculada a la nota que la emitió —no a la
+    cita—, exclusiva de `MEDICO` igual que el resto del expediente. No hay `DELETE`: una prescripción que ya no
+    aplica se suspende, no desaparece, siguiendo el mismo principio de no-borrado que rige la retención
+    (decisión 8).
+17. **Inmutabilidad reforzada en la base con un disparador (2026-12-15, `V16`).** Ver la decisión 7, que queda
+    cerrada con esta migración.
+18. **Candidatos a purga por retención: solo lectura, sin verbo de borrado (2026-12-15).** La decisión 8 fijó el
+    plazo de cinco años como una regla declarada, sin nada que la ejecutara. Esta entrega agrega
+    `GET /api/v1/retencion/candidatos-a-purga`, exclusivo de `ADMIN` —es la única ruta del expediente que
+    **no** es de `MEDICO`, porque decidir qué hacer con un expediente vencido es una operación administrativa,
+    no clínica—, que lista los pacientes cuyo expediente completo (el máximo de `created_at`/`cerrada_en` de
+    todas sus notas, no por nota individual) quedó cerrado antes del límite. **No agrega un verbo de
+    borrado**, a propósito: NOM-004-SSA3-2012 fija un *mínimo* de conservación desde el último acto médico, no
+    un máximo ni una obligación de destruir, y una fuente secundaria señala que la destrucción anticipada
+    puede ser sancionada. Automatizar un `DELETE` no cumple ningún mandato de la norma y sí agrega un riesgo
+    sancionable si el cálculo de un solo expediente fuera incorrecto; decidir qué hacer con cada candidato
+    queda en manos de una persona, con su propia política y posiblemente asesoría legal, fuera de este
+    sistema. [Probada: `RetencionServiceTest`, `RetencionControllerTest`,
+    `NotaConsultaRepositoryTest.listarPacientesConExpedienteVencido_*` y la celda nueva de
+    `AislamientoYMatrizRbacTest`.]
 
 ### Auditoría de las siete operaciones
 
@@ -2178,6 +2260,7 @@ y esa es la migración siguiente. [Probada: la `V13` no declara disparadores; `N
 | alta, edición, cierre, corrección y consulta por id | `RegistroUnico(id de la nota)` |
 | listado por cita | `RegistroUnico(id de la cita)`: lo que se expone es la atención |
 | listado por paciente | `ConjuntoDeRegistros(conteo)`: es una consulta masiva |
+| `LISTADO_DE_CANDIDATOS_A_PURGA` (2026-12-15, decisión 18) | `ConjuntoDeRegistros(conteo)`: mismo criterio que el listado por paciente, con `RecursoAuditado.RETENCION` en vez de `PACIENTE` |
 
 - **Emisor compartido.** El servicio inyecta `EmisorDeAuditoria` —el de pacientes y citas— en vez de construir el
   suyo, y la conversión del actor se queda en el servicio porque `integracion/audit` es una frontera de salida

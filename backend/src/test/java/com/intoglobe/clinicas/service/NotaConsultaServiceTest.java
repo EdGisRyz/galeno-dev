@@ -19,6 +19,7 @@ import org.springframework.security.access.AccessDeniedException;
 
 import com.intoglobe.clinicas.dto.request.CorreccionNotaRequest;
 import com.intoglobe.clinicas.dto.request.NotaConsultaRequest;
+import com.intoglobe.clinicas.exception.Cie10InvalidoException;
 import com.intoglobe.clinicas.exception.CitaNoAtendidaException;
 import com.intoglobe.clinicas.exception.ConflictoDeNotaOriginalException;
 import com.intoglobe.clinicas.exception.NotaCerradaException;
@@ -28,6 +29,7 @@ import com.intoglobe.clinicas.exception.RangoDeHistorialInvalidoException;
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
 import com.intoglobe.clinicas.integracion.audit.EmisorDeAuditoria;
 import com.intoglobe.clinicas.model.CanceladaPor;
+import com.intoglobe.clinicas.model.Cie10Codigo;
 import com.intoglobe.clinicas.model.Cita;
 import com.intoglobe.clinicas.model.Consultorio;
 import com.intoglobe.clinicas.model.EstadoCita;
@@ -38,6 +40,7 @@ import com.intoglobe.clinicas.model.Paciente;
 import com.intoglobe.clinicas.model.PlanTipo;
 import com.intoglobe.clinicas.model.RolUsuario;
 import com.intoglobe.clinicas.model.Usuario;
+import com.intoglobe.clinicas.repository.Cie10CodigoRepository;
 import com.intoglobe.clinicas.repository.CitaRepository;
 import com.intoglobe.clinicas.repository.NotaConsultaRepository;
 import com.intoglobe.clinicas.repository.PacienteRepository;
@@ -49,6 +52,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
@@ -80,6 +84,8 @@ class NotaConsultaServiceTest {
     private static final UUID NOTA_ID = UUID.fromString("88888888-8888-4888-8888-888888888888");
     private static final UUID CORRECCION_ID =
             UUID.fromString("99999999-9999-4999-8999-999999999999");
+    private static final UUID SEGUNDA_CORRECCION_ID =
+            UUID.fromString("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
 
     /** Colega de la misma organización: su cita es la que un médico no puede documentar. */
     private static final UUID OTRO_MEDICO_ID = UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
@@ -107,6 +113,9 @@ class NotaConsultaServiceTest {
     private static final String CONTENIDO_NUEVO = "Paciente con dolor lumbar de un mes";
     private static final String CORRECCION = "Se corrige la evolución: el dolor inició hace un mes";
     private static final String MEDICO_ROLE = "MEDICO";
+    private static final String DIAGNOSTICO = "Lumbalgia mecánica";
+    private static final String TRATAMIENTO = "Naproxeno 250 mg vía oral cada 12 horas por 5 días";
+    private static final String CODIGO_CIE10 = "M54.5";
 
     /** Estados que no documentan una atención: el alta solo se acepta sobre una cita atendida. */
     private static final List<EstadoCita> ESTADOS_SIN_ATENCION = List.of(EstadoCita.SIN_CONFIRMAR,
@@ -129,6 +138,9 @@ class NotaConsultaServiceTest {
     @Mock
     private UsuarioRepository usuarioRepository;
 
+    @Mock
+    private Cie10CodigoRepository cie10CodigoRepository;
+
     /** La auditoría se prueba en {@code AuditoriaDeExpedienteTest}; aquí solo se satisface la dependencia. */
     @Mock
     private EmisorDeAuditoria emisorDeAuditoria;
@@ -138,8 +150,8 @@ class NotaConsultaServiceTest {
     @BeforeEach
     void construirElServicio() {
         notaConsultaService = new NotaConsultaService(notaConsultaRepository, citaRepository,
-                pacienteRepository, usuarioRepository, new MedicoDelActor(usuarioRepository),
-                emisorDeAuditoria);
+                pacienteRepository, usuarioRepository, cie10CodigoRepository,
+                new MedicoDelActor(usuarioRepository), emisorDeAuditoria);
     }
 
     // ─────────────────────────────────────────
@@ -283,7 +295,7 @@ class NotaConsultaServiceTest {
         alojarLaCuentaDelToken(escenario.cuentaDelToken());
         alojarElAlta();
 
-        var creada = notaConsultaService.crear(CITA_ID, actor(), new NotaConsultaRequest(CONTENIDO));
+        var creada = notaConsultaService.crear(CITA_ID, actor(), request(CONTENIDO));
 
         assertThat(creada.citaId())
                 .as("la nota se ancla a la cita, que es de donde se derivan paciente y organización")
@@ -304,6 +316,45 @@ class NotaConsultaServiceTest {
     }
 
     @Test
+    @DisplayName("el alta con un código CIE-10 existente lo resuelve y lo guarda en la nota")
+    void crear_conCie10ExistenteLoResuelveYLoGuarda() {
+        var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
+        alojarLaCita(escenario.cita());
+        alojarElVinculoDelMedico();
+        alojarLaCuentaDelToken(escenario.cuentaDelToken());
+        alojarElAlta();
+        var codigo = mock(Cie10Codigo.class);
+        when(cie10CodigoRepository.findById(CODIGO_CIE10)).thenReturn(Optional.of(codigo));
+
+        var creada = notaConsultaService.crear(CITA_ID, actor(), new NotaConsultaRequest(CONTENIDO,
+                null, null, null, null, null, null, null, CODIGO_CIE10, DIAGNOSTICO, TRATAMIENTO));
+        var guardada = capturarElAlta();
+
+        assertThat(creada.diagnosticoTexto()).isEqualTo(DIAGNOSTICO);
+        assertThat(creada.tratamiento()).isEqualTo(TRATAMIENTO);
+        assertThat(guardada.getDiagnosticoCie10())
+                .as("el código resuelto es la fila del catálogo, no el texto del cuerpo")
+                .isSameAs(codigo);
+    }
+
+    @Test
+    @DisplayName("el alta con un código CIE-10 inexistente es un 400, sin guardar")
+    void crear_conCie10InexistenteEsUnRechazoSinGuardar() {
+        var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
+        alojarLaCita(escenario.cita());
+        alojarElVinculoDelMedico();
+        when(cie10CodigoRepository.findById(CODIGO_CIE10)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
+                new NotaConsultaRequest(CONTENIDO, null, null, null, null, null, null, null,
+                        CODIGO_CIE10, DIAGNOSTICO, TRATAMIENTO)))
+                .as("el código no existe en el catálogo: es un dato del cuerpo, no un recurso por id")
+                .isInstanceOf(Cie10InvalidoException.class)
+                .hasMessageContaining(CODIGO_CIE10);
+        afirmarQueNoGuardo();
+    }
+
+    @Test
     @DisplayName("el alta rechaza una cita que no se atendió, sin guardar")
     void crear_rechazaUnaCitaQueNoSeAtendioSinGuardar() {
         for (EstadoCita estado : ESTADOS_SIN_ATENCION) {
@@ -312,7 +363,7 @@ class NotaConsultaServiceTest {
             alojarElVinculoDelMedico();
 
             assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
-                    new NotaConsultaRequest(CONTENIDO)))
+                    request(CONTENIDO)))
                     .as("una nota documenta una atención que ocurrió, y la cita está en %s", estado)
                     .isInstanceOf(CitaNoAtendidaException.class)
                     .hasMessageContaining(estado.name())
@@ -329,7 +380,7 @@ class NotaConsultaServiceTest {
         alojarElVinculoDelMedico();
 
         assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
-                new NotaConsultaRequest(CONTENIDO)))
+                request(CONTENIDO)))
                 .as("el expediente pertenece al paciente, pero lo escribe el médico de esa cita")
                 .isInstanceOf(NotaDeOtroMedicoException.class)
                 .hasMessageNotContaining("agenda");
@@ -343,7 +394,7 @@ class NotaConsultaServiceTest {
                 .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
-                new NotaConsultaRequest(CONTENIDO)))
+                request(CONTENIDO)))
                 .as("un 403 confirmaría que esa cita existe en otra clínica")
                 .isInstanceOf(ResourceNotFoundException.class);
         afirmarQueNoGuardo();
@@ -363,7 +414,7 @@ class NotaConsultaServiceTest {
                         + "values (X'44', 1)\"]"));
 
         assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
-                new NotaConsultaRequest(CONTENIDO)))
+                request(CONTENIDO)))
                 .as("una sola original por cita: la restricción es la última palabra y el servicio le "
                         + "pone nombre al conflicto en lugar de dejarlo como error de integridad")
                 .isInstanceOf(ConflictoDeNotaOriginalException.class)
@@ -383,7 +434,7 @@ class NotaConsultaServiceTest {
                         + "[Check constraint violation: nota_consulta_cita_o_correccion_check]"));
 
         assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
-                new NotaConsultaRequest(CONTENIDO)))
+                request(CONTENIDO)))
                 .as("traducir en bloque convertiría en conflicto de negocio cualquier fallo de integridad")
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("nota_consulta_cita_o_correccion_check");
@@ -403,7 +454,7 @@ class NotaConsultaServiceTest {
         alojarLaEdicion();
 
         var actualizada = notaConsultaService.actualizar(NOTA_ID, actor(),
-                new NotaConsultaRequest(CONTENIDO_NUEVO));
+                request(CONTENIDO_NUEVO));
 
         assertThat(actualizada.contenido()).isEqualTo(CONTENIDO_NUEVO);
         assertThat(actualizada.citaId()).isEqualTo(CITA_ID);
@@ -423,7 +474,7 @@ class NotaConsultaServiceTest {
         alojarElVinculoDelMedico();
 
         assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(),
-                new NotaConsultaRequest(CONTENIDO_NUEVO)))
+                request(CONTENIDO_NUEVO)))
                 .as("lo cerrado no se reescribe y el mensaje dice cómo se enmienda")
                 .isInstanceOf(NotaCerradaException.class)
                 .hasMessageContaining("corrección");
@@ -445,7 +496,7 @@ class NotaConsultaServiceTest {
         alojarLaEdicion();
 
         var actualizada = notaConsultaService.actualizar(CORRECCION_ID, actor(),
-                new NotaConsultaRequest(CONTENIDO_NUEVO));
+                request(CONTENIDO_NUEVO));
         var guardada = capturarLaEdicion();
 
         assertThat(actualizada.contenido()).isEqualTo(CONTENIDO_NUEVO);
@@ -470,7 +521,7 @@ class NotaConsultaServiceTest {
         alojarElVinculoDelMedico();
 
         assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(),
-                new NotaConsultaRequest(CONTENIDO_NUEVO)))
+                request(CONTENIDO_NUEVO)))
                 .as("la propiedad se comprueba contra la cita de la nota")
                 .isInstanceOf(NotaDeOtroMedicoException.class)
                 .hasMessageNotContaining("agenda");
@@ -609,21 +660,54 @@ class NotaConsultaServiceTest {
     }
 
     @Test
-    @DisplayName("una corrección no corrige a otra corrección: siempre se corrige la original")
-    void corregir_rechazaCorregirUnaCorreccionSinGuardar() {
+    @DisplayName("corregir una corrección cerrada agrega la fila nueva directo a la raíz, no a la intermedia")
+    void corregir_sobreUnaCorreccionLaAgregaDirectoALaRaiz() {
         var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
         var original = notaCerrada(NOTA_ID, escenario, CONTENIDO);
         var correccionCerrada = correccionCerrada(CORRECCION_ID, escenario, CORRECCION, original);
         alojarLaNota(CORRECCION_ID, correccionCerrada);
         alojarElVinculoDelMedico();
+        alojarLaCuentaDelToken(escenario.cuentaDelToken());
+        alojarElAlta();
 
-        assertThatThrownBy(() -> notaConsultaService.corregir(CORRECCION_ID, actor(),
-                new CorreccionNotaRequest(CORRECCION)))
-                .as("corregir la corrección dejaría el expediente con dos cadenas paralelas")
-                .isInstanceOf(NotaNoCerradaException.class)
-                .hasMessageContaining("original");
-        assertThat(correccionCerrada.getContenido()).isEqualTo(CORRECCION);
-        afirmarQueNoGuardo();
+        var nueva = notaConsultaService.corregir(CORRECCION_ID, actor(),
+                new CorreccionNotaRequest(CONTENIDO_NUEVO));
+        var guardada = capturarElAlta();
+
+        assertThat(guardada.getCorreccionDe())
+                .as("la cadena no se anida: la segunda corrección apunta a la raíz, no a la primera")
+                .isSameAs(original);
+        assertThat(guardada.getContenido()).isEqualTo(CONTENIDO_NUEVO);
+        assertThat(correccionCerrada.getContenido())
+                .as("ninguna corrección previa se reescribe")
+                .isEqualTo(CORRECCION);
+        assertThat(nueva.correccionDe())
+                .as("el vínculo que viaja al cliente también es la raíz")
+                .isEqualTo(NOTA_ID);
+        assertThat(nueva.citaId())
+                .as("la cita se sigue leyendo en una sola unión, aunque la cadena tenga dos correcciones")
+                .isEqualTo(CITA_ID);
+    }
+
+    @Test
+    @DisplayName("una tercera corrección en la cadena también apunta directo a la raíz")
+    void corregir_unaTerceraCorreccionTambienApuntaALaRaiz() {
+        var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
+        var original = notaCerrada(NOTA_ID, escenario, CONTENIDO);
+        var primeraCorreccion = correccionCerrada(CORRECCION_ID, escenario, CORRECCION, original);
+        var segundaCorreccion = correccionCerrada(SEGUNDA_CORRECCION_ID, escenario, CONTENIDO_NUEVO, original);
+        alojarLaNota(SEGUNDA_CORRECCION_ID, segundaCorreccion);
+        alojarElVinculoDelMedico();
+        alojarLaCuentaDelToken(escenario.cuentaDelToken());
+        alojarElAlta();
+
+        notaConsultaService.corregir(SEGUNDA_CORRECCION_ID, actor(), new CorreccionNotaRequest(CORRECCION));
+        var guardada = capturarElAlta();
+
+        assertThat(guardada.getCorreccionDe())
+                .as("la tercera fila de la cadena sigue apuntando a la misma raíz que las dos anteriores")
+                .isSameAs(original);
+        assertThat(primeraCorreccion.getCorreccionDe()).isSameAs(original);
     }
 
     @Test
@@ -663,11 +747,11 @@ class NotaConsultaServiceTest {
     void losRolesQueNoAtiendenNoEscribenElExpediente() {
         for (String rol : ROLES_SIN_ESCRITURA) {
             assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(rol),
-                    new NotaConsultaRequest(CONTENIDO)))
+                    request(CONTENIDO)))
                     .as("el expediente es dato clínico y %s no lo crea", rol)
                     .isInstanceOf(AccessDeniedException.class);
             assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(rol),
-                    new NotaConsultaRequest(CONTENIDO)))
+                    request(CONTENIDO)))
                     .as("%s no edita la nota de una consulta", rol)
                     .isInstanceOf(AccessDeniedException.class);
             assertThatThrownBy(() -> notaConsultaService.cerrar(NOTA_ID, actor(rol)))
@@ -693,7 +777,7 @@ class NotaConsultaServiceTest {
                 .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> notaConsultaService.crear(CITA_ID, actor(),
-                new NotaConsultaRequest(CONTENIDO)))
+                request(CONTENIDO)))
                 .as("el sub no es el id de ninguna fila de usuario: un 404 nombraría un recurso que "
                         + "nadie pidió, y el 403 de la plataforma sí dice lo que pasa")
                 .isInstanceOf(AccessDeniedException.class)
@@ -722,7 +806,7 @@ class NotaConsultaServiceTest {
                 .thenReturn(Optional.of(borrador));
 
         assertThatThrownBy(() -> notaConsultaService.actualizar(NOTA_ID, actor(),
-                new NotaConsultaRequest(CONTENIDO_NUEVO)))
+                request(CONTENIDO_NUEVO)))
                 .isInstanceOf(NotaCerradaException.class);
         assertThatThrownBy(() -> notaConsultaService.corregir(CORRECCION_ID, actor(),
                 new CorreccionNotaRequest(CONTENIDO_NUEVO)))
@@ -786,7 +870,8 @@ class NotaConsultaServiceTest {
 
     /** La original la firma otra cuenta médica: la corrección no exige ser el autor. */
     private static NotaConsulta nota(UUID id, Escenario escenario, String contenido) {
-        var nota = spy(new NotaConsulta(escenario.cita(), escenario.otroAutor(), contenido));
+        var nota = spy(new NotaConsulta(escenario.cita(), escenario.otroAutor(), contenido,
+                null, null, null, null, null, null, null, null, DIAGNOSTICO, TRATAMIENTO));
         lenient().doReturn(id).when(nota).getId();
         return nota;
     }
@@ -810,6 +895,12 @@ class NotaConsultaServiceTest {
         var correccion = correccion(id, escenario, contenido, original);
         correccion.cerrar(CIERRE.plusHours(1));
         return correccion;
+    }
+
+    /** Contenido libre con los campos clínicos obligatorios ya completos y sin signos vitales ni CIE-10. */
+    private static NotaConsultaRequest request(String contenido) {
+        return new NotaConsultaRequest(contenido, null, null, null, null, null, null, null,
+                null, DIAGNOSTICO, TRATAMIENTO);
     }
 
     private static AuthenticatedUser actor() {

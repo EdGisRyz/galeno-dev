@@ -86,7 +86,7 @@ export function MainLayout() {
     icon: LucideIcon;
     description: string;
     adminOnly?: boolean;
-    vetadoRecepcionista?: boolean;
+    medicoOnly?: boolean;
     proximamente?: boolean;
   }> = [
     {
@@ -118,10 +118,9 @@ export function MainLayout() {
       label: 'Expediente Clínico',
       icon: FileText,
       description: 'Historia clínica y notas SOAP',
-      proximamente: true,
-      // El backend (`SecurityConfig`) niega a RECEPCIONISTA la lectura de notas de consulta: no
-      // puede ofrecérsele esta pestaña aunque las demás secciones clínicas sí sean suyas.
-      vetadoRecepcionista: true,
+      // El backend (`SecurityConfig`) niega a ADMIN y RECEPCIONISTA la lectura de notas de
+      // consulta (confidencialidad clínica, NOM-004): solo el médico abre esta pestaña.
+      medicoOnly: true,
     },
     {
       to: '/cobros',
@@ -149,11 +148,11 @@ export function MainLayout() {
   // `adminOnly` solo era una etiqueta hasta ahora: no filtraba nada y un MEDICO veía
   // Administración en el menú aunque la ruta lo rechace. Se filtra aquí para que el menú
   // coincida con lo que el rol realmente puede abrir: `RECEPCIONISTA` ve lo mismo que un `MEDICO`
-  // —los módulos clínicos— y ninguna de las dos secciones de administración.
+  // —los módulos clínicos, menos Expediente— y ninguna de las dos secciones de administración.
   const visibleNavItems = navItems.filter(
     (item) =>
       (!item.adminOnly || user?.role === 'ADMIN') &&
-      (!item.vetadoRecepcionista || user?.role !== 'RECEPCIONISTA'),
+      (!item.medicoOnly || user?.role === 'MEDICO'),
   );
 
   return (

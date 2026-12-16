@@ -1,4 +1,5 @@
 import { waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AxiosError } from 'axios';
 import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
@@ -108,7 +109,7 @@ describe('AgendaPage · el token nunca llega a la consola', () => {
   it('registra un resumen sin el Bearer cuando una petición falla con 401', async () => {
     const espia = vi.mocked(console.error);
 
-    renderConQueryClient(<AgendaPage />);
+    renderConQueryClient(<MemoryRouter><AgendaPage /></MemoryRouter>);
 
     await waitFor(() => expect(espia).toHaveBeenCalled());
 
@@ -168,7 +169,7 @@ describe('AgendaPage · rutas del contrato del backend', () => {
       inicializando: false,
     });
 
-    renderConQueryClient(<AgendaPage />);
+    renderConQueryClient(<MemoryRouter><AgendaPage /></MemoryRouter>);
 
     // La agenda cuelga del médico y su rango es obligatorio en el contrato.
     await waitFor(() =>
@@ -203,7 +204,7 @@ describe('AgendaPage · rutas del contrato del backend', () => {
       inicializando: false,
     });
 
-    renderConQueryClient(<AgendaPage />);
+    renderConQueryClient(<MemoryRouter><AgendaPage /></MemoryRouter>);
 
     // Sin organización no hay colección que pedir: no se inventa un tenant ni se cae a una ruta
     // plana que el backend no expone.

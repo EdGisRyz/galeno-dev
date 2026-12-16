@@ -1,25 +1,22 @@
 import { useState } from 'react';
 import { Alert, Button, Input, Modal } from '@/components/ui';
-import type { PrescripcionDemoPayload } from './expedienteDemo.service';
+import type { PrescripcionRequest } from './prescripcion.types';
 
 const TEXTAREA_CLASS =
   'block w-full rounded-lg border border-[#CBD5E1] bg-white p-3 text-sm text-[#0B1C30] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#088395] focus:ring-3 focus:ring-[#06B6D4]/15';
 
 export interface PrescripcionFormModalProps {
-  pacienteId: string;
   pacienteNombre: string;
-  medicoId: string | null;
   enviando: boolean;
   error: string | null;
   onCancelar: () => void;
-  onGuardar: (payload: PrescripcionDemoPayload) => void;
+  onGuardar: (payload: PrescripcionRequest) => void;
 }
 
-/** Alta de prescripción — **demostración**: sin backend, servida por el mock de desarrollo. */
+/** Alta de un medicamento de la receta: el backend deriva la nota y el médico de la ruta y del
+ *  token, así que el formulario no pide ni paciente ni médico. */
 export function PrescripcionFormModal({
-  pacienteId,
   pacienteNombre,
-  medicoId,
   enviando,
   error,
   onCancelar,
@@ -40,8 +37,8 @@ export function PrescripcionFormModal({
     <Modal
       isOpen
       onClose={onCancelar}
-      title="Nueva prescripción"
-      description={`Paciente: ${pacienteNombre}. Vista de demostración: sin backend.`}
+      title="Agregar medicamento"
+      description={`Paciente: ${pacienteNombre}`}
       maxWidth="md"
     >
       <form
@@ -50,12 +47,10 @@ export function PrescripcionFormModal({
           e.preventDefault();
           if (!puedeGuardar) return;
           onGuardar({
-            paciente_id: pacienteId,
-            medico_id: medicoId,
             medicamento,
-            nombre_comercial: nombreComercial || null,
+            nombreComercial: nombreComercial || null,
             dosis,
-            via_administracion: viaAdministracion || null,
+            viaAdministracion: viaAdministracion || null,
             frecuencia,
             duracion,
             instrucciones: instrucciones || null,
@@ -119,7 +114,7 @@ export function PrescripcionFormModal({
         </div>
 
         {error && (
-          <Alert variant="error" title="No se pudo registrar la prescripción">
+          <Alert variant="error" title="No se pudo agregar el medicamento">
             {error}
           </Alert>
         )}
@@ -129,7 +124,7 @@ export function PrescripcionFormModal({
             Cancelar
           </Button>
           <Button type="submit" variant="primary" isLoading={enviando} disabled={!puedeGuardar}>
-            Registrar prescripción
+            Agregar medicamento
           </Button>
         </div>
       </form>

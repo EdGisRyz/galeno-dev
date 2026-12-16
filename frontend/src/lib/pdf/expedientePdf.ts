@@ -8,23 +8,21 @@
 // no de contenido de un documento, y no está resuelta por generar un PDF.
 
 import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import type { Paciente } from '@/features/pacientes/pacientes.types';
 import type { Medico } from '@/features/medicos/medicos.types';
 import type { Organizacion } from '@/features/organizaciones/organizaciones.types';
-import type { Diagnostico, NotaConsulta } from '@/features/expediente/expediente.types';
-import { AUTOR_NO_IDENTIFICADO } from '@/features/expediente/autoria';
-import type { Prescription } from '@/types/futuro.types';
+import type { NotaConsulta } from '@/features/expediente/expediente.types';
+import type { HistoriaClinica } from '@/features/expediente/historiaClinica.types';
+import type { Prescripcion } from '@/features/expediente/prescripcion.types';
+import type { SignosVitales } from '@/features/expediente/signosVitales';
 
 const MARGEN = 14;
 const ANCHO_UTIL = 210 - MARGEN * 2; // A4 en mm
 
-// jspdf-autotable tipa su parámetro `doc` como `any` (no expone `jsPDFDocument` real), así que
-// `lastAutoTable` tampoco aparece en los tipos de `jsPDF`. Esta interfaz acota ese único campo en
-// vez de recurrir a `any` en el resto del archivo.
-interface JsPdfConUltimaTabla extends jsPDF {
-  lastAutoTable?: { finalY: number };
-}
+const COLOR_PRIMARIO: [number, number, number] = [10, 77, 104]; // #0A4D68
+const COLOR_ACENTO: [number, number, number] = [6, 182, 212]; // #06B6D4
+const COLOR_ACENTO_CLARO: [number, number, number] = [136, 189, 220]; // #88BDDC
+const COLOR_BORDE: [number, number, number] = [203, 213, 225]; // #CBD5E1
 
 function nombreYEspecialidad(medico: Medico | undefined): string {
   if (!medico) return 'Médico no identificado';
@@ -49,15 +47,119 @@ function calcularEdad(fechaNacimiento?: string | null): string {
   return `${edad} años`;
 }
 
-function encabezadoEstablecimiento(doc: jsPDF, organizacion: Organizacion, titulo: string) {
+function sexoLegible(sexo: Paciente['sexo']): string {
+  if (sexo === 'M') return 'Masculino';
+  if (sexo === 'F') return 'Femenino';
+  if (sexo === 'O') return 'Otro';
+  return '—';
+}
+
+/** Arma el renglón de signos vitales de la receta con los campos que la nota sí tiene; `null` si
+ *  ninguno se registró, para que la receta no imprima una línea vacía. La T/A exige sus dos números
+ *  juntos (una sola lectura suelta no dice nada), el resto de los campos son independientes. */
+function lineaDeSignosVitales(vitales: SignosVitales): string | null {
+  const partes: string[] = [];
+  if (vitales.taSistolica.trim() && vitales.taDiastolica.trim()) {
+    partes.push(`T/A: ${vitales.taSistolica}/${vitales.taDiastolica} mmHg`);
+  }
+  if (vitales.temperaturaC.trim()) partes.push(`Temp: ${vitales.temperaturaC}°C`);
+  if (vitales.frecuenciaCardiaca.trim()) partes.push(`FC: ${vitales.frecuenciaCardiaca} lpm`);
+  if (vitales.frecuenciaRespiratoria.trim()) partes.push(`FR: ${vitales.frecuenciaRespiratoria} rpm`);
+  if (vitales.pesoKg.trim()) partes.push(`Peso: ${vitales.pesoKg} kg`);
+  if (vitales.tallaCm.trim()) partes.push(`Talla: ${vitales.tallaCm} cm`);
+  return partes.length > 0 ? partes.join('   ') : null;
+}
+
+/** Encabezado institucional con el mismo lenguaje visual que la receta (franja de color), para que
+ *  los documentos del expediente se reconozcan como de la misma clínica. */
+function bandaInstitucional(doc: jsPDF, organizacion: Organizacion, titulo: string) {
+  const anchoPagina = doc.internal.pageSize.getWidth();
+
+  doc.setFillColor(...COLOR_PRIMARIO);
+  doc.rect(0, 0, anchoPagina, 24, 'F');
+  doc.setFillColor(...COLOR_ACENTO);
+  doc.rect(0, 24, anchoPagina, 2.5, 'F');
+
+  doc.setTextColor(255, 255, 255);
   doc.setFontSize(14);
   doc.setFont('helvetica', 'bold');
-  doc.text(organizacion.nombre, MARGEN, 18);
+  doc.text(organizacion.nombre, MARGEN, 11);
+
+  doc.setTextColor(...COLOR_ACENTO_CLARO);
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
-  doc.text(titulo, MARGEN, 25);
-  doc.setDrawColor(10, 77, 104);
-  doc.line(MARGEN, 29, MARGEN + ANCHO_UTIL, 29);
+  doc.text(titulo, MARGEN, 18);
+
+  doc.setTextColor(0, 0, 0);
+}
+
+/**
+ * Caja con borde y un título, para los campos de identificación y antecedentes: el mismo lenguaje
+ * de "ficha" que NOM-004 espera, en vez de texto corrido.
+ *
+ * `campos` son pares etiqueta/valor que se acomodan en dos columnas; `parrafos` son pares
+ * etiqueta/texto libre que ocupan el ancho completo, para antecedentes que no caben en una celda
+ * corta. La altura de la caja se calcula antes de dibujarla porque jsPDF no reserva espacio solo:
+ * sin el cálculo, el borde quedaría del tamaño equivocado o el contenido se saldría de él.
+ */
+function cajaDeFicha(
+  doc: jsPDF,
+  titulo: string,
+  campos: Array<[string, string]>,
+  parrafos: Array<[string, string]>,
+  y: number,
+): number {
+  const colAncho = ANCHO_UTIL / 2;
+  const altoFilaCampos = 10;
+  const filasCampos = Math.ceil(campos.length / 2);
+
+  const lineasPorParrafo = parrafos.map(
+    ([, texto]) => doc.splitTextToSize(texto || '—', ANCHO_UTIL - 6).length,
+  );
+  const altoParrafos = parrafos.reduce(
+    (total, _p, i) => total + 9 + lineasPorParrafo[i] * 4.2,
+    0,
+  );
+
+  const altoCaja = 9 + filasCampos * altoFilaCampos + altoParrafos + 3;
+  const yFinal = asegurarEspacio(doc, y, altoCaja);
+
+  doc.setDrawColor(...COLOR_BORDE);
+  doc.setLineWidth(0.3);
+  doc.rect(MARGEN, yFinal, ANCHO_UTIL, altoCaja);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(...COLOR_PRIMARIO);
+  doc.text(titulo.toUpperCase(), MARGEN + 3, yFinal + 6);
+  doc.setTextColor(0, 0, 0);
+
+  campos.forEach(([label, valor], i) => {
+    const col = i % 2;
+    const fila = Math.floor(i / 2);
+    const x = MARGEN + 3 + col * colAncho;
+    const yCampo = yFinal + 13 + fila * altoFilaCampos;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.text(label.toUpperCase(), x, yCampo);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.text(valor || '—', x, yCampo + 4.2);
+  });
+
+  let yTexto = yFinal + 9 + filasCampos * altoFilaCampos + 4;
+  parrafos.forEach(([label, texto], i) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.text(label.toUpperCase(), MARGEN + 3, yTexto);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    const lineas = doc.splitTextToSize(texto || '—', ANCHO_UTIL - 6);
+    doc.text(lineas, MARGEN + 3, yTexto + 4.5);
+    yTexto += 9 + lineasPorParrafo[i] * 4.2;
+  });
+
+  return yFinal + altoCaja + 6;
 }
 
 /** Asegura espacio vertical en la página actual; si no alcanza, agrega una nueva y reinicia `y`. */
@@ -84,29 +186,29 @@ export interface DatosReceta {
   organizacion: Organizacion;
   medico: Medico | undefined;
   paciente: Paciente;
-  prescripcion: Prescription;
-  /** Diagnósticos del paciente: se listan los activos en el campo "Diagnóstico" de la receta. */
-  diagnosticos: Diagnostico[];
+  /** Todos los medicamentos a imprimir, ya filtrados por el llamador (solo los activos): la receta
+   *  es una sola hoja con todo el tratamiento vigente de la nota, no una por medicamento. */
+  prescripciones: Prescripcion[];
+  signosVitales: SignosVitales;
+  /** Diagnóstico de la nota que originó la receta; `null` si la consulta no cerró en uno. */
+  diagnosticoTexto: string | null;
 }
 
-const COLOR_PRIMARIO: [number, number, number] = [10, 77, 104]; // #0A4D68
-const COLOR_ACENTO: [number, number, number] = [6, 182, 212]; // #06B6D4
-const COLOR_ACENTO_CLARO: [number, number, number] = [136, 189, 220]; // #88BDDC
-
 /**
- * Genera y descarga la receta de una prescripción individual con formato de documento clínico
- * (encabezado del establecimiento, datos del paciente, cuerpo de la prescripción y firma del
- * médico — NOM-004: contenido mínimo). Horizontal para aprovechar el ancho en vez de dejar la
- * mitad inferior de una hoja vertical en blanco. No incluye franja de contacto
- * (teléfono/domicilio/redes): la organización real no tiene esos campos en el backend y no se
- * inventan (plan sección 2, guardarraíl 4).
+ * Genera y descarga la receta de todos los medicamentos activos de una nota en una sola hoja, con
+ * formato de documento clínico (encabezado del establecimiento, datos del paciente, signos
+ * vitales, cuerpo numerado de la prescripción y firma del médico — NOM-004: contenido mínimo).
+ * Horizontal para aprovechar el ancho en vez de dejar la mitad inferior de una hoja vertical en
+ * blanco. No incluye franja de contacto (teléfono/domicilio/redes): la organización real no tiene
+ * esos campos en el backend y no se inventan (plan sección 2, guardarraíl 4).
  */
 export function descargarRecetaPdf({
   organizacion,
   medico,
   paciente,
-  prescripcion,
-  diagnosticos,
+  prescripciones,
+  signosVitales,
+  diagnosticoTexto,
 }: DatosReceta) {
   const doc = new jsPDF({ orientation: 'landscape' });
   const anchoPagina = doc.internal.pageSize.getWidth();
@@ -136,8 +238,7 @@ export function descargarRecetaPdf({
   doc.setTextColor(0, 0, 0);
 
   // Datos del paciente: nunca se deja un campo en blanco esperando que alguien lo complete a
-  // mano, se imprime lo que ya se conoce. El diagnóstico lista los diagnósticos ACTIVOS del
-  // paciente (Prescription no tiene un vínculo directo a un diagnóstico puntual).
+  // mano, se imprime lo que ya se conoce. El diagnóstico es el de la nota que originó la receta.
   let y = 44;
   const anchoCol = anchoUtil / 3;
 
@@ -154,8 +255,7 @@ export function descargarRecetaPdf({
   campo('Fecha:', new Date().toLocaleDateString('es-MX'), MARGEN + anchoCol * 2, y);
   y += 8;
 
-  const textoDiagnostico =
-    diagnosticos.filter((d) => d.estado === 'ACTIVO').map((d) => d.descripcion).join(', ') || '—';
+  const textoDiagnostico = diagnosticoTexto || '—';
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.text('Diagnóstico:', MARGEN, y);
@@ -167,51 +267,81 @@ export function descargarRecetaPdf({
   );
   y += 10;
 
+  const lineaVitales = lineaDeSignosVitales(signosVitales);
+  if (lineaVitales) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text('Signos vitales:', MARGEN, y);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.text(lineaVitales, MARGEN + doc.getTextWidth('Signos vitales:') + 3, y);
+    y += 10;
+  }
+
   doc.setDrawColor(203, 213, 225);
   doc.line(MARGEN, y, MARGEN + anchoUtil, y);
   y += 14;
 
-  // Cuerpo de la receta: el espacio que en un talonario queda en blanco para escribir a mano.
-  // "Rx" en texto plano: las fuentes estándar de jsPDF (WinAnsi) no incluyen el glifo ℞ y lo
-  // sustituyen por un carácter de reemplazo.
+  // Cuerpo de la receta: un bloque numerado por medicamento, el espacio que en un talonario queda
+  // en blanco para escribir a mano. "Rx" en texto plano: las fuentes estándar de jsPDF (WinAnsi) no
+  // incluyen el glifo ℞ y lo sustituyen por un carácter de reemplazo.
   const SANGRIA = 14;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(14);
   doc.text('Rx', MARGEN, y);
-  doc.text(prescripcion.medicamento, MARGEN + SANGRIA, y);
-  if (prescripcion.nombre_comercial) {
-    const anchoMedicamento = doc.getTextWidth(prescripcion.medicamento);
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(11);
-    doc.text(`(${prescripcion.nombre_comercial})`, MARGEN + SANGRIA + anchoMedicamento + 3, y);
-  }
   y += 10;
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
-  doc.text(`Dosis: ${prescripcion.dosis}`, MARGEN + SANGRIA, y);
-  y += 6;
-  if (prescripcion.via_administracion) {
-    doc.text(`Vía de administración: ${prescripcion.via_administracion}`, MARGEN + SANGRIA, y);
-    y += 6;
-  }
-  doc.text(`Frecuencia: ${prescripcion.frecuencia}`, MARGEN + SANGRIA, y);
-  y += 6;
-  doc.text(`Duración del tratamiento: ${prescripcion.duracion}`, MARGEN + SANGRIA, y);
-  y += 6;
+  prescripciones.forEach((prescripcion, indice) => {
+    // Dosis, vía, frecuencia y duración como una sola indicación en prosa —"Tomar 300 mg vía oral,
+    // cada 6 horas, durante 6 días."—, igual que se escribe en un talonario real, en vez de cuatro
+    // renglones etiquetados que solo alargan la hoja sin agregar claridad.
+    const viaTexto = prescripcion.viaAdministracion
+      ? ` vía ${prescripcion.viaAdministracion.toLowerCase()}`
+      : '';
+    let parrafo =
+      `Tomar ${prescripcion.dosis}${viaTexto}, ${prescripcion.frecuencia.toLowerCase()}, ` +
+      `durante ${prescripcion.duracion}.`;
+    if (prescripcion.instrucciones) {
+      parrafo += ` ${prescripcion.instrucciones}`;
+    }
+    const lineasParrafo = doc.splitTextToSize(parrafo, anchoUtil - SANGRIA);
+    const altoBloque = 8 + lineasParrafo.length * 5 + 8;
+    y = asegurarEspacio(doc, y, altoBloque);
 
-  if (prescripcion.instrucciones) {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.text('Instrucciones', MARGEN + SANGRIA, y + 4);
+    doc.setFontSize(13);
+    const numero = `${indice + 1}.`;
+    doc.text(numero, MARGEN, y);
+    doc.text(prescripcion.medicamento, MARGEN + SANGRIA, y);
+    if (prescripcion.nombreComercial) {
+      const anchoMedicamento = doc.getTextWidth(prescripcion.medicamento);
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(10);
+      doc.text(`(${prescripcion.nombreComercial})`, MARGEN + SANGRIA + anchoMedicamento + 3, y);
+    }
+    y += 8;
+
     doc.setFont('helvetica', 'normal');
-    const lineas = doc.splitTextToSize(prescripcion.instrucciones, anchoUtil - SANGRIA);
-    doc.text(lineas, MARGEN + SANGRIA, y + 9);
-  }
+    doc.setFontSize(10);
+    doc.text(lineasParrafo, MARGEN + SANGRIA, y);
+    y += lineasParrafo.length * 5 + 8;
+  });
 
   // Firma e identificación del médico (NOM-004): nunca al pie como texto suelto, siempre sobre
-  // una línea de firma explícita.
-  const yFirma = doc.internal.pageSize.getHeight() - 30;
+  // una línea de firma explícita. Con una receta corta conserva la posición clásica cerca del pie
+  // de hoja (el espacio en blanco de un talonario); con una larga va justo después del último
+  // medicamento, y solo abre una página nueva —arrancando cerca de su margen superior, no al fondo—
+  // cuando de verdad no alcanza, para no dejar una hoja casi vacía solo por la firma.
+  const altoPagina = doc.internal.pageSize.getHeight();
+  const posicionClasica = altoPagina - 30;
+  y += 14;
+  let yFirma: number;
+  if (y + 20 > altoPagina - MARGEN) {
+    doc.addPage();
+    yFirma = MARGEN + 16;
+  } else {
+    yFirma = Math.max(y, posicionClasica);
+  }
   doc.setDrawColor(11, 28, 48);
   doc.line(MARGEN, yFirma, MARGEN + 80, yFirma);
   doc.setFontSize(9);
@@ -222,60 +352,104 @@ export function descargarRecetaPdf({
 
   // Franja inferior de cierre, puramente decorativa (sin datos de contacto inventados).
   doc.setFillColor(...COLOR_ACENTO_CLARO);
-  const altoPagina = doc.internal.pageSize.getHeight();
   doc.rect(0, altoPagina - 8, anchoPagina, 8, 'F');
 
-  doc.save(`receta-${paciente.nombre.replace(/\s+/g, '-')}-${prescripcion.id}.pdf`);
+  const fecha = new Date().toISOString().slice(0, 10);
+  doc.save(`receta-${paciente.nombre.replace(/\s+/g, '-')}-${fecha}.pdf`);
 }
 
 export interface DatosExpediente {
   organizacion: Organizacion;
   paciente: Paciente;
-  medicosPorId: Map<string, Medico>;
-  /** Notas del contrato real (`NotaConsulta`): texto libre, cierre y corrección como fila aparte. */
+  /** Notas del contrato real (`NotaConsulta`): signos vitales, diagnóstico y tratamiento ya viajan
+   *  en cada una; no hace falta resolverlos aparte. El nombre de quien firma también viaja ya
+   *  resuelto (`autorNombre`): el cliente no tiene directorio propio para resolverlo. */
   notas: NotaConsulta[];
-  /** Nombre visible de quien firmó cada nota, indexado por `autorId` (la cuenta, no el médico). */
-  autoresPorId: Map<string, string>;
-  /** Diagnósticos y prescripciones siguen siendo datos de demostración: sin backend. */
-  diagnosticos: Diagnostico[];
-  prescripciones: Prescription[];
+  /** Antecedentes del paciente (`HistoriaClinica`); sus tres campos son `null` si todavía no se
+   *  registraron, lo mismo que muestra la pestaña Consulta. */
+  historiaClinica: HistoriaClinica;
+}
+
+/** Un antecedente cuenta como registrado si trae texto; `null` o vacío no ocupan espacio en el
+ *  documento en vez de imprimir tres guiones seguidos. */
+function hayAntecedentes(historia: HistoriaClinica): boolean {
+  return Boolean(
+    historia.antecedentesHeredofamiliares?.trim() ||
+      historia.antecedentesPersonalesPatologicos?.trim() ||
+      historia.antecedentesPersonalesNoPatologicos?.trim(),
+  );
 }
 
 /**
- * Genera y descarga el expediente clínico de un paciente.
+ * Genera y descarga el expediente clínico de un paciente con el formato de una historia clínica
+ * formal (NOM-004): encabezado institucional, ficha de identificación, antecedentes y notas de
+ * consulta en secciones delimitadas, no como texto corrido.
  *
- * Las notas salen del contrato real —`contenido`, `cerradaEn` y `correccionDe`—, y el documento las
- * imprime tal cual, sin reconstruir secciones SOAP que el backend no guarda. Los diagnósticos y las
- * prescripciones siguen viniendo de la demostración y se rotulan como tales en el documento.
+ * Las notas salen del contrato real: `contenido`, signos vitales, diagnóstico CIE-10 y
+ * tratamiento, con `cerradaEn` y `correccionDe` tal cual el backend los guarda. No incluye la
+ * receta estructurada: esa cuelga de cada nota y se imprime desde su propia consulta, no desde el
+ * expediente completo.
  */
 export function descargarExpedientePdf({
   organizacion,
   paciente,
-  medicosPorId,
   notas,
-  autoresPorId,
-  diagnosticos,
-  prescripciones,
+  historiaClinica,
 }: DatosExpediente) {
   const doc = new jsPDF();
-  encabezadoEstablecimiento(doc, organizacion, 'Expediente clínico');
+  bandaInstitucional(doc, organizacion, 'Expediente clínico (NOM-004)');
 
-  let y = 40;
-  doc.setFontSize(10);
-  doc.text(`Paciente: ${paciente.nombre}`, MARGEN, y);
-  y += 6;
-  if (paciente.fechaNacimiento) {
-    doc.text(`Fecha de nacimiento: ${paciente.fechaNacimiento}`, MARGEN, y);
-    y += 6;
+  let y = 34;
+  y = cajaDeFicha(
+    doc,
+    'Ficha de identificación',
+    [
+      ['Nombre', paciente.nombre],
+      ['Fecha de nacimiento', paciente.fechaNacimiento ?? '—'],
+      ['Edad', calcularEdad(paciente.fechaNacimiento)],
+      ['Sexo', sexoLegible(paciente.sexo)],
+      ['CURP', paciente.curp ?? '—'],
+      ['Teléfono', paciente.telefono ?? '—'],
+      ['Ocupación', paciente.ocupacion ?? '—'],
+      ['Domicilio', paciente.domicilio ?? '—'],
+    ],
+    [],
+    y,
+  );
+
+  if (hayAntecedentes(historiaClinica)) {
+    y = cajaDeFicha(
+      doc,
+      'Antecedentes',
+      [],
+      [
+        ['Heredofamiliares', historiaClinica.antecedentesHeredofamiliares ?? ''],
+        ['Personales patológicos', historiaClinica.antecedentesPersonalesPatologicos ?? ''],
+        ['Personales no patológicos', historiaClinica.antecedentesPersonalesNoPatologicos ?? ''],
+      ],
+      y,
+    );
   }
+
+  doc.setFontSize(8);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(100, 116, 139);
   doc.text(`Generado: ${new Date().toLocaleString('es-MX')}`, MARGEN, y);
-  y += 10;
+  doc.setTextColor(0, 0, 0);
+  y += 8;
 
   // ───────────────────────────── Notas de consulta (contrato real)
   doc.setFontSize(12);
   doc.setFont('helvetica', 'bold');
+  doc.setTextColor(...COLOR_PRIMARIO);
   doc.text('Notas de consulta', MARGEN, y);
-  y += 7;
+  doc.setTextColor(0, 0, 0);
+  y += 2;
+  doc.setDrawColor(...COLOR_ACENTO);
+  doc.setLineWidth(0.6);
+  doc.line(MARGEN, y, MARGEN + 40, y);
+  doc.setLineWidth(0.3);
+  y += 6;
 
   const notasOrdenadas = [...notas].sort(
     (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
@@ -293,19 +467,36 @@ export function descargarExpedientePdf({
 
   for (const nota of notasOriginales) {
     y = asegurarEspacio(doc, y, 40);
+
+    // Encabezado de la nota sobre una franja tenue: separa cada consulta de la siguiente sin
+    // depender solo de una línea delgada al final.
+    doc.setFillColor(241, 245, 249);
+    doc.rect(MARGEN, y - 4.5, ANCHO_UTIL, 7, 'F');
     doc.setFontSize(9);
     doc.setFont('helvetica', 'bold');
     doc.text(
       `${new Date(nota.createdAt).toLocaleString('es-MX')} · ${nota.cerradaEn ? 'Cerrada' : 'Borrador'}`,
-      MARGEN,
+      MARGEN + 2,
       y,
     );
     doc.setFont('helvetica', 'normal');
-    doc.text(autoresPorId.get(nota.autorId) ?? AUTOR_NO_IDENTIFICADO, MARGEN + 90, y);
-    y += 6;
+    doc.text(nota.autorNombre, MARGEN + 90, y);
+    y += 7;
 
     y = asegurarEspacio(doc, y, 20);
     y = escribirParrafo(doc, 'Contenido', nota.contenido, y);
+
+    if (nota.diagnosticoTexto) {
+      y = asegurarEspacio(doc, y, 12);
+      const textoDiagnostico = nota.diagnosticoCie10
+        ? `${nota.diagnosticoTexto} (CIE-10 ${nota.diagnosticoCie10}: ${nota.diagnosticoCie10Descripcion})`
+        : nota.diagnosticoTexto;
+      y = escribirParrafo(doc, 'Diagnóstico', textoDiagnostico, y);
+    }
+    if (nota.tratamiento) {
+      y = asegurarEspacio(doc, y, 12);
+      y = escribirParrafo(doc, 'Tratamiento', nota.tratamiento, y);
+    }
 
     const correcciones = correccionesDe(nota.id);
     if (correcciones.length > 0) {
@@ -317,7 +508,7 @@ export function descargarExpedientePdf({
       doc.setFont('helvetica', 'normal');
       for (const correccion of correcciones) {
         const lineas = doc.splitTextToSize(
-          `${autoresPorId.get(correccion.autorId) ?? AUTOR_NO_IDENTIFICADO}: ${correccion.contenido}`,
+          `${correccion.autorNombre}: ${correccion.contenido}`,
           ANCHO_UTIL,
         );
         doc.text(lineas, MARGEN, y);
@@ -326,60 +517,10 @@ export function descargarExpedientePdf({
     }
 
     y += 6;
-    doc.setDrawColor(226, 232, 240);
+    doc.setDrawColor(...COLOR_BORDE);
     doc.line(MARGEN, y, MARGEN + ANCHO_UTIL, y);
     y += 8;
   }
-
-  // ───────────────────────────── Diagnósticos (demostración)
-  y = asegurarEspacio(doc, y, 20);
-  doc.setFontSize(12);
-  doc.setFont('helvetica', 'bold');
-  doc.text('Diagnósticos (datos de demostración)', MARGEN, y);
-  y += 4;
-
-  autoTable(doc, {
-    startY: y,
-    margin: { left: MARGEN, right: MARGEN },
-    head: [['CIE-10', 'Descripción', 'Tipo', 'Estado', 'Fecha']],
-    body:
-      diagnosticos.length > 0
-        ? diagnosticos.map((d) => [
-            d.codigo_cie10,
-            d.descripcion,
-            d.tipo,
-            d.estado,
-            d.fecha_diagnostico || '—',
-          ])
-        : [['—', 'Sin diagnósticos registrados.', '', '', '']],
-    styles: { fontSize: 8 },
-    headStyles: { fillColor: [10, 77, 104] },
-  });
-
-  // ───────────────────────────── Prescripciones
-  const yTrasDiagnosticos = (doc as JsPdfConUltimaTabla).lastAutoTable!.finalY + 10;
-  doc.setFontSize(12);
-  doc.setFont('helvetica', 'bold');
-  doc.text('Prescripciones (datos de demostración)', MARGEN, yTrasDiagnosticos);
-
-  autoTable(doc, {
-    startY: yTrasDiagnosticos + 4,
-    margin: { left: MARGEN, right: MARGEN },
-    head: [['Medicamento', 'Dosis', 'Frecuencia', 'Duración', 'Médico', 'Estado']],
-    body:
-      prescripciones.length > 0
-        ? prescripciones.map((p) => [
-            p.medicamento,
-            p.dosis,
-            p.frecuencia,
-            p.duracion,
-            identificacionMedico(medicosPorId.get(p.medico_id)),
-            p.activo ? 'Activa' : 'Suspendida',
-          ])
-        : [['—', 'Sin prescripciones registradas.', '', '', '', '']],
-    styles: { fontSize: 8 },
-    headStyles: { fillColor: [10, 77, 104] },
-  });
 
   doc.save(`expediente-${paciente.nombre.replace(/\s+/g, '-')}.pdf`);
 }

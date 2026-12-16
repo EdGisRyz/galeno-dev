@@ -56,10 +56,11 @@ function App() {
           <Route path="/consultorios" element={<ConsultoriosPage />} />
           <Route path="/medicos" element={<MedicosPage />} />
 
-          {/* Expediente: solo ADMIN y MEDICO. El backend (`SecurityConfig`) niega explícitamente
-              a RECEPCIONISTA la lectura de notas de consulta ("RECEPCIONISTA no entra"), así que la
-              pantalla no puede ofrecerle esta pestaña: entraría a ver un 403 en vez del contenido. */}
-          <Route element={<ProtectedRoute allowedRoles={['ADMIN', 'MEDICO']} />}>
+          {/* Expediente: exclusivo de MEDICO. El backend (`SecurityConfig`) niega explícitamente a
+              ADMIN y RECEPCIONISTA la lectura de notas de consulta (confidencialidad clínica,
+              NOM-004), así que la pantalla no puede ofrecerle esta pestaña a ninguno de los dos:
+              entrarían a ver un 403 en vez del contenido. */}
+          <Route element={<ProtectedRoute allowedRoles={['MEDICO']} />}>
             <Route path="/expediente" element={<ExpedientePage />} />
           </Route>
 
