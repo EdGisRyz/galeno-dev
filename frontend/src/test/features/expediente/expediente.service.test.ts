@@ -55,12 +55,13 @@ const CONTENIDO = 'Control de presión arterial en consulta.';
 const DIAGNOSTICO_TEXTO = 'Hipertensión arterial sistémica, control subóptimo';
 const TRATAMIENTO = 'Se mantiene antihipertensivo actual; control en dos semanas.';
 
-/** `NotaConsultaResponse` con sus diecinueve campos: el contrato tal cual llega. */
+/** `NotaConsultaResponse` con sus veinte campos: el contrato tal cual llega. */
 const NOTA: NotaConsulta = {
   id: NOTA_ID,
   citaId: CITA_ID,
   pacienteId: PACIENTE_ID,
   autorId: 'usr-doc-1',
+  autorNombre: 'Dra. Elena Ruiz',
   contenido: CONTENIDO,
   tallaCm: null,
   pesoKg: null,

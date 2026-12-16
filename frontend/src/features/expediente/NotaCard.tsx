@@ -10,7 +10,6 @@ export interface NotaCardProps {
   puedeRegistrar: boolean;
   /** Nota cuyo cierre está en curso, para no habilitar dos veces el mismo botón. */
   cerrandoId: string | null;
-  nombreDelAutor: (autorId: string) => string;
   onCerrar: (nota: NotaConsulta) => void;
   onCorregir: (nota: NotaConsulta) => void;
 }
@@ -102,7 +101,6 @@ export function NotaCard({
   correcciones,
   puedeRegistrar,
   cerrandoId,
-  nombreDelAutor,
   onCerrar,
   onCorregir,
 }: NotaCardProps) {
@@ -112,9 +110,7 @@ export function NotaCard({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
             <span className="text-xs text-[#64748B] block">{fechaLarga(nota.createdAt)}</span>
-            <span className="text-[11px] text-[#0A4D68] font-semibold">
-              {nombreDelAutor(nota.autorId)}
-            </span>
+            <span className="text-[11px] text-[#0A4D68] font-semibold">{nota.autorNombre}</span>
           </div>
 
           <AccionesDeNota
@@ -138,7 +134,7 @@ export function NotaCard({
               <div key={correccion.id} className="rounded-lg border border-[#FDE68A] p-3 space-y-2">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                   <span className="text-[11px] text-[#64748B]">
-                    {fechaLarga(correccion.createdAt)} · {nombreDelAutor(correccion.autorId)}
+                    {fechaLarga(correccion.createdAt)} · {correccion.autorNombre}
                   </span>
                   <AccionesDeNota
                     nota={correccion}

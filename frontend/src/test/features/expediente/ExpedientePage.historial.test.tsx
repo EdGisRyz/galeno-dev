@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AxiosResponse } from 'axios';
 import { api } from '@/lib/axios';
@@ -80,6 +81,7 @@ const NOTA: NotaConsulta = {
   citaId: 'apt-0001',
   pacienteId: PACIENTE_ID,
   autorId: 'usr-doc-1',
+  autorNombre: 'Dra. Elena Ruiz',
   contenido: 'Control de presión arterial en consulta.',
   tallaCm: null,
   pesoKg: null,
@@ -197,7 +199,7 @@ describe('ExpedientePage · lectura del historial por paciente', () => {
   it('pide GET /pacientes/{id}/notas con el tramo del historial en params', async () => {
     responderDirectorio(() => Promise.resolve(respuestaCon([NOTA])));
 
-    renderConQueryClient(<ExpedientePage />);
+    renderConQueryClient(<MemoryRouter><ExpedientePage /></MemoryRouter>);
     await elegirPaciente();
     await irAConsultasAnteriores();
 
@@ -214,7 +216,7 @@ describe('ExpedientePage · lectura del historial por paciente', () => {
       Promise.reject(rechazoHttp(503, 'El expediente del paciente no está disponible.')),
     );
 
-    renderConQueryClient(<ExpedientePage />);
+    renderConQueryClient(<MemoryRouter><ExpedientePage /></MemoryRouter>);
     await elegirPaciente();
     await irAConsultasAnteriores();
 

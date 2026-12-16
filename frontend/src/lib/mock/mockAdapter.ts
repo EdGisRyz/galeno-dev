@@ -1685,6 +1685,13 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
     const cuentaDelMedico = (medicoId: string): string =>
       usuarios.find((u) => u.medicoId === medicoId)?.id ?? 'usr-doc-1';
 
+    /** Nombre visible del autor, como lo resuelve el backend: el nombre de la cuenta y, si no lo
+     *  tiene, su correo. */
+    const autorNombreDeLaNota = (autorId: string): string => {
+      const cuenta = usuarios.find((u) => u.id === autorId);
+      return cuenta?.nombre?.trim() || cuenta?.email || autorId;
+    };
+
     const notaDelMock = (id: string) => notas.find((n) => n.id === id);
 
     const reemplazarNota = (actualizada: NotaConsulta) => {
@@ -1740,11 +1747,13 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
         );
       }
 
+      const autorId = autorDeLaNota(config, cuentaDelMedico(cita.medicoId));
       const nueva: NotaConsulta = {
         id: `note-${Date.now()}`,
         citaId: cita.id,
         pacienteId: cita.pacienteId,
-        autorId: autorDeLaNota(config, cuentaDelMedico(cita.medicoId)),
+        autorId,
+        autorNombre: autorNombreDeLaNota(autorId),
         ...campos,
         cerradaEn: null,
         correccionDe: null,
@@ -1889,11 +1898,13 @@ export function setupMockAdapter(axiosInstance: AxiosInstance) {
       }
 
       const ahora = new Date().toISOString();
+      const autorIdDeLaCorreccion = autorDeLaNota(config, original.autorId);
       const correccion: NotaConsulta = {
         id: `note-${Date.now()}`,
         citaId: original.citaId,
         pacienteId: original.pacienteId,
-        autorId: autorDeLaNota(config, original.autorId),
+        autorId: autorIdDeLaCorreccion,
+        autorNombre: autorNombreDeLaNota(autorIdDeLaCorreccion),
         contenido,
         // Su contrato de alta solo enmienda `contenido`: el dato estructurado vigente sigue siendo
         // el de la nota original.

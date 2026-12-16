@@ -1,28 +1,24 @@
 import { Badge, Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui';
-import { Ban, CheckCircle2, Download } from 'lucide-react';
+import { Ban, CheckCircle2 } from 'lucide-react';
 import type { Prescripcion } from './prescripcion.types';
 
 export interface TablaDePrescripcionesProps {
   prescripciones: Prescripcion[];
   cargando: boolean;
   puedeRegistrar: boolean;
-  /** Sin organización no hay encabezado para la receta impresa, así que no se ofrece. */
-  hayOrganizacion: boolean;
   cambiandoEstadoId: string | null;
-  onDescargarReceta: (prescripcion: Prescripcion) => void;
   onSuspender: (prescripcion: Prescripcion) => void;
   onReactivar: (prescripcion: Prescripcion) => void;
 }
 
 /** Receta de la nota: todas sus filas comparten el médico que la firmó, así que la tabla no repite
- *  esa columna por medicamento. */
+ *  esa columna por medicamento. La descarga de la receta no vive aquí: es un solo documento con
+ *  todos los medicamentos activos, no uno por fila (ver el botón "Descargar receta" del llamador). */
 export function TablaDePrescripciones({
   prescripciones,
   cargando,
   puedeRegistrar,
-  hayOrganizacion,
   cambiandoEstadoId,
-  onDescargarReceta,
   onSuspender,
   onReactivar,
 }: TablaDePrescripcionesProps) {
@@ -73,15 +69,6 @@ export function TablaDePrescripciones({
               </TableCell>
               <TableCell className="text-right">
                 <div className="inline-flex items-center gap-1.5">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => onDescargarReceta(prescripcion)}
-                    disabled={!hayOrganizacion}
-                    leftIcon={<Download className="w-3.5 h-3.5" />}
-                  >
-                    Receta
-                  </Button>
                   {puedeRegistrar && prescripcion.activo && (
                     <Button
                       variant="outline"

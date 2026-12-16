@@ -5,6 +5,7 @@
 // aplica los permisos.
 
 import { useCallback, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Alert, Button, Card, CardContent, Select } from '@/components/ui';
 import { ClipboardList, Download, History } from 'lucide-react';
 import { mensajeDelBackend } from '@/lib/apiError';
@@ -12,10 +13,8 @@ import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth.store';
 import { usePacientesDirectorio } from '@/features/pacientes/pacientes.queries';
 import { useMedicosDirectorio } from '@/features/medicos/medicos.queries';
-import type { Usuario } from '@/features/usuarios/usuarios.types';
 import { useOrganizacionDelExpediente } from './contextoDelExpediente.queries';
 import { useCitasAtendidasDelPaciente } from './citasParaLaNota.queries';
-import { nombreDelAutor as nombreDelAutorDe } from './autoria';
 import { rangoDelHistorial } from './rangosDeFecha';
 import { ConsultaTab } from './ConsultaTab';
 import { ConsultasAnterioresTab } from './ConsultasAnterioresTab';
@@ -52,7 +51,10 @@ export function ExpedientePage() {
   // render, la clave de la consulta cambiaría y la pestaña volvería a pedir el expediente.
   const rango = useMemo(() => rangoDelHistorial(), []);
 
-  const [pacienteId, setPacienteId] = useState('');
+  // Se admite un paciente preseleccionado por la URL (p. ej. el botón "Expediente" de la agenda, que
+  // navega aquí con `?pacienteId=…`): solo se lee al montar, igual que `rango` más abajo.
+  const [searchParams] = useSearchParams();
+  const [pacienteId, setPacienteId] = useState(() => searchParams.get('pacienteId') ?? '');
   const [activeTab, setActiveTab] = useState<TabKey>('consulta');
   const [preparandoPdf, setPreparandoPdf] = useState(false);
 
@@ -67,23 +69,6 @@ export function ExpedientePage() {
   const medicosPorId = useMemo(
     () => new Map((medicosQ.data?.medicos ?? []).map((medico) => [medico.id, medico])),
     [medicosQ.data],
-  );
-  // El directorio de cuentas lo reserva el backend a ADMIN, que ya no abre esta pantalla: un
-  // MEDICO no puede resolver el nombre de una firma ajena y no lo intenta.
-  const usuariosPorId = useMemo(() => new Map<string, Usuario>(), []);
-  const nombreDeLaSesion = medicoIdDeSesion
-    ? (medicosPorId.get(medicoIdDeSesion)?.nombre ?? null)
-    : null;
-
-  const nombreDelAutor = useCallback(
-    (autorId: string) =>
-      nombreDelAutorDe(autorId, {
-        usuarioActualId: usuario?.id ?? null,
-        nombreDeLaSesion,
-        usuariosPorId,
-        medicosPorId,
-      }),
-    [usuario?.id, nombreDeLaSesion, usuariosPorId, medicosPorId],
   );
 
   const cerrarPreparacionDelPdf = useCallback(() => setPreparandoPdf(false), []);
@@ -166,7 +151,6 @@ export function ExpedientePage() {
                 <ExportarExpediente
                   paciente={pacienteSeleccionado}
                   organizacion={organizacionQ.data}
-                  nombreDelAutor={nombreDelAutor}
                   rango={rango}
                   onTerminar={cerrarPreparacionDelPdf}
                 />
@@ -200,7 +184,6 @@ export function ExpedientePage() {
               pacienteNombre={pacienteSeleccionado.nombre}
               puedeRegistrar={puedeRegistrar}
               rango={rango}
-              nombreDelAutor={nombreDelAutor}
             />
           )}
         </>

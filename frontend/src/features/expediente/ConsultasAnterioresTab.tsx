@@ -28,7 +28,6 @@ export interface ConsultasAnterioresTabProps {
   pacienteNombre: string;
   puedeRegistrar: boolean;
   rango: RangoDeFechas;
-  nombreDelAutor: (autorId: string) => string;
 }
 
 /** Historial de notas del paciente, con corrección de la original cerrada y un buscador simple. */
@@ -37,7 +36,6 @@ export function ConsultasAnterioresTab({
   pacienteNombre,
   puedeRegistrar,
   rango,
-  nombreDelAutor,
 }: ConsultasAnterioresTabProps) {
   const historial = useNotasDelPaciente(pacienteId, rango.desde, rango.hasta);
   const cerrar = useCerrarNota();
@@ -116,7 +114,6 @@ export function ConsultasAnterioresTab({
             correcciones={correccionesDe(nota.id)}
             puedeRegistrar={puedeRegistrar}
             cerrandoId={cerrandoId}
-            nombreDelAutor={nombreDelAutor}
             onCerrar={cerrarNota}
             onCorregir={setCorrigiendo}
           />

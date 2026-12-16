@@ -27,12 +27,13 @@ afterEach(() => {
 
 const ORGANIZACION_ID = 'org-001';
 
-/** Los diecinueve campos de `NotaConsultaResponse`, en el orden del contrato. */
+/** Los veinte campos de `NotaConsultaResponse`, en el orden del contrato. */
 const CAMPOS_DE_LA_NOTA = [
   'id',
   'citaId',
   'pacienteId',
   'autorId',
+  'autorNombre',
   'contenido',
   'tallaCm',
   'pesoKg',
@@ -95,7 +96,7 @@ async function notaEnBorrador(citaId: string, contenido = 'Consulta de prueba.')
 }
 
 describe('mock de la nota de consulta · alta por la cita', () => {
-  it('responde 201 con Location y los diecinueve campos del contrato, en orden, en borrador', async () => {
+  it('responde 201 con Location y los veinte campos del contrato, en orden, en borrador', async () => {
     const cita = await citaAtendida();
 
     const respuesta = await api.post<NotaConsulta>(`/citas/${cita.id}/notas`, {

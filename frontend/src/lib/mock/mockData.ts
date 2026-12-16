@@ -31,6 +31,7 @@ export const mockUsers: Usuario[] = [
     id: 'usr-doc-1',
     organizacionId: 'org-001',
     medicoId: 'med-001',
+    nombre: 'Dra. Elena Ruiz Morales',
     email: 'dra.elena@sanrafael.com',
     rol: 'MEDICO',
     activo: true,
@@ -40,6 +41,7 @@ export const mockUsers: Usuario[] = [
     id: 'usr-doc-2',
     organizacionId: 'org-001',
     medicoId: 'med-002',
+    nombre: 'Dr. Roberto Vargas Silva',
     email: 'dr.roberto@sanrafael.com',
     rol: 'MEDICO',
     activo: true,
@@ -308,6 +310,7 @@ export const mockNotasConsulta: NotaConsulta[] = [
     citaId: 'apt-001',
     pacienteId: 'pac-001',
     autorId: 'usr-doc-1',
+    autorNombre: 'Dra. Elena Ruiz Morales',
     contenido:
       'Paciente femenina de 38 años con cefalea holocraneana de tres días de evolución, EVA 6/10. ' +
       'Signos vitales estables y exploración sin hallazgos de alarma.',
@@ -333,6 +336,7 @@ export const mockNotasConsulta: NotaConsulta[] = [
     citaId: 'apt-001',
     pacienteId: 'pac-001',
     autorId: 'usr-doc-1',
+    autorNombre: 'Dra. Elena Ruiz Morales',
     contenido:
       'Corrección: el paracetamol se indica 500 mg cada 8 h sin exceder 3 g al día. Se agrega ' +
       'control en consulta si la cefalea persiste más de una semana.',
@@ -356,6 +360,7 @@ export const mockNotasConsulta: NotaConsulta[] = [
     citaId: 'apt-002',
     pacienteId: 'pac-002',
     autorId: 'usr-doc-1',
+    autorNombre: 'Dra. Elena Ruiz Morales',
     contenido:
       'Revisión general por fatiga persistente. Se solicita biometría hemática y perfil tiroideo; ' +
       'se ajusta el tratamiento antihipertensivo en la próxima consulta.',
@@ -379,6 +384,7 @@ export const mockNotasConsulta: NotaConsulta[] = [
     citaId: 'apt-003',
     pacienteId: 'pac-003',
     autorId: 'usr-doc-2',
+    autorNombre: 'Dr. Roberto Vargas Silva',
     contenido:
       'Control de crecimiento de los 6 años. Peso y talla en percentil 50, esquema de vacunación ' +
       'completo. Se expide certificado médico escolar.',

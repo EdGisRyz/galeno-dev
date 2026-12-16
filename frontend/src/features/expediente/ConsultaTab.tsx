@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Alert, Button, Card, CardContent, Select } from '@/components/ui';
-import { Lock, Plus, Save } from 'lucide-react';
+import { Download, Lock, Plus, Save } from 'lucide-react';
 import { mensajeDelBackend } from '@/lib/apiError';
 import { descargarRecetaPdf } from '@/lib/pdf/expedientePdf';
 import type { Cita } from '@/features/citas/citas.types';
@@ -106,6 +106,7 @@ function ConsultaFormulario({
   const cerrar = useCerrarNota();
 
   const prescripciones = usePrescripcionesDeLaNota(notaId);
+  const medicamentosActivos = (prescripciones.data ?? []).filter((p) => p.activo);
   const crearPrescripcion = useCrearPrescripcion(notaId);
   const suspenderPrescripcion = useSuspenderPrescripcion(notaId);
   const reactivarPrescripcion = useReactivarPrescripcion(notaId);
@@ -216,16 +217,39 @@ function ConsultaFormulario({
 
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-[#0B1C30]">Receta médica</h3>
-            {puedeRegistrar && notaId && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setAgregandoMedicamento(true)}
-                leftIcon={<Plus className="w-3.5 h-3.5" />}
-              >
-                Agregar medicamento
-              </Button>
-            )}
+            <div className="flex items-center gap-2">
+              {notaId && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!organizacion || medicamentosActivos.length === 0}
+                  onClick={() => {
+                    if (!organizacion) return;
+                    descargarRecetaPdf({
+                      organizacion,
+                      medico: medicoDeSesion,
+                      paciente,
+                      prescripciones: medicamentosActivos,
+                      signosVitales: vitales,
+                      diagnosticoTexto: diagnostico.diagnosticoTexto || null,
+                    });
+                  }}
+                  leftIcon={<Download className="w-3.5 h-3.5" />}
+                >
+                  Descargar receta
+                </Button>
+              )}
+              {puedeRegistrar && notaId && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setAgregandoMedicamento(true)}
+                  leftIcon={<Plus className="w-3.5 h-3.5" />}
+                >
+                  Agregar medicamento
+                </Button>
+              )}
+            </div>
           </div>
 
           {!notaId ? (
@@ -243,7 +267,6 @@ function ConsultaFormulario({
                 prescripciones={prescripciones.data ?? []}
                 cargando={prescripciones.isLoading}
                 puedeRegistrar={puedeRegistrar}
-                hayOrganizacion={organizacion !== null}
                 cambiandoEstadoId={
                   suspenderPrescripcion.isPending
                     ? (suspenderPrescripcion.variables ?? null)
@@ -251,16 +274,6 @@ function ConsultaFormulario({
                       ? (reactivarPrescripcion.variables ?? null)
                       : null
                 }
-                onDescargarReceta={(prescripcion) => {
-                  if (!organizacion) return;
-                  descargarRecetaPdf({
-                    organizacion,
-                    medico: medicoDeSesion,
-                    paciente,
-                    prescripcion,
-                    diagnosticoTexto: diagnostico.diagnosticoTexto || null,
-                  });
-                }}
                 onSuspender={(p) => suspenderMedicamento(p.id)}
                 onReactivar={(p) => reactivarMedicamento(p.id)}
               />
@@ -332,6 +345,100 @@ function ConsultaFormulario({
   );
 }
 
+interface RecetaDeNotaCerradaProps {
+  nota: NotaConsulta;
+  puedeRegistrar: boolean;
+  paciente: Paciente;
+  organizacion: Organizacion | null;
+  medicoDeSesion: Medico | undefined;
+}
+
+/**
+ * Receta de una nota ya cerrada: la nota en sí no se reabre (se enmienda con "Corregir"), pero los
+ * medicamentos que ya tiene siguen consultables y la receta sigue descargable —suspender o
+ * reactivar tampoco exige el borrador, solo el alta de uno nuevo lo exige (409 del backend)—, así
+ * que esta vista no ofrece "Agregar medicamento".
+ */
+function RecetaDeNotaCerrada({
+  nota,
+  puedeRegistrar,
+  paciente,
+  organizacion,
+  medicoDeSesion,
+}: RecetaDeNotaCerradaProps) {
+  const [errorDeReceta, setErrorDeReceta] = useState<string | null>(null);
+  const prescripciones = usePrescripcionesDeLaNota(nota.id);
+  const medicamentosActivos = (prescripciones.data ?? []).filter((p) => p.activo);
+  const suspenderPrescripcion = useSuspenderPrescripcion(nota.id);
+  const reactivarPrescripcion = useReactivarPrescripcion(nota.id);
+
+  const suspenderMedicamento = async (id: string) => {
+    setErrorDeReceta(null);
+    try {
+      await suspenderPrescripcion.mutateAsync(id);
+    } catch (err) {
+      setErrorDeReceta(mensajeDelBackend(err, MENSAJE_ERROR_PRESCRIPCION));
+    }
+  };
+
+  const reactivarMedicamento = async (id: string) => {
+    setErrorDeReceta(null);
+    try {
+      await reactivarPrescripcion.mutateAsync(id);
+    } catch (err) {
+      setErrorDeReceta(mensajeDelBackend(err, MENSAJE_ERROR_PRESCRIPCION));
+    }
+  };
+
+  return (
+    <Card>
+      <CardContent className="p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-[#0B1C30]">Receta médica</h3>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!organizacion || medicamentosActivos.length === 0}
+            onClick={() => {
+              if (!organizacion) return;
+              descargarRecetaPdf({
+                organizacion,
+                medico: medicoDeSesion,
+                paciente,
+                prescripciones: medicamentosActivos,
+                signosVitales: signosVitalesDesdeNota(nota),
+                diagnosticoTexto: nota.diagnosticoTexto,
+              });
+            }}
+            leftIcon={<Download className="w-3.5 h-3.5" />}
+          >
+            Descargar receta
+          </Button>
+        </div>
+        {errorDeReceta && (
+          <Alert variant="error" title="No se pudo completar la acción">
+            {errorDeReceta}
+          </Alert>
+        )}
+        <TablaDePrescripciones
+          prescripciones={prescripciones.data ?? []}
+          cargando={prescripciones.isLoading}
+          puedeRegistrar={puedeRegistrar}
+          cambiandoEstadoId={
+            suspenderPrescripcion.isPending
+              ? (suspenderPrescripcion.variables ?? null)
+              : reactivarPrescripcion.isPending
+                ? (reactivarPrescripcion.variables ?? null)
+                : null
+          }
+          onSuspender={(p) => suspenderMedicamento(p.id)}
+          onReactivar={(p) => reactivarMedicamento(p.id)}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
 export interface ConsultaTabProps {
   paciente: Paciente;
   puedeRegistrar: boolean;
@@ -395,10 +502,21 @@ export function ConsultaTab({
         )}
 
         {notaCerrada ? (
-          <Alert variant="info" title="No hay consulta activa">
-            La nota de esta cita ya está cerrada: es registro clínico firmado. Para enmendarla, usa
-            "Corregir" desde la pestaña Consultas Anteriores.
-          </Alert>
+          <>
+            <Alert variant="info" title="No hay consulta activa">
+              La nota de esta cita ya está cerrada: es registro clínico firmado. Para enmendarla,
+              usa "Corregir" desde la pestaña Consultas Anteriores.
+            </Alert>
+            {notaOriginal && (
+              <RecetaDeNotaCerrada
+                nota={notaOriginal}
+                puedeRegistrar={puedeRegistrar}
+                paciente={paciente}
+                organizacion={organizacion}
+                medicoDeSesion={medicoDeSesion}
+              />
+            )}
+          </>
         ) : (
           <ConsultaFormulario
             key={`${citaActivaId}:${notaOriginal?.id ?? 'nueva'}`}

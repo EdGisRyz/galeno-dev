@@ -1,13 +1,16 @@
 // Tipos TypeScript de la nota de consulta: el contrato real del backend (`NotaConsultaController`),
 // en camelCase como `Cita`, `Paciente` y `Medico`.
 
-/** `NotaConsultaResponse`, con sus diecinueve campos en el orden del contrato. */
+/** `NotaConsultaResponse`, con sus veinte campos en el orden del contrato. */
 export interface NotaConsulta {
   id: string;
   citaId: string;
   pacienteId: string;
   /** Médico que firmó la nota: es el único rol con escritura sobre el expediente. */
   autorId: string;
+  /** Nombre de quien firmó, ya resuelto por el backend: el cliente no tiene directorio propio para
+   *  convertir `autorId` en un nombre. */
+  autorNombre: string;
   /** Texto libre del padecimiento actual y la evolución; el contrato no impone secciones. */
   contenido: string;
   /** Talla en centímetros; `null` si esta nota no la registró. */
