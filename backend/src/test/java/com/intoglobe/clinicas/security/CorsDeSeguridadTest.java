@@ -122,7 +122,7 @@ class CorsDeSeguridadTest {
             assertThat(configuracion.getAllowedOrigins()).containsExactly(ORIGEN_PERMITIDO);
             assertThat(configuracion.getAllowCredentials()).isTrue();
             assertThat(configuracion.getAllowedMethods())
-                    .containsExactlyInAnyOrder("GET", "POST", "PUT", "DELETE", "OPTIONS");
+                    .containsExactlyInAnyOrder("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
             assertThat(configuracion.getAllowedHeaders())
                     .containsExactlyInAnyOrder("Authorization", "Content-Type");
             assertThat(configuracion.getMaxAge()).isNotNull();
