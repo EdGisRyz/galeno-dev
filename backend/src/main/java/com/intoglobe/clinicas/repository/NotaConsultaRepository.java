@@ -27,6 +27,7 @@ public interface NotaConsultaRepository extends JpaRepository<NotaConsulta, UUID
      * original: su fila no lleva {@code cita_id}.
      */
     @Query("SELECT n FROM NotaConsulta n "
+            + "JOIN FETCH n.autor autor LEFT JOIN FETCH autor.medico "
             + "LEFT JOIN n.cita c LEFT JOIN c.organizacion org "
             + "LEFT JOIN n.correccionDe original LEFT JOIN original.cita citaOriginal "
             + "LEFT JOIN citaOriginal.organizacion orgOriginal "
@@ -38,8 +39,14 @@ public interface NotaConsultaRepository extends JpaRepository<NotaConsulta, UUID
     /**
      * Incluye las correcciones, que entran por su original: sin ese camino el expediente mostraría la nota
      * como si nunca se hubiera corregido. El {@code id} cierra el desempate de las notas del mismo instante.
+     *
+     * <p>El {@code JOIN FETCH} de {@code autor} —y el {@code LEFT JOIN FETCH} de su {@code medico}— evita
+     * un N+1 al armar el nombre de quien firmó cada nota ({@code NotaConsultaMapper} prefiere el nombre
+     * del médico sobre el de la cuenta): sin ellos, cada fila dispararía su propia consulta a
+     * {@code usuario} y, si tiene médico vinculado, otra más a {@code medico}.</p>
      */
     @Query("SELECT n FROM NotaConsulta n "
+            + "JOIN FETCH n.autor autor LEFT JOIN FETCH autor.medico "
             + "LEFT JOIN n.cita c LEFT JOIN c.organizacion org "
             + "LEFT JOIN n.correccionDe original LEFT JOIN original.cita citaOriginal "
             + "LEFT JOIN citaOriginal.organizacion orgOriginal "
@@ -52,9 +59,10 @@ public interface NotaConsultaRepository extends JpaRepository<NotaConsulta, UUID
     /**
      * Es la lectura del expediente: el join a la cita da el paciente y, en una corrección, el salto es
      * doble. El rango es semiabierto como el de la agenda, para que una nota de la medianoche no se cuente
-     * en dos días.
+     * en dos días. El {@code JOIN FETCH} de {@code autor} evita el mismo N+1 que en {@link #listarPorCita}.
      */
     @Query("SELECT n FROM NotaConsulta n "
+            + "JOIN FETCH n.autor autor LEFT JOIN FETCH autor.medico "
             + "LEFT JOIN n.cita c LEFT JOIN c.paciente pacienteCita LEFT JOIN c.organizacion org "
             + "LEFT JOIN n.correccionDe original LEFT JOIN original.cita citaOriginal "
             + "LEFT JOIN citaOriginal.paciente pacienteOriginal "

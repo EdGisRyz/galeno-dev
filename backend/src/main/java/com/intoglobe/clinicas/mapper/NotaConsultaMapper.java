@@ -48,11 +48,13 @@ public final class NotaConsultaMapper {
     }
 
     /**
-     * De cada asociación se lee únicamente su identificador: el proxy lo resuelve sin consultar y otro
-     * getter dispararía la carga perezosa. La cita de una corrección se lee de su original, porque la fila
-     * no la lleva. El código CIE-10 sí necesita su descripción además del identificador, y por eso se lee
-     * su getter: a diferencia de {@code cita}/{@code autor}, es un catálogo pequeño y de solo lectura, no
-     * un dato propio del paciente que deba evitarse por volumen.
+     * De {@code cita} se lee únicamente el identificador: el proxy lo resuelve sin consultar y otro getter
+     * dispararía la carga perezosa. La cita de una corrección se lee de su original, porque la fila no la
+     * lleva. El código CIE-10 sí necesita su descripción además del identificador, y por eso se lee su
+     * getter: es un catálogo pequeño y de solo lectura, no un dato propio del paciente que deba evitarse por
+     * volumen. {@code autor} también se lee más allá del identificador —su nombre, para que el cliente no
+     * necesite un directorio propio para mostrarlo—, por eso los finders de {@code NotaConsultaRepository}
+     * traen {@code autor} con {@code JOIN FETCH}: sin él, cada nota dispararía su propia consulta.
      */
     public static NotaConsultaResponse aResponse(NotaConsulta nota) {
         var cita = nota.getCita() != null ? nota.getCita() : nota.getCorreccionDe().getCita();
@@ -62,6 +64,7 @@ public final class NotaConsultaMapper {
                 cita.getId(),
                 cita.getPaciente().getId(),
                 nota.getAutor().getId(),
+                nombreVisible(nota.getAutor()),
                 nota.getContenido(),
                 nota.getTallaCm(),
                 nota.getPesoKg(),
@@ -77,5 +80,21 @@ public final class NotaConsultaMapper {
                 nota.getCerradaEn(),
                 nota.getCorreccionDe() == null ? null : nota.getCorreccionDe().getId(),
                 nota.getCreatedAt());
+    }
+
+    /**
+     * Quien firma una nota es siempre un {@code MEDICO} (es el único rol que registra atención), y su
+     * nombre profesional vive en {@code medico}, no en {@code usuario.nombre}: ese campo es el de la
+     * cuenta y varias nacen sin llenarlo (nulable desde la V10), mientras que el directorio de médicos
+     * sí lo exige. Por eso se prefiere el nombre del médico vinculado; si la cuenta no tiene uno —no
+     * debería ocurrir para un autor de nota, pero el campo es opcional en el modelo—, se cae al nombre
+     * de la cuenta y, en último caso, a su correo, que es el único dato que la cuenta garantiza siempre.
+     */
+    private static String nombreVisible(Usuario autor) {
+        if (autor.getMedico() != null) {
+            return autor.getMedico().getNombre();
+        }
+        var nombre = autor.getNombre();
+        return nombre != null && !nombre.isBlank() ? nombre : autor.getEmail();
     }
 }

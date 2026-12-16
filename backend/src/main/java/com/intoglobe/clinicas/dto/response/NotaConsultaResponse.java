@@ -35,6 +35,11 @@ public record NotaConsultaResponse(
                 example = "9f0d2c4a-1b2e-4c7d-9a11-5b7f3e2d1a01")
         UUID autorId,
 
+        @Schema(description = "Nombre de la cuenta que firmó la nota, ya resuelto: el cliente no tiene "
+                + "directorio propio para convertir autorId en un nombre.",
+                example = "Dra. Elena Ruiz")
+        String autorNombre,
+
         @Schema(description = "Contenido de la consulta en texto libre.",
                 example = "Paciente con dolor lumbar de dos semanas; se indica reposo relativo y control "
                         + "en dos semanas")

@@ -90,6 +90,7 @@ class NotaConsultaControllerTest {
 
     private static final String CONTENIDO = "Paciente con dolor lumbar de dos semanas";
     private static final String CONTENIDO_NUEVO = "Paciente con dolor lumbar de un mes";
+    private static final String NOMBRE_AUTOR = "Dra. Elena Ruiz";
     private static final String DIAGNOSTICO = "Lumbalgia mecánica";
     private static final String TRATAMIENTO = "Naproxeno 250 mg vía oral cada 12 horas por 5 días";
     private static final String CIERRE = "2026-12-15T18:05:00-06:00";
@@ -150,6 +151,7 @@ class NotaConsultaControllerTest {
                 .andExpect(jsonPath("$.citaId").value(CITA_ID.toString()))
                 .andExpect(jsonPath("$.pacienteId").value(PACIENTE_ID.toString()))
                 .andExpect(jsonPath("$.autorId").value(USUARIO_ID.toString()))
+                .andExpect(jsonPath("$.autorNombre").value(NOMBRE_AUTOR))
                 .andExpect(jsonPath("$.contenido").value(CONTENIDO))
                 .andExpect(jsonPath("$.cerradaEn").isEmpty())
                 .andExpect(jsonPath("$.correccionDe").isEmpty())
@@ -590,7 +592,7 @@ class NotaConsultaControllerTest {
      * @return la respuesta con los ocho campos del contrato
      */
     private static NotaConsultaResponse respuesta(UUID id, UUID correccionDe) {
-        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, USUARIO_ID, CONTENIDO,
+        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, USUARIO_ID, NOMBRE_AUTOR, CONTENIDO,
                 null, null, null, null, null, null, null, null, null, DIAGNOSTICO, TRATAMIENTO, null,
                 correccionDe, OffsetDateTime.parse(CREACION));
     }
@@ -602,7 +604,7 @@ class NotaConsultaControllerTest {
      * @return la respuesta de un borrador editado
      */
     private static NotaConsultaResponse editada(UUID id) {
-        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, USUARIO_ID, CONTENIDO_NUEVO,
+        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, USUARIO_ID, NOMBRE_AUTOR, CONTENIDO_NUEVO,
                 null, null, null, null, null, null, null, null, null, DIAGNOSTICO, TRATAMIENTO, null,
                 null, OffsetDateTime.parse(CREACION));
     }
@@ -614,7 +616,7 @@ class NotaConsultaControllerTest {
      * @return la respuesta de una nota cerrada
      */
     private static NotaConsultaResponse cerrada(UUID id) {
-        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, USUARIO_ID, CONTENIDO,
+        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, USUARIO_ID, NOMBRE_AUTOR, CONTENIDO,
                 null, null, null, null, null, null, null, null, null, DIAGNOSTICO, TRATAMIENTO,
                 OffsetDateTime.parse(CIERRE), null, OffsetDateTime.parse(CREACION));
     }
