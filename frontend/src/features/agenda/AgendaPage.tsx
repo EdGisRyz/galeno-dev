@@ -1,8 +1,12 @@
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Alert, Button, Card, CardContent } from '@/components/ui';
 import type { Cita, EstadoCita } from '@/features/citas/citas.types';
 import { useAuthStore } from '@/store/auth.store';
 import { RefreshCw } from 'lucide-react';
+import { PacienteForm } from '@/features/pacientes/PacienteForm';
+import { pacientesService } from '@/features/pacientes/pacientes.service';
+import type { Paciente } from '@/features/pacientes/pacientes.types';
 import { AgendaSidebar } from './AgendaSidebar';
 import { AgendaCalendario } from './AgendaCalendario';
 import { AgendaMetricas } from './AgendaMetricas';
@@ -31,6 +35,8 @@ function rangoDelDia(ahora: Date): { desde: string; hasta: string } {
 }
 
 export function AgendaPage() {
+  const navigate = useNavigate();
+
   /**
    * Organización dueña del directorio: sale del claim `tenantId` de la sesión, que es la autoridad
    * del tenant, y **nunca** se rellena con un valor por defecto (plan sección 2, guardarraíl 4).
@@ -129,6 +135,15 @@ export function AgendaPage() {
     fechaSugerida?: string;
   } | null>(null);
   const [ausenciasVersion, setAusenciasVersion] = useState(0);
+
+  // Ficha del paciente (ADMIN y RECEPCIONISTA, ver permisosDeCita.ts): se abre aquí mismo, sin
+  // navegar a `/pacientes`, para que el botón de la cita sea un vistazo/edición rápida y no saque
+  // a la persona de la agenda. ADMIN solo consulta; RECEPCIONISTA sí puede guardar cambios, porque
+  // el backend ya le permite escribir la ficha (`SecurityConfig`, `puedeGestionar` en
+  // `PacientesPage`).
+  const [fichaPaciente, setFichaPaciente] = useState<{ paciente: Paciente; soloLectura: boolean } | null>(
+    null,
+  );
 
   // Filtrado de citas
   const filteredAppointments = useMemo(() => {
@@ -359,6 +374,22 @@ export function AgendaPage() {
             setCitaSeleccionada(null);
             setCitaAReprogramar(cita);
           }}
+          onVerExpediente={(cita) => {
+            setCitaSeleccionada(null);
+            // Solo MEDICO entra al expediente clínico (el backend le niega la lectura de notas a
+            // los otros dos roles, ver permisosDeCita.ts): esa sí es una pantalla aparte.
+            // ADMIN y RECEPCIONISTA ven la ficha general del paciente aquí mismo, sin navegar: a
+            // ADMIN solo se le muestra (la norma no exige que la edite para consultarla), y
+            // RECEPCIONISTA conserva su permiso normal de escritura.
+            if (sesionRole === 'MEDICO') {
+              navigate(`/expediente?pacienteId=${cita.pacienteId}`);
+              return;
+            }
+            const paciente = patients.find((p) => p.id === cita.pacienteId);
+            if (paciente) {
+              setFichaPaciente({ paciente, soloLectura: sesionRole === 'ADMIN' });
+            }
+          }}
         />
       )}
 
@@ -388,6 +419,20 @@ export function AgendaPage() {
           ausenciaExistente={ausenciaModal.existente}
           fechaSugerida={ausenciaModal.fechaSugerida}
           onGuardado={guardarAusencia}
+        />
+      )}
+
+      {fichaPaciente && (
+        <PacienteForm
+          key={fichaPaciente.paciente.id}
+          editingPaciente={fichaPaciente.paciente}
+          soloLectura={fichaPaciente.soloLectura}
+          onClose={() => setFichaPaciente(null)}
+          onSubmit={async (payload) => {
+            await pacientesService.actualizar(fichaPaciente.paciente.id, payload);
+            setFichaPaciente(null);
+            directorio.recargar();
+          }}
         />
       )}
     </div>

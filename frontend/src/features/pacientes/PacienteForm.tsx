@@ -63,6 +63,11 @@ export interface PacienteFormProps {
   /** Hace la llamada real (crear o actualizar, según corresponda) y aplica sus efectos de éxito;
    *  un rechazo se relanza para que el formulario lo muestre sin cerrar el diálogo. */
   onSubmit: (payload: PacientePayload) => Promise<void>;
+  /** Solo vista: entrada rápida desde la agenda (botón "Ficha del paciente" para ADMIN y
+   *  RECEPCIONISTA, ver `AgendaPage`). Muestra la ficha de identificación sin campos editables ni
+   *  botón de guardar — la edición sigue viviendo en el flujo normal de "Editar" del directorio.
+   *  No aplica al alta (`editingPaciente === null`), que siempre es editable. */
+  soloLectura?: boolean;
 }
 
 /**
@@ -73,7 +78,12 @@ export interface PacienteFormProps {
  * instancia nueva que arranca limpia desde su estado inicial, sin necesitar un efecto que la
  * reinicie.
  */
-export function PacienteForm({ onClose, editingPaciente, onSubmit }: PacienteFormProps) {
+export function PacienteForm({
+  onClose,
+  editingPaciente,
+  onSubmit,
+  soloLectura = false,
+}: PacienteFormProps) {
   const [form, setForm] = useState<FormularioPaciente>(() =>
     editingPaciente ? formularioDePaciente(editingPaciente) : EMPTY_FORM,
   );
@@ -140,8 +150,18 @@ export function PacienteForm({ onClose, editingPaciente, onSubmit }: PacienteFor
     <Modal
       isOpen
       onClose={onClose}
-      title={editingPaciente ? 'Editar Ficha del Paciente' : 'Registrar Nuevo Paciente'}
-      description="Datos básicos y ficha de identificación según NOM-004."
+      title={
+        soloLectura
+          ? 'Ficha del Paciente'
+          : editingPaciente
+            ? 'Editar Ficha del Paciente'
+            : 'Registrar Nuevo Paciente'
+      }
+      description={
+        soloLectura
+          ? 'Datos básicos y ficha de identificación según NOM-004 (solo lectura).'
+          : 'Datos básicos y ficha de identificación según NOM-004.'
+      }
       maxWidth="lg"
     >
       <form onSubmit={handleSubmit} className="space-y-5">
@@ -156,6 +176,7 @@ export function PacienteForm({ onClose, editingPaciente, onSubmit }: PacienteFor
               onChange={(e) => actualizarCampo('nombre', e.target.value)}
               error={erroresForm.nombre}
               required
+              disabled={soloLectura}
             />
             <Select
               label="Sexo"
@@ -167,6 +188,7 @@ export function PacienteForm({ onClose, editingPaciente, onSubmit }: PacienteFor
                 { value: 'O', label: 'Otro' },
               ]}
               placeholder="Selecciona..."
+              disabled={soloLectura}
             />
             <Input
               label="Teléfono"
@@ -174,12 +196,14 @@ export function PacienteForm({ onClose, editingPaciente, onSubmit }: PacienteFor
               onChange={(e) => actualizarCampo('telefono', e.target.value)}
               error={erroresForm.telefono}
               leftIcon={<Phone className="w-4 h-4" />}
+              disabled={soloLectura}
             />
             <Input
               label="Fecha de Nacimiento"
               type="date"
               value={form.fechaNacimiento}
               onChange={(e) => setForm((f) => ({ ...f, fechaNacimiento: e.target.value }))}
+              disabled={soloLectura}
             />
             <Input
               label="Correo Electrónico"
@@ -188,6 +212,7 @@ export function PacienteForm({ onClose, editingPaciente, onSubmit }: PacienteFor
               onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
               leftIcon={<Mail className="w-4 h-4" />}
               className="sm:col-span-2"
+              disabled={soloLectura}
             />
           </div>
           <div className="mt-4">
@@ -196,10 +221,11 @@ export function PacienteForm({ onClose, editingPaciente, onSubmit }: PacienteFor
             </label>
             <textarea
               rows={2}
-              className="block w-full rounded-lg border border-[#CBD5E1] bg-white p-3 text-sm text-[#0B1C30] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#088395] focus:ring-3 focus:ring-[#06B6D4]/15"
+              className="block w-full rounded-lg border border-[#CBD5E1] bg-white p-3 text-sm text-[#0B1C30] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#088395] focus:ring-3 focus:ring-[#06B6D4]/15 disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
               placeholder="Ej. Alergias, padecimientos crónicos..."
               value={form.notas}
               onChange={(e) => setForm((f) => ({ ...f, notas: e.target.value }))}
+              disabled={soloLectura}
             />
           </div>
         </div>
@@ -215,12 +241,14 @@ export function PacienteForm({ onClose, editingPaciente, onSubmit }: PacienteFor
               onChange={(e) => setForm((f) => ({ ...f, curp: e.target.value.toUpperCase() }))}
               leftIcon={<IdCard className="w-4 h-4" />}
               maxLength={18}
+              disabled={soloLectura}
             />
             <Input
               label="Ocupación"
               value={form.ocupacion}
               onChange={(e) => actualizarCampo('ocupacion', e.target.value)}
               error={erroresForm.ocupacion}
+              disabled={soloLectura}
             />
             <Input
               label="Domicilio Completo"
@@ -229,6 +257,7 @@ export function PacienteForm({ onClose, editingPaciente, onSubmit }: PacienteFor
               error={erroresForm.domicilio}
               leftIcon={<Home className="w-4 h-4" />}
               className="sm:col-span-2"
+              disabled={soloLectura}
             />
             <Input
               label="Nombre del Responsable"
@@ -236,6 +265,7 @@ export function PacienteForm({ onClose, editingPaciente, onSubmit }: PacienteFor
               onChange={(e) => actualizarCampo('nombreResponsable', e.target.value)}
               error={erroresForm.nombreResponsable}
               helperText="Para menores de edad o urgencias"
+              disabled={soloLectura}
             />
             {/* El parentesco es texto con sugerencias, no una lista cerrada (S6): «amigo»,
                 «vecino» o «institución» son casos reales y siguen siendo válidos. Las formas
@@ -248,6 +278,7 @@ export function PacienteForm({ onClose, editingPaciente, onSubmit }: PacienteFor
               error={erroresForm.parentesco}
               list="sugerencias-parentesco"
               helperText="Relación con el paciente: madre, tutor, hermano..."
+              disabled={soloLectura}
             />
             <datalist id="sugerencias-parentesco">
               {SUGERENCIAS_DE_PARENTESCO.map((parentesco) => (
@@ -259,6 +290,7 @@ export function PacienteForm({ onClose, editingPaciente, onSubmit }: PacienteFor
               value={form.telefonoResponsable}
               onChange={(e) => actualizarCampo('telefonoResponsable', e.target.value)}
               error={erroresForm.telefonoResponsable}
+              disabled={soloLectura}
             />
           </div>
         </div>
@@ -270,17 +302,25 @@ export function PacienteForm({ onClose, editingPaciente, onSubmit }: PacienteFor
         )}
 
         <div className="flex justify-end gap-2 pt-4 border-t border-[#F1F5F9]">
-          <Button type="button" variant="outline" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            isLoading={isSubmitting}
-            leftIcon={<UserPlus className="w-4 h-4 text-[#88BDDC]" />}
-          >
-            {editingPaciente ? 'Guardar Cambios' : 'Registrar Paciente'}
-          </Button>
+          {soloLectura ? (
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cerrar
+            </Button>
+          ) : (
+            <>
+              <Button type="button" variant="outline" onClick={onClose}>
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                isLoading={isSubmitting}
+                leftIcon={<UserPlus className="w-4 h-4 text-[#88BDDC]" />}
+              >
+                {editingPaciente ? 'Guardar Cambios' : 'Registrar Paciente'}
+              </Button>
+            </>
+          )}
         </div>
       </form>
     </Modal>

@@ -12,6 +12,10 @@
 //     propia atención; confirmar sigue siendo de recepción).
 //   - Agenda: los tres, con el MEDICO acotado a la suya (por eso su agenda se pide solo con su id).
 // PACIENTE no entra en ninguna de estas pantallas.
+//
+// Revisión de la decisión 9 (2026-12-15, docs/notas-de-modulos.md): si recepción nunca confirma y la
+// hora de la cita ya pasó, el MEDICO marca ATENDIDA igual, saltándose CONFIRMADA — es la única
+// excepción a la matriz, y solo para su propio destino. RECEPCIONISTA y ADMIN no la tienen.
 
 import type { UserRole } from '@/features/auth/auth.types';
 import type { CanceladaPor } from '@/features/citas/citas.types';
@@ -27,6 +31,13 @@ export interface PermisosDeCita {
   puedeReprogramar: boolean;
   /** ADMIN registra ausencias desde el calendario (H18). */
   puedeRegistrarAusencias: boolean;
+  /** Solo MEDICO: puede marcar ATENDIDA una cita que recepción nunca confirmó, si ya empezó. */
+  puedeAtenderSinConfirmar: boolean;
+  /** Solo MEDICO: el backend (`SecurityConfig`) niega a ADMIN y RECEPCIONISTA la lectura de notas
+   *  de consulta (confidencialidad clínica, NOM-004), así que el botón de la cita que para el
+   *  médico abre el expediente clínico, para los otros dos roles lleva a la ficha general del
+   *  paciente (`/pacientes`) en vez de a una pantalla que el servidor les negaría con 403. */
+  puedeVerExpedienteClinico: boolean;
 }
 
 export function permisosDeCita(rol: UserRole | undefined): PermisosDeCita {
@@ -41,6 +52,8 @@ export function permisosDeCita(rol: UserRole | undefined): PermisosDeCita {
     puedeCancelar: esRecepcionista,
     puedeReprogramar: esRecepcionista,
     puedeRegistrarAusencias: esAdmin,
+    puedeAtenderSinConfirmar: esMedico,
+    puedeVerExpedienteClinico: esMedico,
   };
 }
 
