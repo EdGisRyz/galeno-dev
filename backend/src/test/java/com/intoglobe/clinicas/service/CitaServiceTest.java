@@ -397,12 +397,55 @@ class CitaServiceTest {
     void cambiarEstado_rechazaUnaAristaFueraDeLaMatrizSinGuardar() {
         var escenario = escenario(EstadoCita.SIN_CONFIRMAR);
         alojarLaCita(escenario);
+
+        assertThatThrownBy(() -> citaService.cambiarEstado(CITA_ID, actor("RECEPCIONISTA"),
+                EstadoCita.ATENDIDA))
+                .as("recepción no se salta CONFIRMADA: la excepción del médico no es para ella")
+                .isInstanceOf(TransicionDeEstadoNoPermitidaException.class);
+        assertThat(escenario.cita().getEstado()).isEqualTo(EstadoCita.SIN_CONFIRMAR);
+        afirmarQueNoGuardo();
+    }
+
+    @Test
+    @DisplayName("un ADMIN tampoco se salta CONFIRMADA: la excepción es solo del rol MEDICO")
+    void cambiarEstado_unAdminTampocoSeSaltaConfirmada() {
+        var escenario = escenario(EstadoCita.SIN_CONFIRMAR);
+        alojarLaCita(escenario);
+
+        assertThatThrownBy(() -> citaService.cambiarEstado(CITA_ID, actor("ADMIN"),
+                EstadoCita.ATENDIDA))
+                .isInstanceOf(TransicionDeEstadoNoPermitidaException.class);
+        assertThat(escenario.cita().getEstado()).isEqualTo(EstadoCita.SIN_CONFIRMAR);
+        afirmarQueNoGuardo();
+    }
+
+    @Test
+    @DisplayName("un MEDICO marca atendida una cita sin confirmar cuya hora ya pasó (revisión de la "
+            + "decisión 9, 2026-12-15)")
+    void cambiarEstado_unMedicoMarcaAtendidaUnaCitaSinConfirmarQueYaEmpezo() {
+        var escenario = escenarioEn(EstadoCita.SIN_CONFIRMAR, PASADA);
+        alojarLaCita(escenario);
+        alojarElVinculoDelMedico();
+        when(citaRepository.save(any(Cita.class))).thenAnswer(invocacion -> invocacion.getArgument(0));
+
+        var actualizada = citaService.cambiarEstado(CITA_ID, actor("MEDICO"), EstadoCita.ATENDIDA);
+
+        assertThat(actualizada.estado())
+                .as("recepción nunca confirmó, pero el médico tenía al paciente enfrente")
+                .isEqualTo(EstadoCita.ATENDIDA);
+    }
+
+    @Test
+    @DisplayName("un MEDICO no marca atendida una cita sin confirmar que todavía no empieza")
+    void cambiarEstado_unMedicoNoMarcaAtendidaUnaCitaSinConfirmarQueTodaviaNoEmpieza() {
+        var escenario = escenarioEn(EstadoCita.SIN_CONFIRMAR, porEmpezar());
+        alojarLaCita(escenario);
         alojarElVinculoDelMedico();
 
         assertThatThrownBy(() -> citaService.cambiarEstado(CITA_ID, actor("MEDICO"),
                 EstadoCita.ATENDIDA))
-                .as("no se atiende lo que nunca se confirmó")
-                .isInstanceOf(TransicionDeEstadoNoPermitidaException.class);
+                .as("la excepción del médico no reabre la regla de la atención futura (decisión 10)")
+                .isInstanceOf(CitaAtendidaEnElFuturoException.class);
         assertThat(escenario.cita().getEstado()).isEqualTo(EstadoCita.SIN_CONFIRMAR);
         afirmarQueNoGuardo();
     }

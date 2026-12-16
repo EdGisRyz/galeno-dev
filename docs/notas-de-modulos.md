@@ -1884,6 +1884,42 @@ cancelar y reprogramar, sin llegar al servicio, y 403 con el motivo del rol al p
 destino lanza el tipo del rol sin guardar) y `AislamientoYMatrizRbacTest` (las tres celdas del médico de
 extremo a extremo, las tres denegadas y los conteos de la matriz).]
 
+### Decisión 9bis — Se revierte a propósito: el médico sí se salta `CONFIRMADA` (2026-12-15)
+
+**Contexto.** Al probar el módulo de expediente apareció el caso que la decisión 9 ya había previsto:
+una cita del día nunca fue confirmada por recepción y su hora pasó, así que quedó atascada en
+`SIN_CONFIRMAR` para siempre — el médico tenía al paciente enfrente y no podía registrar la atención
+ni documentar la consulta.
+
+**Decisión.** Se revierte a propósito el criterio de la decisión 9: la fase donde el paciente confirma
+su propia cita no está en curso, y la fricción de depender de que recepción confirme a tiempo es real
+hoy, no hipotética. Se abre `SIN_CONFIRMAR → ATENDIDA` **solo para `MEDICO`**, como una excepción puntual
+en `CitaService.cambiarEstado` (no en `ARISTAS_DEL_CAMBIO_DE_ESTADO`, que sigue siendo un mapa sin rol):
+
+```java
+var aristaValida = ARISTAS_DEL_CAMBIO_DE_ESTADO.getOrDefault(cita.getEstado(), Set.of()).contains(estado)
+        || (ROL_MEDICO.equals(actor.role()) && cita.getEstado() == EstadoCita.SIN_CONFIRMAR
+                && estado == EstadoCita.ATENDIDA);
+```
+
+`RECEPCIONISTA` y `ADMIN` no cambian: siguen sin poder saltarse `CONFIRMADA`, y siguen recibiendo el 409
+de la matriz si lo intentan. La decisión 10 (`ATENDIDA` no se marca antes de que la cita empiece) sigue
+aplicando sin tocarla: `exigirQueLaCitaYaHayaEmpezado` se evalúa igual para esta arista nueva, así que
+una cita de mañana sin confirmar tampoco se puede marcar atendida hoy.
+
+**Por qué se documenta como reversión y no como corrección silenciosa.** El criterio de la decisión 9
+("abrir la arista ahora obligaría a cerrarla después") se abandona explícitamente — se prefirió resolver
+la fricción real de hoy en vez de esperar una fase que no está planificada. Si la autoconfirmación del
+paciente llega más adelante, esta arista se revisa otra vez con ese contexto.
+
+[Probada: `CitaServiceTest` (`cambiarEstado_unMedicoMarcaAtendidaUnaCitaSinConfirmarQueYaEmpezo`: el
+médico marca `ATENDIDA` una cita `SIN_CONFIRMAR` ya empezada; `cambiarEstado_unMedicoNoMarcaAtendidaUnaCitaSinConfirmarQueTodaviaNoEmpieza`:
+la decisión 10 sigue vigente sobre la arista nueva; `cambiarEstado_unAdminTampocoSeSaltaConfirmada` y la
+reescritura de `cambiarEstado_rechazaUnaAristaFueraDeLaMatrizSinGuardar` con `RECEPCIONISTA`: ese rol no
+cambió) y `conductaDeLaAgenda.test.tsx` (el botón "Atendida" aparece para `MEDICO` en una cita
+`SIN_CONFIRMAR` ya pasada, y no aparece si todavía no empieza; `RECEPCIONISTA` sigue sin verlo en
+ninguno de los dos casos).]
+
 ### Decisión 10 — `ATENDIDA` no se marca antes de que la cita empiece (2026-12-11)
 
 **Contexto.** Los tres roles que cambian estado podían marcar `ATENDIDA` una cita de la semana siguiente, y el
