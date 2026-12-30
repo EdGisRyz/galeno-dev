@@ -1623,3 +1623,29 @@ del disparador.
 - (-) Dos carpetas de migración es una convención nueva que alguien puede romper por accidente: agregar
   sintaxis específica de Postgres a `db/migration` en vez de `db/migration-postgres` rompería H2 en toda la
   suite. Queda declarado aquí para que la próxima migración de ese tipo sepa dónde ir.
+
+## ADR-025 · El instante de la clínica: un reloj inyectable con su zona
+
+**Estado:** Aceptado (13-dic-2026)
+
+**Contexto:** `CitaService` y `NotaConsultaService` decidían el instante con el reloj del servidor. La regla que
+impide marcar `ATENDIDA` una cita que no ha empezado y la marca de cierre se probaban con márgenes de minutos,
+y un despliegue en otra zona fechaba en otro día lo que la clínica lee como hoy.
+
+**Decisión:**
+
+- **Un solo bean `Clock`, con la zona de la clínica.** `RelojDeLaClinica` reutiliza `app.citas.zona-horaria` y
+  la valida al construir el bean: una errata aborta el arranque en vez de degradar a UTC.
+- **Los dos servicios lo reciben por constructor** y fechan y comparan con él (`OffsetDateTime.now(reloj)`).
+- **El bean se pide por nombre** (`defaultCandidate = false`) porque el limitador del registro resuelve su
+  `Clock` por tipo y sus pruebas aportan el suyo.
+- **Las pruebas fijan el instante**, sin margen, y se corren también con `-Duser.timezone=UTC`.
+
+**Consecuencias:**
+
+- (+) Las pruebas del ciclo de la cita y del expediente no dependen de la hora de la corrida ni de la zona de
+  la máquina.
+- (+) Un único origen para la zona y el instante.
+- (-) El compilador no impide volver a `OffsetDateTime.now()`; la defensa es la revisión. El disparador de
+  inmutabilidad vive ahora en el ADR-024 (Testcontainers) y la purga de retención sigue declarada decisión
+  operativa.
