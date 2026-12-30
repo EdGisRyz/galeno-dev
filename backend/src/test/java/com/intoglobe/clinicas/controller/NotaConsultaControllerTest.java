@@ -81,6 +81,7 @@ class NotaConsultaControllerTest {
     private static final UUID TENANT_ID = UUID.fromString("3f1c2b7a-8d4e-4a9b-9c1f-2e6d5a7b8c90");
     private static final UUID CITA_ID = UUID.fromString("4a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
     private static final UUID PACIENTE_ID = UUID.fromString("0c9f8a1b-2d3e-4f56-8a9b-1c2d3e4f5a6b");
+    private static final UUID MEDICO_ID = UUID.fromString("6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9c");
     private static final UUID NOTA_ID = UUID.fromString("2b4d6f80-1a3c-4e59-9f21-7c8b5a4d3e2f");
     private static final UUID CORRECCION_ID = UUID.fromString("5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f");
     private static final UUID USUARIO_ID = UUID.fromString(ClaveRsaDePrueba.ID_USUARIO);
@@ -150,6 +151,7 @@ class NotaConsultaControllerTest {
                 .andExpect(jsonPath("$.id").value(NOTA_ID.toString()))
                 .andExpect(jsonPath("$.citaId").value(CITA_ID.toString()))
                 .andExpect(jsonPath("$.pacienteId").value(PACIENTE_ID.toString()))
+                .andExpect(jsonPath("$.medicoId").value(MEDICO_ID.toString()))
                 .andExpect(jsonPath("$.autorId").value(USUARIO_ID.toString()))
                 .andExpect(jsonPath("$.autorNombre").value(NOMBRE_AUTOR))
                 .andExpect(jsonPath("$.contenido").value(CONTENIDO))
@@ -589,12 +591,12 @@ class NotaConsultaControllerTest {
      *
      * @param id            identificador de la nota
      * @param correccionDe  identificador de la nota corregida, o {@code null} si es la original
-     * @return la respuesta con los ocho campos del contrato
+     * @return la respuesta con los veintiún campos del contrato
      */
     private static NotaConsultaResponse respuesta(UUID id, UUID correccionDe) {
-        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, USUARIO_ID, NOMBRE_AUTOR, CONTENIDO,
-                null, null, null, null, null, null, null, null, null, DIAGNOSTICO, TRATAMIENTO, null,
-                correccionDe, OffsetDateTime.parse(CREACION));
+        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, MEDICO_ID, USUARIO_ID, NOMBRE_AUTOR,
+                CONTENIDO, null, null, null, null, null, null, null, null, null, DIAGNOSTICO,
+                TRATAMIENTO, null, correccionDe, OffsetDateTime.parse(CREACION));
     }
 
     /**
@@ -604,9 +606,9 @@ class NotaConsultaControllerTest {
      * @return la respuesta de un borrador editado
      */
     private static NotaConsultaResponse editada(UUID id) {
-        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, USUARIO_ID, NOMBRE_AUTOR, CONTENIDO_NUEVO,
-                null, null, null, null, null, null, null, null, null, DIAGNOSTICO, TRATAMIENTO, null,
-                null, OffsetDateTime.parse(CREACION));
+        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, MEDICO_ID, USUARIO_ID, NOMBRE_AUTOR,
+                CONTENIDO_NUEVO, null, null, null, null, null, null, null, null, null, DIAGNOSTICO,
+                TRATAMIENTO, null, null, OffsetDateTime.parse(CREACION));
     }
 
     /**
@@ -616,9 +618,9 @@ class NotaConsultaControllerTest {
      * @return la respuesta de una nota cerrada
      */
     private static NotaConsultaResponse cerrada(UUID id) {
-        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, USUARIO_ID, NOMBRE_AUTOR, CONTENIDO,
-                null, null, null, null, null, null, null, null, null, DIAGNOSTICO, TRATAMIENTO,
-                OffsetDateTime.parse(CIERRE), null, OffsetDateTime.parse(CREACION));
+        return new NotaConsultaResponse(id, CITA_ID, PACIENTE_ID, MEDICO_ID, USUARIO_ID, NOMBRE_AUTOR,
+                CONTENIDO, null, null, null, null, null, null, null, null, null, DIAGNOSTICO,
+                TRATAMIENTO, OffsetDateTime.parse(CIERRE), null, OffsetDateTime.parse(CREACION));
     }
 
     /**
