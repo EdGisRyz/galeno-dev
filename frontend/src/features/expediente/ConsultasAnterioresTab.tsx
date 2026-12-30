@@ -27,6 +27,8 @@ export interface ConsultasAnterioresTabProps {
   pacienteId: string;
   pacienteNombre: string;
   puedeRegistrar: boolean;
+  /** Médico de la sesión; null cuando no la hay, y entonces no se filtra por autoría. */
+  medicoDeLaSesion: string | null;
   rango: RangoDeFechas;
 }
 
@@ -35,6 +37,7 @@ export function ConsultasAnterioresTab({
   pacienteId,
   pacienteNombre,
   puedeRegistrar,
+  medicoDeLaSesion,
   rango,
 }: ConsultasAnterioresTabProps) {
   const historial = useNotasDelPaciente(pacienteId, rango.desde, rango.hasta);
@@ -113,6 +116,7 @@ export function ConsultasAnterioresTab({
             nota={nota}
             correcciones={correccionesDe(nota.id)}
             puedeRegistrar={puedeRegistrar}
+            medicoDeLaSesion={medicoDeLaSesion}
             cerrandoId={cerrandoId}
             onCerrar={cerrarNota}
             onCorregir={setCorrigiendo}

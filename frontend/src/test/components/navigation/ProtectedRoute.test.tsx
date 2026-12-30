@@ -11,11 +11,11 @@ import { USUARIO } from '../../helpers/jwt';
  * arranque está en vuelo no se decide nada, para no mostrar el login a quien solo está
  * recargando la página.
  *
- * T7 agrega `allowedRoles` (ADR-013): un rol fuera de la lista no llega a los hijos y vuelve al
- * login con `reason=sin_acceso`.
+ * T7 agrega `allowedRoles` (ADR-013): un rol fuera de la lista no llega a los hijos.
  *
  * S5 suma `RECEPCIONISTA` a las listas de las secciones clínicas y lo deja fuera de las de
- * administración: el motivo del rechazo sigue siendo el mismo que el de un `PACIENTE`.
+ * administración. Un rol de personal fuera de la matriz aterriza en `/pacientes`, igual que una
+ * ruta inexistente; solo `PACIENTE` (sin ninguna sección) va al login con `reason=sin_acceso`.
  */
 
 function renderizarRutaProtegida() {
@@ -86,6 +86,7 @@ function renderizarRutaConRoles(allowedRoles: UserRole[]) {
     <MemoryRouter initialEntries={['/agenda']}>
       <Routes>
         <Route path="/login" element={<PantallaDeLogin />} />
+        <Route path="/pacientes" element={<div>pantalla-pacientes</div>} />
         <Route element={<ProtectedRoute allowedRoles={allowedRoles} />}>
           <Route path="/agenda" element={<div>agenda-clinica</div>} />
         </Route>
@@ -132,13 +133,24 @@ describe('ProtectedRoute · roles permitidos (ADR-013)', () => {
     expect(screen.getByText('agenda-clinica')).toBeInTheDocument();
   });
 
-  it('no deja entrar a un RECEPCIONISTA a una ruta solo de ADMIN: mismo motivo de acceso', () => {
+  it('no deja entrar a un RECEPCIONISTA a una ruta solo de ADMIN: aterriza en pacientes', () => {
     autenticarComo('RECEPCIONISTA');
 
     renderizarRutaConRoles(ROLES_DE_ADMINISTRACION);
 
     expect(screen.queryByText('agenda-clinica')).not.toBeInTheDocument();
-    expect(screen.getByText('pantalla-de-login?reason=sin_acceso')).toBeInTheDocument();
+    expect(screen.getByText('pantalla-pacientes')).toBeInTheDocument();
+    expect(screen.queryByText(/pantalla-de-login/)).not.toBeInTheDocument();
+  });
+
+  it('no deja entrar a un MEDICO a una ruta solo de ADMIN: aterriza en pacientes', () => {
+    autenticarComo('MEDICO');
+
+    renderizarRutaConRoles(ROLES_DE_ADMINISTRACION);
+
+    expect(screen.queryByText('agenda-clinica')).not.toBeInTheDocument();
+    expect(screen.getByText('pantalla-pacientes')).toBeInTheDocument();
+    expect(screen.queryByText(/pantalla-de-login/)).not.toBeInTheDocument();
   });
 
   it('no renderiza los hijos para un PACIENTE y lo manda al login con reason=sin_acceso', () => {

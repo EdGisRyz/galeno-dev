@@ -211,6 +211,80 @@ describe('ExpedientePage · lectura del historial por paciente', () => {
     expect(config.params).toEqual(RANGO_ESPERADO);
   });
 
+  it('oculta «Corregir» en una nota cerrada de otro médico y lo conserva en la propia', async () => {
+    const notaAjena: NotaConsulta = {
+      ...NOTA,
+      id: 'nota-ajena',
+      contenido: 'Nota cerrada de otra atención médica.',
+      medicoId: 'med-0002',
+    };
+    responderDirectorio(() => Promise.resolve(respuestaCon([notaAjena])));
+
+    const ajena = renderConQueryClient(<MemoryRouter><ExpedientePage /></MemoryRouter>);
+    await elegirPaciente();
+    await irAConsultasAnteriores();
+    expect(await screen.findByText(notaAjena.contenido)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Corregir$/i })).toBeNull();
+    ajena.unmount();
+
+    const notaPropia: NotaConsulta = {
+      ...NOTA,
+      id: 'nota-propia',
+      contenido: 'Nota cerrada de la sesión.',
+      medicoId: MEDICO_ID,
+    };
+    responderDirectorio(() => Promise.resolve(respuestaCon([notaPropia])));
+
+    renderConQueryClient(<MemoryRouter><ExpedientePage /></MemoryRouter>);
+    await elegirPaciente();
+    await irAConsultasAnteriores();
+    expect(await screen.findByText(notaPropia.contenido)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Corregir$/i })).toBeInTheDocument();
+  });
+
+  it('oculta «Cerrar nota» en un borrador de otro médico y lo conserva en el propio', async () => {
+    const borradorAjeno: NotaConsulta = {
+      ...NOTA,
+      id: 'borrador-ajeno',
+      contenido: 'Borrador de otra atención médica.',
+      cerradaEn: null,
+      medicoId: 'med-0002',
+    };
+    responderDirectorio(() => Promise.resolve(respuestaCon([borradorAjeno])));
+
+    const ajena = renderConQueryClient(<MemoryRouter><ExpedientePage /></MemoryRouter>);
+    await elegirPaciente();
+    await irAConsultasAnteriores();
+    expect(await screen.findByText(borradorAjeno.contenido)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Cerrar nota/i })).toBeNull();
+    ajena.unmount();
+
+    const borradorPropio: NotaConsulta = {
+      ...NOTA,
+      id: 'borrador-propio',
+      contenido: 'Borrador de la sesión.',
+      cerradaEn: null,
+      medicoId: MEDICO_ID,
+    };
+    responderDirectorio(() => Promise.resolve(respuestaCon([borradorPropio])));
+
+    renderConQueryClient(<MemoryRouter><ExpedientePage /></MemoryRouter>);
+    await elegirPaciente();
+    await irAConsultasAnteriores();
+    expect(await screen.findByText(borradorPropio.contenido)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Cerrar nota/i })).toBeInTheDocument();
+  });
+
+  it('si la nota no trae medicoId, mantiene las acciones de escritura como antes', async () => {
+    responderDirectorio(() => Promise.resolve(respuestaCon([NOTA])));
+
+    renderConQueryClient(<MemoryRouter><ExpedientePage /></MemoryRouter>);
+    await elegirPaciente();
+    await irAConsultasAnteriores();
+    expect(await screen.findByText(NOTA.contenido)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Corregir$/i })).toBeInTheDocument();
+  });
+
   it('si la lectura del historial falla, muestra el mensaje del backend', async () => {
     responderDirectorio(() =>
       Promise.reject(rechazoHttp(503, 'El expediente del paciente no está disponible.')),

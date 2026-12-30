@@ -1,6 +1,7 @@
 package com.intoglobe.clinicas.integracion.audit;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -408,7 +409,7 @@ class AuditoriaDeExpedienteTest {
     private NotaConsultaService servicioCon(RegistroDeAuditoria registro) {
         return new NotaConsultaService(notaConsultaRepository, citaRepository, pacienteRepository,
                 usuarioRepository, cie10CodigoRepository, new MedicoDelActor(usuarioRepository),
-                new EmisorDeAuditoria(registro));
+                new EmisorDeAuditoria(registro), Clock.systemUTC());
     }
 
     /** Contenido libre con los campos clínicos obligatorios ya completos y sin signos vitales ni CIE-10. */

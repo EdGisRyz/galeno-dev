@@ -1,6 +1,7 @@
 package com.intoglobe.clinicas.service;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -107,6 +108,13 @@ class NotaConsultaServiceTest {
     private static final OffsetDateTime CIERRE =
             OffsetDateTime.of(2027, 3, 1, 18, 0, 0, 0, ZoneOffset.UTC);
 
+    /** El instante del reloj de la clínica: fijo, así que la marca de cierre no depende de la corrida. */
+    private static final OffsetDateTime AHORA =
+            OffsetDateTime.of(2027, 3, 1, 19, 0, 0, 0, ZoneOffset.UTC);
+
+    /** Ese instante como reloj: lo que el contenedor inyecta, congelado para la prueba. */
+    private static final Clock RELOJ = Clock.fixed(AHORA.toInstant(), ZoneOffset.UTC);
+
     private static final short DURACION_MIN = 30;
     private static final String MOTIVO = "Cita de control";
     private static final String CONTENIDO = "Paciente con dolor lumbar de dos semanas";
@@ -151,7 +159,7 @@ class NotaConsultaServiceTest {
     void construirElServicio() {
         notaConsultaService = new NotaConsultaService(notaConsultaRepository, citaRepository,
                 pacienteRepository, usuarioRepository, cie10CodigoRepository,
-                new MedicoDelActor(usuarioRepository), emisorDeAuditoria);
+                new MedicoDelActor(usuarioRepository), emisorDeAuditoria, RELOJ);
     }
 
     // ─────────────────────────────────────────
@@ -301,6 +309,9 @@ class NotaConsultaServiceTest {
                 .as("la nota se ancla a la cita, que es de donde se derivan paciente y organización")
                 .isEqualTo(CITA_ID);
         assertThat(creada.pacienteId()).isEqualTo(PACIENTE_ID);
+        assertThat(creada.medicoId())
+                .as("la cita dice de qué médico es para que la pantalla no ofrezca escritura ajena")
+                .isEqualTo(MEDICO_ID);
         assertThat(creada.autorId())
                 .as("el autor sale del token y nunca del cuerpo de la petición")
                 .isEqualTo(CUENTA_ID);
@@ -549,6 +560,22 @@ class NotaConsultaServiceTest {
                 .as("cerrar no es editar: el contenido queda como se escribió")
                 .isEqualTo(CONTENIDO);
         verify(notaConsultaRepository).save(any(NotaConsulta.class));
+    }
+
+    @Test
+    @DisplayName("el cierre fecha con el instante del reloj de la clínica, no con el de la máquina")
+    void cerrar_marcaElInstanteDelRelojDeLaClinica() {
+        var escenario = escenario(EstadoCita.ATENDIDA, MEDICO_ID);
+        var borrador = nota(NOTA_ID, escenario, CONTENIDO);
+        alojarLaNota(NOTA_ID, borrador);
+        alojarElVinculoDelMedico();
+        alojarLaEdicion();
+
+        var cerrada = notaConsultaService.cerrar(NOTA_ID, actor());
+
+        assertThat(cerrada.cerradaEn().toInstant())
+                .as("la retención se cuenta sobre esta marca: el instante lo dicta el reloj, no el azar")
+                .isEqualTo(AHORA.toInstant());
     }
 
     @Test

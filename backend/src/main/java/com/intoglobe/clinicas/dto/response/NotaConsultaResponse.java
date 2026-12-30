@@ -30,6 +30,11 @@ public record NotaConsultaResponse(
                 example = "0c9f8a1b-2d3e-4f56-8a9b-1c2d3e4f5a6b")
         UUID pacienteId,
 
+        @Schema(description = "Identificador del médico de la cita donde se atendió; en una corrección es "
+                + "el de la cita de su original.",
+                example = "6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9c")
+        UUID medicoId,
+
         @Schema(description = "Identificador de la cuenta que firmó la nota; sale del token del que la "
                 + "escribió, nunca del cuerpo.",
                 example = "9f0d2c4a-1b2e-4c7d-9a11-5b7f3e2d1a01")

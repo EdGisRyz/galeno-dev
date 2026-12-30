@@ -1,14 +1,17 @@
 package com.intoglobe.clinicas.service;
 
+import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.intoglobe.clinicas.config.RelojDeLaClinica;
 import com.intoglobe.clinicas.dto.request.CorreccionNotaRequest;
 import com.intoglobe.clinicas.dto.request.NotaConsultaRequest;
 import com.intoglobe.clinicas.dto.response.NotaConsultaResponse;
@@ -100,11 +103,13 @@ public class NotaConsultaService {
     private final Cie10CodigoRepository cie10CodigoRepository;
     private final MedicoDelActor medicoDelActor;
     private final EmisorDeAuditoria emisor;
+    private final Clock reloj;
 
     public NotaConsultaService(NotaConsultaRepository notaConsultaRepository,
             CitaRepository citaRepository, PacienteRepository pacienteRepository,
             UsuarioRepository usuarioRepository, Cie10CodigoRepository cie10CodigoRepository,
-            MedicoDelActor medicoDelActor, EmisorDeAuditoria emisor) {
+            MedicoDelActor medicoDelActor, EmisorDeAuditoria emisor,
+            @Qualifier(RelojDeLaClinica.NOMBRE_DEL_RELOJ) Clock reloj) {
         this.notaConsultaRepository = notaConsultaRepository;
         this.citaRepository = citaRepository;
         this.pacienteRepository = pacienteRepository;
@@ -112,6 +117,7 @@ public class NotaConsultaService {
         this.cie10CodigoRepository = cie10CodigoRepository;
         this.medicoDelActor = medicoDelActor;
         this.emisor = emisor;
+        this.reloj = reloj;
     }
 
     /**
@@ -213,7 +219,7 @@ public class NotaConsultaService {
         var nota = notaDelTenant(id, actor.tenantId());
         exigirPropiedadDeLaNota(actor, nota);
         var yaEstabaCerrada = nota.getCerradaEn() != null;
-        nota.cerrar(OffsetDateTime.now());
+        nota.cerrar(OffsetDateTime.now(reloj));
         var guardada = notaConsultaRepository.save(nota);
         if (!yaEstabaCerrada) {
             auditar(actor, AccionAuditada.CIERRE_DE_NOTA_DE_CONSULTA,

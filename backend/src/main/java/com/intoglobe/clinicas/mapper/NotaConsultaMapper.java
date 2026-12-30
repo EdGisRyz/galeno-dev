@@ -63,6 +63,7 @@ public final class NotaConsultaMapper {
                 nota.getId(),
                 cita.getId(),
                 cita.getPaciente().getId(),
+                cita.getMedico().getId(),
                 nota.getAutor().getId(),
                 nombreVisible(nota.getAutor()),
                 nota.getContenido(),

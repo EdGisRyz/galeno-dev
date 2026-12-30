@@ -1,11 +1,14 @@
 // Tipos TypeScript de la nota de consulta: el contrato real del backend (`NotaConsultaController`),
 // en camelCase como `Cita`, `Paciente` y `Medico`.
 
-/** `NotaConsultaResponse`, con sus veinte campos en el orden del contrato. */
+/** `NotaConsultaResponse`, con sus veintiún campos en el orden del contrato. */
 export interface NotaConsulta {
   id: string;
   citaId: string;
   pacienteId: string;
+  /** Médico de la cita donde se atendió; en una corrección, el de su original. Opcional porque los
+   *  dobles de prueba y el modo demo pueden no traerlo. */
+  medicoId?: string;
   /** Médico que firmó la nota: es el único rol con escritura sobre el expediente. */
   autorId: string;
   /** Nombre de quien firmó, ya resuelto por el backend: el cliente no tiene directorio propio para
@@ -70,4 +73,13 @@ export interface CorreccionNotaRequest {
  *  ofrecer el botón de edición. */
 export function esBorrador(nota: NotaConsulta): boolean {
   return nota.cerradaEn === null;
+}
+
+/** Una nota es de otro médico solo cuando ambos datos existen y no coinciden: si falta `medicoId` en
+ *  la nota o no hay médico en la sesión, se comporta como antes. */
+export function esNotaDeOtroMedico(
+  nota: NotaConsulta,
+  medicoDeLaSesion: string | null,
+): boolean {
+  return medicoDeLaSesion !== null && Boolean(nota.medicoId) && nota.medicoId !== medicoDeLaSesion;
 }

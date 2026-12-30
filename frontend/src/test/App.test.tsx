@@ -16,7 +16,8 @@ import { renderConQueryClient } from './testUtils';
  * de su alcance: recepción no tiene celdas sobre cuentas ni sobre la organización, y el backend
  * (`SecurityConfig`) le niega explícitamente la lectura de notas de consulta. Expediente, además,
  * queda fuera también del alcance de `ADMIN`: el contenido clínico es exclusivo del médico, tanto
- * para escribirlo como para leerlo (confidencialidad clínica, NOM-004).
+ * para escribirlo como para leerlo (confidencialidad clínica, NOM-004). Una ruta vedada a un rol
+ * de personal aterriza en `/pacientes`, igual que una ruta inexistente.
  * `PACIENTE` sigue sin pantalla: se le manda al login con `reason=sin_acceso` en vez de dejarlo
  * entrar a una agenda clínica que la matriz de ADR-013 no le concede.
  *
@@ -77,9 +78,9 @@ const SECCIONES_DE_ADMINISTRACION = [
 ];
 
 /**
- * Secciones vedadas a recepción además de Administración: Expediente queda solo para ADMIN y
- * MEDICO porque el backend (`SecurityConfig`) le niega explícitamente la lectura de notas de
- * consulta ("RECEPCIONISTA no entra").
+ * Secciones vedadas a recepción además de Administración: Expediente queda solo para MEDICO
+ * porque el backend (`SecurityConfig`) le niega explícitamente la lectura de notas de consulta
+ * ("RECEPCIONISTA no entra").
  */
 const SECCIONES_VEDADAS_A_RECEPCION = [
   ...SECCIONES_DE_ADMINISTRACION,
@@ -170,13 +171,14 @@ describe('App · recepción entra a las secciones clínicas (S5)', () => {
   });
 
   it.each(SECCIONES_VEDADAS_A_RECEPCION)(
-    'un RECEPCIONISTA no llega a $ruta: vuelve al login',
+    'un RECEPCIONISTA no llega a $ruta: aterriza en pacientes',
     async ({ ruta, marcador }) => {
       montarAppConSesion('RECEPCIONISTA', ruta);
 
-      expect(await screen.findByText('Iniciar Sesión')).toBeInTheDocument();
+      expect(await screen.findByText('pantalla-pacientes')).toBeInTheDocument();
       // La sección vedada no se renderiza: la guarda anidada decide primero.
       expect(screen.queryByText(marcador)).not.toBeInTheDocument();
+      expect(screen.queryByText('Iniciar Sesión')).not.toBeInTheDocument();
     },
   );
 
@@ -211,11 +213,12 @@ describe('App · recepción entra a las secciones clínicas (S5)', () => {
 });
 
 describe('App · Expediente es exclusivo del médico', () => {
-  it('un ADMIN no llega a /expediente: vuelve al login', async () => {
+  it('un ADMIN no llega a /expediente: aterriza en pacientes', async () => {
     montarAppConSesion('ADMIN', '/expediente');
 
-    expect(await screen.findByText('Iniciar Sesión')).toBeInTheDocument();
+    expect(await screen.findByText('pantalla-pacientes')).toBeInTheDocument();
     expect(screen.queryByText('pantalla-expediente')).not.toBeInTheDocument();
+    expect(screen.queryByText('Iniciar Sesión')).not.toBeInTheDocument();
   });
 
   it('en la barra, un ADMIN ve lo mismo que un MEDICO menos Expediente', async () => {

@@ -398,6 +398,9 @@ class NotaConsultaRepositoryTest {
         assertThat(esIndiceNoUnico("idx_nota_consulta_cita"))
                 .as("el índice del listado por cita es no único y no hay índice parcial")
                 .isTrue();
+        assertThat(esIndiceNoUnico("idx_nota_consulta_correccion_de"))
+                .as("la lectura del expediente salta por correccion_de, que es clave foránea sin índice")
+                .isTrue();
         assertThat(columnasDeLaTabla())
                 .as("sin columna de borrado lógico: una nota clínica se corrige, no se desactiva")
                 .doesNotContain("activo");

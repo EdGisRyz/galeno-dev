@@ -274,6 +274,8 @@ Correos sintéticos (`dev-auth.local` no existe) y **sin contraseña**: la de to
 | `medico@dev-auth.local` | `MEDICO` | `1111…1111` (clínica A) | `b2c3…0002` |
 | `paciente@dev-auth.local` | `PACIENTE` | `2222…2222` (clínica B) | — |
 | `recepcion@dev-auth.local` | `RECEPCIONISTA` | `1111…1111` (clínica A) | — |
+| `medico2@dev-auth.local` | `MEDICO` | `1111…1111` (clínica A) | `a000…0001` (Dra. Elena Ruiz) |
+| `medico3@dev-auth.local` | `MEDICO` | `1111…1111` (clínica A) | `a000…0003` (Dra. Marta Vega) |
 
 Para cargarla hace falta que existan antes la organización y el médico referenciados (los crea
 la migración o la propia aplicación):

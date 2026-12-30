@@ -1,18 +1,18 @@
 package com.intoglobe.clinicas.service;
 
-import java.time.DateTimeException;
+import java.time.Clock;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-import org.springframework.core.env.Environment;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.intoglobe.clinicas.config.RelojDeLaClinica;
 import com.intoglobe.clinicas.dto.response.CitaResponse;
 import com.intoglobe.clinicas.exception.AgendaDeOtroMedicoException;
 import com.intoglobe.clinicas.exception.CancelacionPorCambioDeEstadoException;
@@ -99,15 +99,6 @@ public class CitaService {
     /** Único rol con agenda propia: los demás operan la agenda completa de su organización. */
     private static final String ROL_MEDICO = "MEDICO";
 
-    /** Propiedad con la zona horaria de la clínica, con la que se interpretan los bloques de horario. */
-    public static final String PROPIEDAD_ZONA_HORARIA = "app.citas.zona-horaria";
-
-    /** Nombra la propiedad y la decisión: una errata no puede degradar en silencio a UTC. */
-    private static final String MENSAJE_ZONA_HORARIA_INVALIDA =
-            "Configuración de citas inválida: " + PROPIEDAD_ZONA_HORARIA
-                    + " debe ser una zona horaria IANA —por ejemplo America/Mexico_City— y no puede quedar "
-                    + "en blanco. Una zona inválida no cae a UTC: la agenda quedaría en otra hora";
-
     /**
      * El mapa es la matriz: los terminales no figuran como origen, y un estado ausente devuelve el conjunto
      * vacío en vez de admitir una arista por omisión.
@@ -124,13 +115,14 @@ public class CitaService {
     private final HorarioMedicoRepository horarioMedicoRepository;
     private final MedicoDelActor medicoDelActor;
     private final EmisorDeAuditoria emisor;
-    private final ZoneId zonaHoraria;
+    private final Clock reloj;
 
     public CitaService(CitaRepository citaRepository, OrganizacionRepository organizacionRepository,
             PacienteRepository pacienteRepository, MedicoRepository medicoRepository,
             ConsultorioRepository consultorioRepository,
             HorarioMedicoRepository horarioMedicoRepository, MedicoDelActor medicoDelActor,
-            EmisorDeAuditoria emisor, Environment entorno) {
+            EmisorDeAuditoria emisor,
+            @Qualifier(RelojDeLaClinica.NOMBRE_DEL_RELOJ) Clock reloj) {
         this.citaRepository = citaRepository;
         this.organizacionRepository = organizacionRepository;
         this.pacienteRepository = pacienteRepository;
@@ -139,7 +131,7 @@ public class CitaService {
         this.horarioMedicoRepository = horarioMedicoRepository;
         this.medicoDelActor = medicoDelActor;
         this.emisor = emisor;
-        this.zonaHoraria = zonaHorariaDeLaClinica(entorno);
+        this.reloj = reloj;
     }
 
     /**
@@ -249,7 +241,7 @@ public class CitaService {
         if (!esViva(cita.getEstado())) {
             throw TransicionDeEstadoNoPermitidaException.alCancelar(cita.getEstado());
         }
-        cita.cancelar(motivo, OffsetDateTime.now(), categoriaDeCancelacion(actor.role()));
+        cita.cancelar(motivo, OffsetDateTime.now(reloj), categoriaDeCancelacion(actor.role()));
         var cancelada = citaRepository.save(cita);
         auditar(actor, AccionAuditada.CANCELACION_DE_CITA,
                 new ObjetoAuditado.RegistroUnico(cancelada.getId()));
@@ -291,7 +283,7 @@ public class CitaService {
      * cancelar siguen disponibles sobre una cita futura.
      */
     private void exigirQueLaCitaYaHayaEmpezado(Cita cita) {
-        if (cita.getFechaHora().isAfter(OffsetDateTime.now(zonaHoraria))) {
+        if (cita.getFechaHora().isAfter(OffsetDateTime.now(reloj))) {
             throw CitaAtendidaEnElFuturoException.porNoHaberEmpezado(cita.getFechaHora());
         }
     }
@@ -330,26 +322,6 @@ public class CitaService {
     }
 
     /**
-     * Se valida al construir el bean: una zona inválida o en blanco aborta el arranque en vez de degradar a
-     * UTC. La propiedad ausente toma la zona del despliegue.
-     */
-    private static ZoneId zonaHorariaDeLaClinica(Environment entorno) {
-        String valor = entorno.getProperty(PROPIEDAD_ZONA_HORARIA);
-        if (valor == null) {
-            return ZoneId.systemDefault();
-        }
-        if (valor.isBlank()) {
-            throw new IllegalStateException(MENSAJE_ZONA_HORARIA_INVALIDA);
-        }
-        try {
-            return ZoneId.of(valor.trim());
-        } catch (DateTimeException excepcion) {
-            throw new IllegalStateException(
-                    MENSAJE_ZONA_HORARIA_INVALIDA + " (valor recibido: " + valor + ")", excepcion);
-        }
-    }
-
-    /**
      * Las cuatro reglas van en orden fijo, que es el que decide qué error ve el cliente cuando fallan varias:
      * la fecha primero porque no depende de nada, y el bloque antes del solapamiento porque de él sale la
      * duración que este necesita.
@@ -370,9 +342,9 @@ public class CitaService {
         }
     }
 
-    /** El reloj del servidor es el árbitro y el borde también se rechaza: empezar ahora no da tiempo a atender. */
-    private static void exigirFechaFutura(OffsetDateTime fechaHora) {
-        if (!fechaHora.isAfter(OffsetDateTime.now())) {
+    /** El reloj de la clínica es el árbitro y el borde también se rechaza: empezar ahora no da tiempo a atender. */
+    private void exigirFechaFutura(OffsetDateTime fechaHora) {
+        if (!fechaHora.isAfter(OffsetDateTime.now(reloj))) {
             throw CitaEnElPasadoException.porNoSerFutura(fechaHora);
         }
     }
@@ -383,7 +355,7 @@ public class CitaService {
      */
     private short duracionDelBloqueQueContiene(UUID medicoId, UUID organizacionId,
             OffsetDateTime fechaHora) {
-        var enLaClinica = fechaHora.atZoneSameInstant(zonaHoraria);
+        var enLaClinica = fechaHora.atZoneSameInstant(reloj.getZone());
         var diaDeLaSemana = (short) (enLaClinica.getDayOfWeek().getValue() % 7);
         var hora = enLaClinica.toLocalTime();
         var bloque = horarioMedicoRepository.listarPorMedico(medicoId, organizacionId).stream()
