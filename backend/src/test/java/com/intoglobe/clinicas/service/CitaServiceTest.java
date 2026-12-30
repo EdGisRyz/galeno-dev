@@ -1,15 +1,13 @@
 package com.intoglobe.clinicas.service;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
+import java.time.Clock;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
-import java.util.TimeZone;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -17,7 +15,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.core.env.Environment;
 import org.springframework.security.access.AccessDeniedException;
 
 import com.intoglobe.clinicas.dto.response.CitaResponse;
@@ -120,27 +117,33 @@ class CitaServiceTest {
     private static final short DURACION_DEL_BLOQUE = 45;
 
     /**
-     * Instante futuro derivado del reloj —una fecha fija caducaría con el tiempo— pero anclado a la zona de
-     * la clínica, no a la de la máquina: son las 10:00 <em>de la clínica</em>, dentro del bloque
-     * 09:00–13:00. Ese anclaje es lo que fija el caso: expresado como 10:00Z, en un runner en UTC el
-     * instante sería 04:00 en la clínica y caería fuera del bloque.
+     * El instante de la clínica con el que corre esta clase, fijo y con el desfase de {@code America/Mexico_City}:
+     * ninguna prueba depende de la fecha ni de la zona de la máquina. De aquí se derivan todas las fechas.
      */
-    private static final OffsetDateTime FUTURA = LocalDate.now(ZONA_DE_LA_CLINICA_ID).plusDays(7)
-            .atTime(10, 0).atZone(ZONA_DE_LA_CLINICA_ID).toOffsetDateTime();
+    private static final OffsetDateTime AHORA = OffsetDateTime.parse("2027-05-19T10:00:00-06:00");
+
+    /** Ese mismo instante como reloj: lo que el contenedor inyecta, congelado para la prueba. */
+    private static final Clock RELOJ_DE_LA_CLINICA =
+            Clock.fixed(AHORA.toInstant(), ZONA_DE_LA_CLINICA_ID);
+
+    /**
+     * Instante futuro dentro del bloque 09:00–13:00 de la clínica, derivado del reloj fijo y no del de la
+     * máquina: expresado como 10:00Z, en un runner en UTC serían las 04:00 en la clínica, fuera del bloque.
+     */
+    private static final OffsetDateTime FUTURA = AHORA.plusDays(7);
     private static final OffsetDateTime PASADA = FUTURA.minusYears(1);
 
     /**
-     * Instantes derivados del ahora para la regla que compara el inicio con el momento de marcar: fijarlos en
-     * el calendario dejaría la prueba a merced de la fecha en que se ejecute. El margen es de minutos para
-     * que la corrida no caiga del lado contrario.
+     * Un segundo antes del reloj fijo: la cita de hoy ya empezó, y el borde no necesita margen porque el
+     * reloj no avanza mientras corre la prueba.
      */
     private static OffsetDateTime yaEmpezo() {
-        return OffsetDateTime.now(ZONA_DE_LA_CLINICA_ID).minusMinutes(30);
+        return AHORA.minusSeconds(1);
     }
 
-    /** La otra cara del mismo margen: un inicio que todavía no llegó pero es de hoy. */
+    /** La otra cara del mismo borde: un inicio que todavía no llegó pero es de hoy. */
     private static OffsetDateTime porEmpezar() {
-        return OffsetDateTime.now(ZONA_DE_LA_CLINICA_ID).plusMinutes(30);
+        return AHORA.plusSeconds(1);
     }
 
     /** Día de la convención del esquema, {@code 0=Domingo … 6=Sábado}, del día local de la clínica. */
@@ -173,15 +176,12 @@ class CitaServiceTest {
     private CitaService citaService;
 
     /**
-     * Construye el servicio con la zona de la clínica declarada, igual que el contenedor al crear el bean.
-     * La zona se declara antes de construirlo: es lo que hace que las fechas de estas pruebas se
-     * interpreten en la zona de la clínica y no en la de la máquina. Construirlo con la propiedad todavía
-     * sin sembrar haría que el servicio cayera en {@code ZoneId.systemDefault()} y la suite pasaría o
-     * fallaría según el reloj de quien la ejecute.
+     * Construye el servicio con el reloj de la clínica congelado, igual que el contenedor el día del
+     * despliegue: el instante y la zona salen del mismo bean.
      */
     @BeforeEach
-    void declararLaZonaHorariaDeLaClinica() {
-        citaService = servicioEnLaZona(ZONA_DE_LA_CLINICA);
+    void construirElServicioConElRelojDeLaClinica() {
+        citaService = servicioConReloj(RELOJ_DE_LA_CLINICA);
     }
 
     // ─────────────────────────────────────────
@@ -843,7 +843,7 @@ class CitaServiceTest {
     @Test
     @DisplayName("la franja se interpreta en la zona de la clínica y respeta su horario de verano")
     void laFranjaSeInterpretaEnLaZonaDeLaClinicaConHorarioDeVerano() {
-        var servicioEnNuevaYork = servicioEnLaZona(ZONA_CON_HORARIO_DE_VERANO);
+        var servicioEnNuevaYork = servicioConReloj(Clock.system(ZoneId.of(ZONA_CON_HORARIO_DE_VERANO)));
         var escenario = escenario(EstadoCita.SIN_CONFIRMAR);
         alojarRecursos(escenario);
         // Miércoles 09:00–10:00 hora de Nueva York. Los tres instantes de esta prueba caen en miércoles
@@ -899,56 +899,6 @@ class CitaServiceTest {
                 .as("seis horas antes son las 04:00 de %s: fuera del bloque, aunque sea la misma hora UTC "
                         + "que un runner en UTC leería como 10:00", ZONA_DE_LA_CLINICA)
                 .isInstanceOf(CitaFueraDeHorarioException.class);
-    }
-
-    /**
-     * El caso fija la zona del despliegue en Tokio (UTC+9) mientras dura la prueba: las 10:00 de Tokio son la
-     * 01:00Z y las 19:00 del día anterior en la clínica, así que la cita solo cae dentro del bloque si el
-     * servicio tomó de verdad la zona del sistema como zona de la clínica. Sin esa fijación el caso pasaba
-     * por coincidencia con la zona de la máquina, que es justo lo que se quitó de estas pruebas.
-     */
-    @Test
-    @DisplayName("sin la propiedad, la franja se interpreta en la zona del despliegue, sea cual sea")
-    void sinPropiedadLaFranjaSeInterpretaEnLaZonaDelSistema() {
-        var zonaDelDespliegue = TimeZone.getDefault();
-        var zonaFijada = ZoneId.of("Asia/Tokyo");
-        TimeZone.setDefault(TimeZone.getTimeZone(zonaFijada));
-        try {
-            var servicioSinPropiedad = servicioConEntorno(entorno -> { });
-            var escenario = escenario(EstadoCita.SIN_CONFIRMAR);
-            alojarRecursos(escenario);
-            var enLaZonaDelSistema = LocalDate.now(zonaFijada).plusDays(7).atTime(10, 0)
-                    .atZone(zonaFijada).toOffsetDateTime();
-            alojarElBloque(escenario.medico(),
-                    (short) (enLaZonaDelSistema.toLocalDate().getDayOfWeek().getValue() % 7), APERTURA,
-                    CIERRE);
-            alojarAgendaLibre(NINGUNA_CITA);
-            when(citaRepository.saveAndFlush(any(Cita.class)))
-                    .thenAnswer(invocacion -> citaNuevaPersistida(invocacion.getArgument(0)));
-
-            var creada = servicioSinPropiedad.crear(ORGANIZACION_ID, actor("ADMIN"), PACIENTE_ID,
-                    MEDICO_ID, CONSULTORIO_ID, enLaZonaDelSistema, MOTIVO);
-
-            assertThat(creada.fechaHora().toInstant())
-                    .as("10:00 del despliegue caen dentro del bloque 09:00–13:00 de esa misma zona")
-                    .isEqualTo(enLaZonaDelSistema.toInstant());
-        } finally {
-            TimeZone.setDefault(zonaDelDespliegue);
-        }
-    }
-
-    @Test
-    @DisplayName("una zona horaria inválida o en blanco aborta la construcción: el arranque falla")
-    void unaZonaHorariaInvalidaAbortaElArranque() {
-        assertThatThrownBy(() -> servicioEnLaZona("Marte/Olimpo"))
-                .as("una errata no puede degradar en silencio a UTC")
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining(CitaService.PROPIEDAD_ZONA_HORARIA)
-                .hasMessageContaining("Marte/Olimpo");
-        assertThatThrownBy(() -> servicioEnLaZona("   "))
-                .as("una propiedad presente y en blanco es una configuración que nadie quiso")
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining(CitaService.PROPIEDAD_ZONA_HORARIA);
     }
 
     // ─────────────────────────────────────────
@@ -1229,30 +1179,16 @@ class CitaServiceTest {
     }
 
     /**
-     * Construye el servicio con la zona de la clínica indicada, como la resolvería el contenedor al
-     * crear el bean: si la zona no es válida, la construcción falla y con ella el arranque.
+     * Construye el servicio con el reloj indicado, como lo haría el contenedor: el instante y la zona de la
+     * clínica salen del mismo bean.
      *
-     * @param zona valor de la propiedad {@code app.citas.zona-horaria}
-     * @return el servicio con esa zona
+     * @param reloj reloj de la clínica que recibiría el servicio
+     * @return el servicio con ese reloj
      */
-    private CitaService servicioEnLaZona(String zona) {
-        return servicioConEntorno(entornoDeLaZona -> when(entornoDeLaZona
-                .getProperty(CitaService.PROPIEDAD_ZONA_HORARIA)).thenReturn(zona));
-    }
-
-    /**
-     * Construye el servicio con un entorno propio, para las pruebas que necesitan otra configuración que
-     * la declarada en {@link #declararLaZonaHorariaDeLaClinica()} o ninguna.
-     *
-     * @param configurarEntorno preparación del entorno antes de construir el servicio
-     * @return el servicio construido con ese entorno
-     */
-    private CitaService servicioConEntorno(Consumer<Environment> configurarEntorno) {
-        var entornoPropio = mock(Environment.class);
-        configurarEntorno.accept(entornoPropio);
+    private CitaService servicioConReloj(Clock reloj) {
         return new CitaService(citaRepository, organizacionRepository, pacienteRepository,
                 medicoRepository, consultorioRepository, horarioMedicoRepository,
-                new MedicoDelActor(usuarioRepository), emisorDeAuditoria, entornoPropio);
+                new MedicoDelActor(usuarioRepository), emisorDeAuditoria, reloj);
     }
 
     private Escenario escenario(EstadoCita estado) {

@@ -1,6 +1,7 @@
 package com.intoglobe.clinicas.integracion.audit;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
@@ -17,7 +18,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.env.Environment;
 import org.springframework.security.access.AccessDeniedException;
 
 import com.intoglobe.clinicas.exception.ResourceNotFoundException;
@@ -123,8 +123,8 @@ class AuditoriaDeCitasTest {
     @Mock
     private UsuarioRepository usuarioRepository;
 
-    @Mock
-    private Environment entorno;
+    /** El mismo reloj que el contenedor arma con la zona de la clínica: aquí no se congela. */
+    private final Clock relojDeLaClinica = Clock.system(ZONA_DE_LA_CLINICA_ID);
 
     private RegistroDeAuditoriaDePrueba auditoria;
 
@@ -133,7 +133,6 @@ class AuditoriaDeCitasTest {
     @BeforeEach
     void prepararServicio() {
         auditoria = new RegistroDeAuditoriaDePrueba();
-        when(entorno.getProperty(CitaService.PROPIEDAD_ZONA_HORARIA)).thenReturn(ZONA_DE_LA_CLINICA);
         citaService = servicioCon(auditoria);
     }
 
@@ -455,7 +454,8 @@ class AuditoriaDeCitasTest {
     private CitaService servicioCon(RegistroDeAuditoria registro) {
         return new CitaService(citaRepository, organizacionRepository, pacienteRepository,
                 medicoRepository, consultorioRepository, horarioMedicoRepository,
-                new MedicoDelActor(usuarioRepository), new EmisorDeAuditoria(registro), entorno);
+                new MedicoDelActor(usuarioRepository), new EmisorDeAuditoria(registro),
+                relojDeLaClinica);
     }
 
     private static AuthenticatedUser actor(String rol) {
