@@ -1,6 +1,6 @@
 import { Badge, Button, Card, CardContent } from '@/components/ui';
 import { Lock, MessageSquarePlus } from 'lucide-react';
-import { esBorrador } from './expediente.types';
+import { esBorrador, esNotaDeOtroMedico } from './expediente.types';
 import type { NotaConsulta } from './expediente.types';
 
 export interface NotaCardProps {
@@ -8,6 +8,8 @@ export interface NotaCardProps {
   /** Correcciones de esta nota, ordenadas por el servidor; vacío si no es la original. */
   correcciones: NotaConsulta[];
   puedeRegistrar: boolean;
+  /** Médico de la sesión; null cuando no la hay, y entonces no se filtra por autoría. */
+  medicoDeLaSesion: string | null;
   /** Nota cuyo cierre está en curso, para no habilitar dos veces el mismo botón. */
   cerrandoId: string | null;
   onCerrar: (nota: NotaConsulta) => void;
@@ -28,11 +30,17 @@ const fechaLarga = (iso: string) => new Date(iso).toLocaleString('es-MX');
 function AccionesDeNota({
   nota,
   puedeRegistrar,
+  medicoDeLaSesion,
   cerrandoId,
   onCerrar,
   onCorregir,
-}: Pick<NotaCardProps, 'nota' | 'puedeRegistrar' | 'cerrandoId' | 'onCerrar' | 'onCorregir'>) {
+}: Pick<
+  NotaCardProps,
+  'nota' | 'puedeRegistrar' | 'medicoDeLaSesion' | 'cerrandoId' | 'onCerrar' | 'onCorregir'
+>) {
   const borrador = esBorrador(nota);
+  // No se ofrece una acción que el backend rechaza con 403; él sigue siendo la autoridad.
+  const puedeEscribir = puedeRegistrar && !esNotaDeOtroMedico(nota, medicoDeLaSesion);
 
   return (
     <div className="flex items-center gap-2">
@@ -40,7 +48,7 @@ function AccionesDeNota({
         {borrador ? 'Borrador' : 'Cerrada'}
       </Badge>
 
-      {puedeRegistrar && borrador && (
+      {puedeEscribir && borrador && (
         <Button
           variant="outline"
           size="sm"
@@ -52,7 +60,7 @@ function AccionesDeNota({
         </Button>
       )}
 
-      {puedeRegistrar && !borrador && (
+      {puedeEscribir && !borrador && (
         <Button
           variant="outline"
           size="sm"
@@ -100,6 +108,7 @@ export function NotaCard({
   nota,
   correcciones,
   puedeRegistrar,
+  medicoDeLaSesion,
   cerrandoId,
   onCerrar,
   onCorregir,
@@ -116,6 +125,7 @@ export function NotaCard({
           <AccionesDeNota
             nota={nota}
             puedeRegistrar={puedeRegistrar}
+            medicoDeLaSesion={medicoDeLaSesion}
             cerrandoId={cerrandoId}
             onCerrar={onCerrar}
             onCorregir={onCorregir}
@@ -139,6 +149,7 @@ export function NotaCard({
                   <AccionesDeNota
                     nota={correccion}
                     puedeRegistrar={puedeRegistrar}
+                    medicoDeLaSesion={medicoDeLaSesion}
                     cerrandoId={cerrandoId}
                     onCerrar={onCerrar}
                     onCorregir={onCorregir}

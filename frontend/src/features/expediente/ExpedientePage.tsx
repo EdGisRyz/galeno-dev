@@ -175,6 +175,7 @@ export function ExpedientePage() {
               errorDeCitas={citasAtendidas.hayError}
               organizacion={organizacionQ.data ?? null}
               medicoDeSesion={medicoIdDeSesion ? medicosPorId.get(medicoIdDeSesion) : undefined}
+              medicoDeLaSesion={medicoIdDeSesion}
             />
           )}
 
@@ -183,6 +184,7 @@ export function ExpedientePage() {
               pacienteId={pacienteSeleccionado.id}
               pacienteNombre={pacienteSeleccionado.nombre}
               puedeRegistrar={puedeRegistrar}
+              medicoDeLaSesion={medicoIdDeSesion}
               rango={rango}
             />
           )}

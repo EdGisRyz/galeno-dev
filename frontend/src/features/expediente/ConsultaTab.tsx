@@ -13,7 +13,7 @@ import {
   useCrearNota,
   useNotasDeLaCita,
 } from './expediente.queries';
-import { esBorrador } from './expediente.types';
+import { esBorrador, esNotaDeOtroMedico } from './expediente.types';
 import type { NotaConsulta } from './expediente.types';
 import {
   useCrearPrescripcion,
@@ -73,6 +73,7 @@ interface ConsultaFormularioProps {
   notaOriginal: NotaConsulta | null;
   citaActivaId: string;
   puedeRegistrar: boolean;
+  medicoDeLaSesion: string | null;
   paciente: Paciente;
   organizacion: Organizacion | null;
   medicoDeSesion: Medico | undefined;
@@ -87,10 +88,14 @@ function ConsultaFormulario({
   notaOriginal,
   citaActivaId,
   puedeRegistrar,
+  medicoDeLaSesion,
   paciente,
   organizacion,
   medicoDeSesion,
 }: ConsultaFormularioProps) {
+  const puedeEscribir =
+    puedeRegistrar &&
+    !(notaOriginal !== null && esNotaDeOtroMedico(notaOriginal, medicoDeLaSesion));
   const [valores] = useState(() => valoresIniciales(notaOriginal));
   const [contenido, setContenido] = useState(valores.contenido);
   const [vitales, setVitales] = useState<SignosVitales>(valores.vitales);
@@ -207,7 +212,7 @@ function ConsultaFormulario({
               className={TEXTAREA_CLASS}
               placeholder="Motivo, hallazgos, evolución..."
               value={contenido}
-              disabled={!puedeRegistrar}
+              disabled={!puedeEscribir}
               onChange={(e) => setContenido(e.target.value)}
             />
           </div>
@@ -239,7 +244,7 @@ function ConsultaFormulario({
                   Descargar receta
                 </Button>
               )}
-              {puedeRegistrar && notaId && (
+              {puedeEscribir && notaId && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -266,7 +271,7 @@ function ConsultaFormulario({
               <TablaDePrescripciones
                 prescripciones={prescripciones.data ?? []}
                 cargando={prescripciones.isLoading}
-                puedeRegistrar={puedeRegistrar}
+                puedeRegistrar={puedeEscribir}
                 cambiandoEstadoId={
                   suspenderPrescripcion.isPending
                     ? (suspenderPrescripcion.variables ?? null)
@@ -293,7 +298,7 @@ function ConsultaFormulario({
               className={TEXTAREA_CLASS}
               placeholder="Indicaciones generales, al menos el medicamento con dosis, vía y periodicidad cuando aplique..."
               value={tratamiento}
-              disabled={!puedeRegistrar}
+              disabled={!puedeEscribir}
               onChange={(e) => setTratamiento(e.target.value)}
             />
           </div>
@@ -304,7 +309,7 @@ function ConsultaFormulario({
             </Alert>
           )}
 
-          {puedeRegistrar && (
+          {puedeEscribir && (
             <div className="flex justify-end gap-2 pt-2 border-t border-[#F1F5F9]">
               <Button
                 variant="outline"
@@ -348,6 +353,7 @@ function ConsultaFormulario({
 interface RecetaDeNotaCerradaProps {
   nota: NotaConsulta;
   puedeRegistrar: boolean;
+  medicoDeLaSesion: string | null;
   paciente: Paciente;
   organizacion: Organizacion | null;
   medicoDeSesion: Medico | undefined;
@@ -362,10 +368,12 @@ interface RecetaDeNotaCerradaProps {
 function RecetaDeNotaCerrada({
   nota,
   puedeRegistrar,
+  medicoDeLaSesion,
   paciente,
   organizacion,
   medicoDeSesion,
 }: RecetaDeNotaCerradaProps) {
+  const puedeEscribir = puedeRegistrar && !esNotaDeOtroMedico(nota, medicoDeLaSesion);
   const [errorDeReceta, setErrorDeReceta] = useState<string | null>(null);
   const prescripciones = usePrescripcionesDeLaNota(nota.id);
   const medicamentosActivos = (prescripciones.data ?? []).filter((p) => p.activo);
@@ -423,7 +431,7 @@ function RecetaDeNotaCerrada({
         <TablaDePrescripciones
           prescripciones={prescripciones.data ?? []}
           cargando={prescripciones.isLoading}
-          puedeRegistrar={puedeRegistrar}
+          puedeRegistrar={puedeEscribir}
           cambiandoEstadoId={
             suspenderPrescripcion.isPending
               ? (suspenderPrescripcion.variables ?? null)
@@ -446,6 +454,8 @@ export interface ConsultaTabProps {
   errorDeCitas?: boolean;
   organizacion: Organizacion | null;
   medicoDeSesion: Medico | undefined;
+  /** Médico de la sesión; null cuando no la hay, y entonces no se filtra por autoría. */
+  medicoDeLaSesion: string | null;
 }
 
 /**
@@ -465,6 +475,7 @@ export function ConsultaTab({
   errorDeCitas = false,
   organizacion,
   medicoDeSesion,
+  medicoDeLaSesion,
 }: ConsultaTabProps) {
   const [citaElegida, setCitaElegida] = useState<string | null>(null);
   const citaActivaId = citaElegida ?? citasAtendidas[0]?.id ?? null;
@@ -511,6 +522,7 @@ export function ConsultaTab({
               <RecetaDeNotaCerrada
                 nota={notaOriginal}
                 puedeRegistrar={puedeRegistrar}
+                medicoDeLaSesion={medicoDeLaSesion}
                 paciente={paciente}
                 organizacion={organizacion}
                 medicoDeSesion={medicoDeSesion}
@@ -523,6 +535,7 @@ export function ConsultaTab({
             notaOriginal={notaOriginal}
             citaActivaId={citaActivaId}
             puedeRegistrar={puedeRegistrar}
+            medicoDeLaSesion={medicoDeLaSesion}
             paciente={paciente}
             organizacion={organizacion}
             medicoDeSesion={medicoDeSesion}

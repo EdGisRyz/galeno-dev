@@ -324,6 +324,67 @@ describe('ExpedientePage · pestañas independientes', () => {
     expect(screen.queryByRole('button', { name: /Agregar medicamento/i })).toBeNull();
   });
 
+  it('la receta de una nota cerrada de otro médico queda en solo lectura: sin suspender ni reactivar', async () => {
+    const notaAjena: NotaConsulta = { ...NOTA_CERRADA, medicoId: 'med-0002' };
+    responderDirectorio({
+      agenda: () => Promise.resolve(respuestaCon<Cita[]>([CITA_ATENDIDA])),
+      historial: () => Promise.resolve(respuestaCon<NotaConsulta[]>([])),
+      notasDeLaCita: () => Promise.resolve(respuestaCon([notaAjena])),
+      prescripciones: () =>
+        Promise.resolve(respuestaCon([PRESCRIPCION_DE_LA_NOTA_CERRADA, PRESCRIPCION_SUSPENDIDA])),
+    });
+
+    renderConQueryClient(<MemoryRouter><ExpedientePage /></MemoryRouter>);
+    await elegirPaciente();
+
+    expect(await screen.findByText('Losartán')).toBeInTheDocument();
+    expect(await screen.findByText('Ibuprofeno')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Suspender/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Reactivar/i })).toBeNull();
+    expect(screen.getByRole('button', { name: /Descargar receta/i })).toBeEnabled();
+  });
+
+  it('la receta de una nota cerrada propia sigue ofreciendo suspender y reactivar', async () => {
+    responderDirectorio({
+      agenda: () => Promise.resolve(respuestaCon<Cita[]>([CITA_ATENDIDA])),
+      historial: () => Promise.resolve(respuestaCon<NotaConsulta[]>([])),
+      notasDeLaCita: () =>
+        Promise.resolve(respuestaCon([{ ...NOTA_CERRADA, medicoId: MEDICO_ID }])),
+      prescripciones: () =>
+        Promise.resolve(respuestaCon([PRESCRIPCION_DE_LA_NOTA_CERRADA, PRESCRIPCION_SUSPENDIDA])),
+    });
+
+    renderConQueryClient(<MemoryRouter><ExpedientePage /></MemoryRouter>);
+    await elegirPaciente();
+
+    expect(await screen.findByText('Losartán')).toBeInTheDocument();
+    expect(await screen.findByText('Ibuprofeno')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Suspender/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Reactivar/i })).toBeInTheDocument();
+  });
+
+  it('si la nota de la cita es un borrador de otro médico, el formulario no ofrece escritura', async () => {
+    const borradorAjeno: NotaConsulta = {
+      ...NOTA_CERRADA,
+      cerradaEn: null,
+      medicoId: 'med-0002',
+      contenido: 'Borrador de otra atención médica.',
+    };
+    responderDirectorio({
+      agenda: () => Promise.resolve(respuestaCon<Cita[]>([CITA_ATENDIDA])),
+      historial: () => Promise.resolve(respuestaCon<NotaConsulta[]>([])),
+      notasDeLaCita: () => Promise.resolve(respuestaCon([borradorAjeno])),
+    });
+
+    renderConQueryClient(<MemoryRouter><ExpedientePage /></MemoryRouter>);
+    await elegirPaciente();
+
+    expect(await screen.findByDisplayValue(borradorAjeno.contenido)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Guardar borrador/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Guardar y cerrar consulta/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Agregar medicamento/i })).toBeNull();
+  });
+
   it('con todos los medicamentos suspendidos, "Descargar receta" no se ofrece habilitada', async () => {
     responderDirectorio({
       agenda: () => Promise.resolve(respuestaCon<Cita[]>([CITA_ATENDIDA])),
