@@ -84,6 +84,21 @@ class CorsDeSeguridadTest {
     }
 
     @Test
+    @DisplayName("El preflight admite PATCH, que es lo que usa el cambio de estado de una cita")
+    void elPreflightAdmitePatch() throws Exception {
+        // Sin PATCH entre los métodos permitidos, el navegador corta el preflight de
+        // `PATCH /citas/{id}/estado` antes de enviarlo: la petición no llega a responder y la
+        // pantalla no puede mostrar el mensaje del backend.
+        mockMvc.perform(options("/api/v1/citas/1c7d9a11-4b2e-4c7d-9a11-77aa3e2d1a55/estado")
+                        .header(HttpHeaders.ORIGIN, ORIGEN_PERMITIDO)
+                        .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, HttpMethod.PATCH.name()))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ORIGEN_PERMITIDO))
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_METHODS,
+                        org.hamcrest.Matchers.containsString("PATCH")));
+    }
+
+    @Test
     @DisplayName("El preflight desde un origen ajeno no obtiene Access-Control-Allow-Origin")
     void preflightDesdeUnOrigenAjenoNoObtieneAccessControlAllowOrigin() throws Exception {
         mockMvc.perform(options("/api/v1/organizaciones")
@@ -122,7 +137,7 @@ class CorsDeSeguridadTest {
             assertThat(configuracion.getAllowedOrigins()).containsExactly(ORIGEN_PERMITIDO);
             assertThat(configuracion.getAllowCredentials()).isTrue();
             assertThat(configuracion.getAllowedMethods())
-                    .containsExactlyInAnyOrder("GET", "POST", "PUT", "DELETE", "OPTIONS");
+                    .containsExactlyInAnyOrder("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
             assertThat(configuracion.getAllowedHeaders())
                     .containsExactlyInAnyOrder("Authorization", "Content-Type");
             assertThat(configuracion.getMaxAge()).isNotNull();

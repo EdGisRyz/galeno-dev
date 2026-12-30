@@ -70,7 +70,7 @@ public class NotaConsultaController {
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "Nota creada",
                     content = @Content(schema = @Schema(implementation = NotaConsultaResponse.class))),
-            @ApiResponse(responseCode = "400", description = "Identificador con formato inválido, JSON mal formado o contenido en blanco",
+            @ApiResponse(responseCode = "400", description = "Identificador con formato inválido, JSON mal formado, contenido/diagnóstico/tratamiento en blanco, o código CIE-10 inexistente en el catálogo",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
             @ApiResponse(responseCode = "403", description = "Rol distinto de MEDICO, cuenta de médico sin médico asociado, o cita de otro médico de la misma organización",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
@@ -160,7 +160,7 @@ public class NotaConsultaController {
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Borrador actualizado",
                     content = @Content(schema = @Schema(implementation = NotaConsultaResponse.class))),
-            @ApiResponse(responseCode = "400", description = "Identificador con formato inválido, JSON mal formado o contenido en blanco",
+            @ApiResponse(responseCode = "400", description = "Identificador con formato inválido, JSON mal formado, contenido/diagnóstico/tratamiento en blanco, o código CIE-10 inexistente en el catálogo",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
             @ApiResponse(responseCode = "403", description = "Rol distinto de MEDICO, cuenta de médico sin médico asociado, o nota de la cita de otro médico de la misma organización",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class))),

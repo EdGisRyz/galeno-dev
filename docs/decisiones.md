@@ -1583,3 +1583,69 @@ razonamiento en un ADR y tres líneas por patrón en el código.
   guardado y no es la regla que este borde necesita.
 - (-) Ningún patrón valida que el dato exista de verdad (un teléfono que suene, una cédula registrada):
   eso es del servicio de identidad o de negocio, no de la forma.
+
+---
+
+## ADR-024 · Testcontainers para lo que H2 no puede expresar
+
+**Estado:** Aceptado (15-dic-2026)
+
+**Contexto:** `V16__nota_consulta_inmutabilidad_trigger.sql` agrega un disparador de PostgreSQL
+(`LANGUAGE plpgsql`, `CREATE TRIGGER ... EXECUTE FUNCTION`) que bloquea un `UPDATE` directo sobre una
+`nota_consulta` ya cerrada, cerrando el pendiente que dejó la decisión 7 del módulo expediente
+(`docs/notas-de-modulos.md`). Toda la suite corre contra H2 en modo PostgreSQL
+(`application-test.properties`), y H2 no interpreta esa sintaxis: si la migración viviera en
+`classpath:db/migration`, Flyway fallaría al arrancar *cualquier* prueba que migre el esquema, no solo la
+del disparador.
+
+**Decisión:**
+
+- La migración vive en una carpeta aparte, `db/migration-postgres`, fuera de `classpath:db/migration`.
+  `application.yml` (línea base, todos los perfiles) declara `spring.flyway.locations` con ambas carpetas;
+  `application-test.properties` lo sobrescribe para incluir solo la portátil, así que H2 nunca ve el
+  disparador.
+- Se agregan `org.testcontainers:testcontainers-postgresql` y
+  `org.testcontainers:testcontainers-junit-jupiter` (alcance `test`). Es la única prueba del proyecto que
+  corre contra un PostgreSQL real, levantado en un contenedor: `NotaConsultaInmutabilidadTriggerTest`
+  migra con la API de Flyway directamente (sin arrancar Spring Boot completo, más rápido) y comprueba con
+  JDBC plano que un `UPDATE` sobre una nota cerrada falla, que uno sobre un borrador no, y que un `UPDATE`
+  sin cambios sobre una nota cerrada tampoco falla —para no reñir con un reintento idempotente de
+  `cerrar()`.
+- El resto de la suite sigue en H2, sin cambios. `runs-on: ubuntu-latest` en CI ya trae Docker, así que no
+  rompe el pipeline.
+
+**Consecuencias:**
+
+- (+) El disparador queda probado contra el motor real que lo va a ejecutar, no contra una aproximación.
+- (+) El resto de la suite no paga el costo de un contenedor: solo una clase lo levanta.
+- (-) Esa clase necesita Docker disponible. Local, exige Docker Desktop corriendo; si no está, esa prueba
+  falla con un mensaje de Testcontainers sobre el entorno, no un fallo silencioso.
+- (-) Dos carpetas de migración es una convención nueva que alguien puede romper por accidente: agregar
+  sintaxis específica de Postgres a `db/migration` en vez de `db/migration-postgres` rompería H2 en toda la
+  suite. Queda declarado aquí para que la próxima migración de ese tipo sepa dónde ir.
+
+## ADR-025 · El instante de la clínica: un reloj inyectable con su zona
+
+**Estado:** Aceptado (13-dic-2026)
+
+**Contexto:** `CitaService` y `NotaConsultaService` decidían el instante con el reloj del servidor. La regla que
+impide marcar `ATENDIDA` una cita que no ha empezado y la marca de cierre se probaban con márgenes de minutos,
+y un despliegue en otra zona fechaba en otro día lo que la clínica lee como hoy.
+
+**Decisión:**
+
+- **Un solo bean `Clock`, con la zona de la clínica.** `RelojDeLaClinica` reutiliza `app.citas.zona-horaria` y
+  la valida al construir el bean: una errata aborta el arranque en vez de degradar a UTC.
+- **Los dos servicios lo reciben por constructor** y fechan y comparan con él (`OffsetDateTime.now(reloj)`).
+- **El bean se pide por nombre** (`defaultCandidate = false`) porque el limitador del registro resuelve su
+  `Clock` por tipo y sus pruebas aportan el suyo.
+- **Las pruebas fijan el instante**, sin margen, y se corren también con `-Duser.timezone=UTC`.
+
+**Consecuencias:**
+
+- (+) Las pruebas del ciclo de la cita y del expediente no dependen de la hora de la corrida ni de la zona de
+  la máquina.
+- (+) Un único origen para la zona y el instante.
+- (-) El compilador no impide volver a `OffsetDateTime.now()`; la defensa es la revisión. El disparador de
+  inmutabilidad vive ahora en el ADR-024 (Testcontainers) y la purga de retención sigue declarada decisión
+  operativa.

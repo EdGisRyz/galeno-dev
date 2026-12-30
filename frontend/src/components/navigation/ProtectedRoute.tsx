@@ -29,10 +29,13 @@ export function ProtectedRoute({ allowedRoles }: ProtectedRouteProps) {
   }
 
   if (allowedRoles && (!user || !allowedRoles.includes(user.role))) {
-    // Provisional: `PACIENTE` todavía no tiene pantalla propia (su matriz de ADR-013 se define
-    // cuando exista un contrato de paciente). Hasta entonces vuelve al login con el motivo
-    // explícito, en lugar de entrar a la agenda clínica o de inventar una pantalla de paciente.
-    return <Navigate to="/login?reason=sin_acceso" replace />;
+    // Un rol de personal fuera de la matriz se trata igual que una ruta inexistente: aterriza en
+    // `/pacientes` (mismo destino que el comodín) sin confirmar que la ruta existe. El mensaje de
+    // «sin secciones» queda reservado a `PACIENTE`, que todavía no tiene portal ni secciones.
+    if (user?.role === 'PACIENTE') {
+      return <Navigate to="/login?reason=sin_acceso" replace />;
+    }
+    return <Navigate to="/pacientes" replace />;
   }
 
   return <Outlet />;

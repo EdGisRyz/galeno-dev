@@ -29,6 +29,9 @@ export interface DetalleCitaModalProps {
   onMarcarNoAsistio: (cita: Cita) => void;
   /** H22: abre el selector de un horario nuevo para esta misma cita. */
   onReprogramar: (cita: Cita) => void;
+  /** Navega al expediente clínico del paciente de esta cita: la navegación vive en la página que
+   *  monta el modal, no aquí, igual que el resto de las acciones. */
+  onVerExpediente: (cita: Cita) => void;
 }
 
 /** Detalle de una cita ya agendada: lo que antes era la fila de la tabla, ahora como ficha del
@@ -45,6 +48,7 @@ export function DetalleCitaModal({
   onMarcarAtendida,
   onMarcarNoAsistio,
   onReprogramar,
+  onVerExpediente,
 }: DetalleCitaModalProps) {
   const [cancelando, setCancelando] = useState(false);
   const [motivoCancelacion, setMotivoCancelacion] = useState('');
@@ -161,15 +165,21 @@ export function DetalleCitaModal({
                 )}
                 {permisos.puedeCambiarEstado && yaPaso && (
                   <>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="bg-[#EFF4FF] text-[#0A4D68] border-[#BBD8F5] hover:bg-[#E5EEFF]"
-                      onClick={() => onMarcarAtendida(cita)}
-                      leftIcon={<UserCheck className="w-3.5 h-3.5" />}
-                    >
-                      Atendida
-                    </Button>
+                    {/* El backend acepta ATENDIDA desde CONFIRMADA siempre, y desde SIN_CONFIRMAR
+                        solo para el MEDICO (revisión de la decisión 9, 2026-12-15): si recepción
+                        nunca confirmó, el médico igual puede registrar que atendió. */}
+                    {(cita.estado === 'CONFIRMADA'
+                      || (cita.estado === 'SIN_CONFIRMAR' && permisos.puedeAtenderSinConfirmar)) && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="bg-[#EFF4FF] text-[#0A4D68] border-[#BBD8F5] hover:bg-[#E5EEFF]"
+                        onClick={() => onMarcarAtendida(cita)}
+                        leftIcon={<UserCheck className="w-3.5 h-3.5" />}
+                      >
+                        Atendida
+                      </Button>
+                    )}
                     <Button
                       variant="outline"
                       size="sm"
@@ -207,12 +217,10 @@ export function DetalleCitaModal({
             <Button
               variant="primary"
               size="sm"
-              onClick={() =>
-                alert(`Abriendo Expediente Clínico NOM-004 de: ${nombres.paciente}`)
-              }
+              onClick={() => onVerExpediente(cita)}
               leftIcon={<FileText className="w-3.5 h-3.5 text-[#88BDDC]" />}
             >
-              Expediente
+              {permisos.puedeVerExpedienteClinico ? 'Expediente' : 'Ficha del paciente'}
             </Button>
           </div>
         )}

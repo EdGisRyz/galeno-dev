@@ -46,7 +46,8 @@ public class CorsConfig {
             "Configuración CORS inválida: " + PROPIEDAD_ORIGENES + " no puede quedar vacío; "
             + "configure al menos un origen exacto del frontend.";
 
-    private static final List<String> METODOS_PERMITIDOS = List.of("GET", "POST", "PUT", "DELETE", "OPTIONS");
+    private static final List<String> METODOS_PERMITIDOS =
+            List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
     private static final List<String> CABECERAS_PERMITIDAS = List.of("Authorization", "Content-Type");
 
     /**

@@ -1,17 +1,21 @@
 package com.intoglobe.clinicas.service;
 
+import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.intoglobe.clinicas.config.RelojDeLaClinica;
 import com.intoglobe.clinicas.dto.request.CorreccionNotaRequest;
 import com.intoglobe.clinicas.dto.request.NotaConsultaRequest;
 import com.intoglobe.clinicas.dto.response.NotaConsultaResponse;
+import com.intoglobe.clinicas.exception.Cie10InvalidoException;
 import com.intoglobe.clinicas.exception.CitaNoAtendidaException;
 import com.intoglobe.clinicas.exception.ConflictoDeNotaOriginalException;
 import com.intoglobe.clinicas.exception.NotaCerradaException;
@@ -25,10 +29,12 @@ import com.intoglobe.clinicas.integracion.audit.EmisorDeAuditoria;
 import com.intoglobe.clinicas.integracion.audit.ObjetoAuditado;
 import com.intoglobe.clinicas.integracion.audit.RecursoAuditado;
 import com.intoglobe.clinicas.mapper.NotaConsultaMapper;
+import com.intoglobe.clinicas.model.Cie10Codigo;
 import com.intoglobe.clinicas.model.Cita;
 import com.intoglobe.clinicas.model.EstadoCita;
 import com.intoglobe.clinicas.model.NotaConsulta;
 import com.intoglobe.clinicas.model.Usuario;
+import com.intoglobe.clinicas.repository.Cie10CodigoRepository;
 import com.intoglobe.clinicas.repository.CitaRepository;
 import com.intoglobe.clinicas.repository.NotaConsultaRepository;
 import com.intoglobe.clinicas.repository.PacienteRepository;
@@ -94,19 +100,24 @@ public class NotaConsultaService {
     private final CitaRepository citaRepository;
     private final PacienteRepository pacienteRepository;
     private final UsuarioRepository usuarioRepository;
+    private final Cie10CodigoRepository cie10CodigoRepository;
     private final MedicoDelActor medicoDelActor;
     private final EmisorDeAuditoria emisor;
+    private final Clock reloj;
 
     public NotaConsultaService(NotaConsultaRepository notaConsultaRepository,
             CitaRepository citaRepository, PacienteRepository pacienteRepository,
-            UsuarioRepository usuarioRepository, MedicoDelActor medicoDelActor,
-            EmisorDeAuditoria emisor) {
+            UsuarioRepository usuarioRepository, Cie10CodigoRepository cie10CodigoRepository,
+            MedicoDelActor medicoDelActor, EmisorDeAuditoria emisor,
+            @Qualifier(RelojDeLaClinica.NOMBRE_DEL_RELOJ) Clock reloj) {
         this.notaConsultaRepository = notaConsultaRepository;
         this.citaRepository = citaRepository;
         this.pacienteRepository = pacienteRepository;
         this.usuarioRepository = usuarioRepository;
+        this.cie10CodigoRepository = cie10CodigoRepository;
         this.medicoDelActor = medicoDelActor;
         this.emisor = emisor;
+        this.reloj = reloj;
     }
 
     /**
@@ -168,7 +179,9 @@ public class NotaConsultaService {
         var cita = citaDelTenant(citaId, actor.tenantId());
         exigirPropiedadDeLaCita(actor, cita);
         exigirCitaAtendida(cita);
-        var guardada = insertar(NotaConsultaMapper.aEntidad(cita, cuentaDelActor(actor), request));
+        var diagnosticoCie10 = cie10DelRequest(request);
+        var guardada = insertar(
+                NotaConsultaMapper.aEntidad(cita, cuentaDelActor(actor), diagnosticoCie10, request));
         auditar(actor, AccionAuditada.ALTA_DE_NOTA_DE_CONSULTA,
                 new ObjetoAuditado.RegistroUnico(guardada.getId()));
         return NotaConsultaMapper.aResponse(guardada);
@@ -187,7 +200,8 @@ public class NotaConsultaService {
         if (nota.getCerradaEn() != null) {
             throw NotaCerradaException.alEditar();
         }
-        NotaConsultaMapper.actualizarContenido(nota, request);
+        var diagnosticoCie10 = cie10DelRequest(request);
+        NotaConsultaMapper.actualizarDatosClinicos(nota, diagnosticoCie10, request);
         var guardada = notaConsultaRepository.save(nota);
         auditar(actor, AccionAuditada.EDICION_DE_NOTA_DE_CONSULTA,
                 new ObjetoAuditado.RegistroUnico(guardada.getId()));
@@ -205,7 +219,7 @@ public class NotaConsultaService {
         var nota = notaDelTenant(id, actor.tenantId());
         exigirPropiedadDeLaNota(actor, nota);
         var yaEstabaCerrada = nota.getCerradaEn() != null;
-        nota.cerrar(OffsetDateTime.now());
+        nota.cerrar(OffsetDateTime.now(reloj));
         var guardada = notaConsultaRepository.save(nota);
         if (!yaEstabaCerrada) {
             auditar(actor, AccionAuditada.CIERRE_DE_NOTA_DE_CONSULTA,
@@ -218,16 +232,23 @@ public class NotaConsultaService {
      * La corrección es un registro nuevo: no reescribe el original, nace en borrador con su propio cierre y
      * lo firma el médico de la cita aunque no sea el autor. Su cita se lee de la original, porque la fila
      * nueva no lleva {@code cita_id}.
+     *
+     * <p>Se puede corregir tanto la original como una corrección previa, siempre que esté cerrada: la
+     * cadena no tiene límite de profundidad. La fila nueva no apunta a la nota que el cliente pidió
+     * corregir, sino siempre a la <strong>raíz</strong> de la cadena —la original—, para que
+     * {@code correccion_de} siga siendo una sola unión sin importar cuántas correcciones tenga el
+     * expediente, y para que el historial se siga leyendo como una lista plana bajo la original.</p>
      */
     @Transactional
     public NotaConsultaResponse corregir(UUID id, AuthenticatedUser actor,
             CorreccionNotaRequest request) {
         exigirQueElRolEscriba(actor);
-        var original = notaDelTenant(id, actor.tenantId());
-        exigirPropiedadDeLaNota(actor, original);
-        exigirQueSeCorrijaUnOriginalCerrado(original);
+        var objetivo = notaDelTenant(id, actor.tenantId());
+        exigirPropiedadDeLaNota(actor, objetivo);
+        exigirQueLaNotaEsteCerrada(objetivo);
+        var raiz = objetivo.getCorreccionDe() != null ? objetivo.getCorreccionDe() : objetivo;
         var guardada = insertar(
-                NotaConsultaMapper.aCorreccion(cuentaDelActor(actor), original, request));
+                NotaConsultaMapper.aCorreccion(cuentaDelActor(actor), raiz, request));
         auditar(actor, AccionAuditada.CORRECCION_DE_NOTA_DE_CONSULTA,
                 new ObjetoAuditado.RegistroUnico(guardada.getId()));
         return NotaConsultaMapper.aResponse(guardada);
@@ -297,11 +318,8 @@ public class NotaConsultaService {
         }
     }
 
-    /** Lo que se corrige es la original cerrada: el borrador se edita y la corrección se agrega al original. */
-    private static void exigirQueSeCorrijaUnOriginalCerrado(NotaConsulta nota) {
-        if (nota.getCorreccionDe() != null) {
-            throw NotaNoCerradaException.porSerCorreccion();
-        }
+    /** Lo que se corrige es una nota cerrada —original o corrección—: el borrador se edita directamente. */
+    private static void exigirQueLaNotaEsteCerrada(NotaConsulta nota) {
         if (nota.getCerradaEn() == null) {
             throw NotaNoCerradaException.porBorrador();
         }
@@ -321,6 +339,20 @@ public class NotaConsultaService {
         if (!desde.isBefore(hasta)) {
             throw RangoDeHistorialInvalidoException.porRangoInvertido(desde, hasta);
         }
+    }
+
+    /**
+     * El diagnóstico codificado es opcional: {@code null} si la petición no trae código. Si trae uno, debe
+     * existir en el catálogo —sembrado por la migración, no por esta ruta— o la petición es un 400, nunca
+     * un 404: el recurso que no existe es un dato del cuerpo, no algo que el cliente pidió por su
+     * identificador.
+     */
+    private Cie10Codigo cie10DelRequest(NotaConsultaRequest request) {
+        if (request.diagnosticoCie10() == null) {
+            return null;
+        }
+        return cie10CodigoRepository.findById(request.diagnosticoCie10())
+                .orElseThrow(() -> Cie10InvalidoException.porCodigoInexistente(request.diagnosticoCie10()));
     }
 
     /**

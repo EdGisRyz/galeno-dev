@@ -91,5 +91,41 @@ public enum AccionAuditada {
     /**
      * La lectura del expediente completo es masiva: se audita por su tamaño y nunca por los id.
      */
-    LISTADO_DE_NOTAS_DE_PACIENTE
+    LISTADO_DE_NOTAS_DE_PACIENTE,
+
+    /**
+     * Abre los antecedentes del paciente —heredofamiliares y personales—, que son dato clínico aunque
+     * vivan en su propia tabla y no en {@code nota_consulta}.
+     */
+    CONSULTA_DE_HISTORIA_CLINICA,
+
+    /**
+     * Escribe o reescribe los antecedentes; cubre tanto la primera alta perezosa como las ediciones
+     * siguientes, porque las dos son la misma operación de negocio.
+     */
+    EDICION_DE_HISTORIA_CLINICA,
+
+    /**
+     * Agrega un medicamento a la receta de una nota en borrador.
+     */
+    ALTA_DE_PRESCRIPCION,
+
+    /**
+     * El conjunto de medicamentos de una nota: se identifica por la nota, no por las prescripciones
+     * que devolvió.
+     */
+    LISTADO_DE_PRESCRIPCIONES_DE_NOTA,
+
+    /**
+     * Suspende o reactiva un medicamento; cubre las dos direcciones, igual que
+     * {@code CAMBIO_DE_ESTADO_DE_CITA}.
+     */
+    CAMBIO_DE_ESTADO_DE_PRESCRIPCION,
+
+    /**
+     * Lista los expedientes que ya pasaron el piso de retención de cinco años (R18). Es una consulta
+     * masiva de solo lectura —no borra nada—, así que se audita como
+     * {@link ObjetoAuditado.ConjuntoDeRegistros}, igual que el listado de notas por paciente.
+     */
+    LISTADO_DE_CANDIDATOS_A_PURGA
 }
